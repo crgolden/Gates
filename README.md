@@ -1,5 +1,9 @@
 # Gates
 
+[![Gate](https://github.com/crgolden/Gates/actions/workflows/ci.yml/badge.svg)](https://github.com/crgolden/Gates/actions/workflows/ci.yml)
+
+[![Quality gate](https://sonarcloud.io/api/project_badges/quality_gate?project=crgolden_Gates)](https://sonarcloud.io/summary/new_code?id=crgolden_Gates)
+
 A PowerShell library that runs a repository's pre-commit gate: the same steps its CI workflow runs, on your machine,
 before you commit. Each repository describes its steps as data in a `gate.steps.psd1` file, and the library runs
 them in tiers, carries a passing step forward until its inputs change, and writes one record per run saying whether
