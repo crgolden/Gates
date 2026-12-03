@@ -1,0 +1,27 @@
+{
+  "extensions": {
+    ".cs": "CSharp",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript",
+    ".js": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".astro": "Astro",
+    ".css": "Css",
+    ".py": "Python",
+    ".ps1": "PowerShell",
+    ".psm1": "PowerShell",
+    ".sh": "Shell",
+    ".sql": "Sql",
+    ".yml": "Yaml",
+    ".yaml": "Yaml"
+  },
+  "patterns": {
+    "suppression": "(#pragma\\s+warning\\s+(disable|restore)|(eslint|stylelint)-disable|SuppressMessage|(#|--)\\s*noqa\\b|#\\s*type:\\s*ignore|#\\s*pylint:\\s*disable|#\\s*pyright:\\s*ignore|PSScriptAnalyzer\\s+disable|ReSharper\\s+disable|NOSONAR|@ts-(nocheck|ignore|expect-error)\\b|\\b(istanbul|c8)\\s+ignore\\b|Stryker\\s+disable)",
+    "aaaBare": "^\\s*(//|#)\\s*(Arrange|Act|Assert|Given|When|Then)\\s*$",
+    "pinnedActionVersion": "^\\s*-?\\s*uses:\\s*\\S+@[0-9a-f]{40}\\s+#\\s*v?[\\w.\\-]+\\s*$",
+    "toolingDirective": "^\\s*(//\\s*@ts-check|#Requires\\s+-\\w+(\\s+(@\\{[^}]*\\}|\\S+))?)\\s*$"
+  }
+}

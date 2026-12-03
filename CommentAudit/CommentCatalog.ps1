@@ -1,0 +1,418 @@
+﻿function Show-OnlyCategoryRefusal([string[]]$Categories, [string]$Only) {
+    Write-Host "COMMENT CATALOG: FAILED (-Only names one category this catalog reports, one of $($Categories -join ', '); got '$Only')"
+}
+
+function Show-ScanStart([string]$WorkspaceRoot) {
+    Write-Host "Scanning $WorkspaceRoot ..."
+}
+
+function Show-ScanProgress([int]$Scanned, [int]$Total) {
+    Write-Host "  $Scanned / $Total files scanned..."
+}
+
+function Show-OnlyCategoryResult([object[]]$Failing, [string]$Only, [string]$OutputPath) {
+    foreach ($row in $Failing) { Write-Host ("FAIL  {0}:{1} {2}/{3} {4}" -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim()) }
+    Write-Host '1 case(s)'
+    Write-Host "COMMENT CATALOG: category $Only, $($Failing.Count) failing row(s); the full CSV is $OutputPath"
+}
+
+function Show-CatalogSummary([int]$Total, [Collections.Generic.List[object]]$Rows, [string]$OutputPath) {
+    Write-Host "Scanned $Total files. Wrote $($Rows.Count) rows to $OutputPath"
+    Write-Host ($Rows | Group-Object Repo, Category | Sort-Object Name | Select-Object Name, Count | Format-Table -AutoSize | Out-String)
+}
+
+. "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1"
+
+$script:commentCatalogCategories = @('aaa-marker-outside-csharp', 'aaa-marker-outside-unit-tests', 'aaa-marker-with-narrative',
+    'block-comment', 'comment-based-help', 'docstring', 'jsdoc-block', 'narrative-or-restate', 'section-banner',
+    'suppression-directive', 'trailing-comment', 'xml-doc')
+
+$excludeDirNames = @(
+    'bin', 'obj', 'node_modules', 'dist', 'dist-test', 'dist-integration', '.angular', 'venv', '.venv', '__pycache__',
+    '.git', '.vs', '.idea', 'lib', 'coverage', '.astro', 'playwright-report', 'cucumber-report', '.features-gen', 'test-results', 'StrykerOutput'
+)
+
+$csharpOnlyExcludeDirNames = @('Migrations')
+
+$excludePathFragments = @('\build\lib\')
+
+function Test-Excluded([System.IO.FileInfo]$file) {
+    $parts = $file.FullName.Split([System.IO.Path]::DirectorySeparatorChar)
+    foreach ($p in $parts) {
+        if ($excludeDirNames -contains $p) { return $true }
+        if ($file.Extension -eq '.cs' -and $csharpOnlyExcludeDirNames -contains $p) { return $true }
+        if ($p -match '^\.?venv') { return $true }
+    }
+    if ($file.Name -like '*.min.css') { return $true }
+    foreach ($frag in $excludePathFragments) {
+        if ($file.FullName -like "*$frag*") { return $true }
+    }
+    return $false
+}
+
+function Get-RepoName([string]$fullPath, [string]$root) {
+    if ($RepoPath -and $fullPath.StartsWith($RepoPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $Repo }
+    $rel = $fullPath.Substring($root.Length).TrimStart('\')
+    return $rel.Split('\')[0]
+}
+
+$suppressionPattern = '(#pragma\s+warning\s+(disable|restore)|(eslint|stylelint)-disable|SuppressMessage|(#|--)\s*noqa\b|#\s*type:\s*ignore|#\s*pylint:\s*disable|#\s*pyright:\s*ignore|PSScriptAnalyzer\s+disable|ReSharper\s+disable|NOSONAR|@ts-(nocheck|ignore|expect-error)\b|\b(istanbul|c8)\s+ignore\b|Stryker\s+disable)'
+$aaaBarePattern = '^\s*(//|#)\s*(Arrange|Act|Assert|Given|When|Then)\s*$'
+$aaaNarrativePattern = '^\s*(//|#)\s*(Arrange|Act|Assert|Given|When|Then)\b\s*[:—-]'
+$bannerPattern = '^\s*(//|#)\s*[\u2500\u2550\u2014\-=]{3,}'
+$pinnedActionVersionPattern = '^\s*-?\s*uses:\s*\S+@[0-9a-f]{40}\s+#\s*v?[\w.\-]+\s*$'
+$toolingDirectivePattern = '^\s*(//\s*@ts-check|#Requires\s+-\w+(\s+(@\{[^}]*\}|\S+))?)\s*$'
+
+function ConvertTo-CommentRow($repo, $relPath, $lineNum, $lang, $category, $disposition, $snippet) {
+    [pscustomobject]@{
+        Repo        = $repo
+        Path        = $relPath
+        Line        = $lineNum
+        Language    = $lang
+        Category    = $category
+        Disposition = $disposition
+        Snippet     = ($snippet.Trim() -replace '\s+', ' ')
+    }
+}
+
+function Add-Row {
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Repo,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Path,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][int]$Line,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Language,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Category,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Disposition,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][AllowEmptyString()][string]$Snippet
+    )
+    process {
+        $rows.Add([pscustomobject]@{ Repo = $Repo; Path = $Path; Line = $Line; Language = $Language; Category = $Category; Disposition = $Disposition; Snippet = $Snippet })
+    }
+}
+
+$stringLiteralPattern = '"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|`(?:[^`\\]|\\.)*`'
+
+function ConvertTo-StringLiteralStrippedLine([string]$line) {
+    return [regex]::Replace($line, $stringLiteralPattern, '')
+}
+
+$vendorPragmaPattern = '^\s*#pragma\s+warning\s+(disable|restore)\s+(?<ids>\w+(\s*,\s*\w+)*)\s*$'
+
+function Test-VendorSuppression([string]$code) {
+    if ($code -notmatch $vendorPragmaPattern) { return $false }
+    return -not @($Matches.ids -split '\s*,\s*' | Where-Object { $_ -cnotin $script:vendorSuppressionIds }).Count
+}
+
+function Test-SuppressionDirective([string]$line) {
+    $code = ConvertTo-StringLiteralStrippedLine -line $line
+    return $code -match $suppressionPattern -and -not (Test-VendorSuppression -code $code)
+}
+
+function Search-CStyle($file, $repo, $relPath, $lang) {
+    $text = Read-GateFileText -Path $file.FullName -ErrorAction SilentlyContinue
+    if (-not $text) { return }
+    $lines = $text -split "`r?`n"
+    $block = @{ Inside = $false; IsDoc = $false }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $finding = Get-CStyleLineFinding -line $lines[$i] -block $block -relPath $relPath -lang $lang
+        if ($finding) { ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($i + 1) -lang $lang -category $finding.Category -disposition $finding.Disposition -snippet $lines[$i] }
+    }
+}
+
+function ConvertTo-CommentFinding([string]$Category, [string]$Disposition) {
+    @{ Category = $Category; Disposition = $Disposition }
+}
+
+function Get-CStyleLineFinding([string]$line, $block, [string]$relPath, [string]$lang) {
+    if ($block.Inside) { return Step-CStyleBlockLine -line $line -block $block }
+    $code = ConvertTo-StringLiteralStrippedLine -line $line
+    if ($code -match '/\*') { return Open-CStyleBlock -code $code -block $block }
+    return Get-CStyleLineCommentFinding -line $line -relPath $relPath -lang $lang
+}
+
+function Step-CStyleBlockLine([string]$line, $block) {
+    if ($line -match '\*/') { $block.Inside = $false }
+    if (-not $block.IsDoc -and $line.Trim() -ne '' -and $line -notmatch '^\s*\*') { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+}
+
+function Open-CStyleBlock([string]$code, $block) {
+    $block.IsDoc = $code -match '/\*\*'
+    $block.Inside = $code -notmatch '\*/'
+    if ($code -match $suppressionPattern) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
+    $category = if ($block.IsDoc) { 'jsdoc-block' } else { 'block-comment' }
+    return ConvertTo-CommentFinding -Category $category -Disposition 'needs-triage'
+}
+
+function Get-CStyleLineCommentFinding([string]$line, [string]$relPath, [string]$lang) {
+    if ($line -match '^\s*///') { return ConvertTo-CommentFinding -Category 'xml-doc' -Disposition 'delete-or-migrate' }
+    if ($line -match $toolingDirectivePattern) { return }
+    if ($line -match $aaaBarePattern) { return Get-BareMarkerFinding -relPath $relPath -markersAllowed ($lang -eq 'CSharp') }
+    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
+    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category 'section-banner' -Disposition 'delete' }
+    if ($line -match '^\s*//(?!/)\S?') { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
+    if ($line -match ';\s*//(?!/)' -or $line -match '\}\s*//(?!/)') { return ConvertTo-CommentFinding -Category 'trailing-comment' -Disposition 'needs-triage' }
+}
+
+function Get-BareMarkerFinding([string]$relPath, [bool]$markersAllowed) {
+    if (-not $markersAllowed) { return ConvertTo-CommentFinding -Category 'aaa-marker-outside-csharp' -Disposition 'delete' }
+    if ((Get-ScanArea -RelativePath $relPath) -eq 'test-unit') { return $null }
+    return ConvertTo-CommentFinding -Category 'aaa-marker-outside-unit-tests' -Disposition 'delete'
+}
+
+function Search-HashComment($file, $repo, $relPath, $lang, [switch]$StripPythonDocstrings, [string]$CommentToken = '#', [switch]$IsNumberedMigration) {
+    $text = Read-GateFileText -Path $file.FullName -ErrorAction SilentlyContinue
+    if (-not $text) { return }
+    $token = [regex]::Escape($CommentToken)
+    $leadingPattern = if ($CommentToken -eq '#') { '^\s*#(?!\!)' } else { "^\s*$token" }
+    $trailingPattern = "\S.*\s$token\s\S"
+    $tokenBanner = "^\s*$token\s*[─═—\-=]{3,}"
+    $tokenAaaBare = "^\s*$token\s*(Arrange|Act|Assert|Given|When|Then)\s*$"
+    $tokenAaaNarrative = "^\s*$token\s*(Arrange|Act|Assert|Given|When|Then)\b\s*[:—-]"
+    if ($StripPythonDocstrings) {
+        $text = [regex]::Replace($text, '"""[\s\S]*?"""', { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
+        $text = [regex]::Replace($text, "'''[\s\S]*?'''", { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
+    }
+    $lines = $text -split "`r?`n"
+    $patterns = @{ Leading = $leadingPattern; Trailing = $trailingPattern; Banner = $tokenBanner; AaaBare = $tokenAaaBare; AaaNarrative = $tokenAaaNarrative }
+    $inMigrationHeader = $IsNumberedMigration
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($inMigrationHeader -and $line -match $leadingPattern) { continue }
+        $inMigrationHeader = $inMigrationHeader -and $line.Trim() -eq ''
+        $finding = Get-HashLineFinding -line $line -patterns $patterns -lang $lang -IsNumberedMigration $IsNumberedMigration
+        if ($finding) { ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($i + 1) -lang $lang -category $finding.Category -disposition $finding.Disposition -snippet $line }
+    }
+}
+
+function Get-HashLineFinding([string]$line, $patterns, [string]$lang, [bool]$IsNumberedMigration) {
+    if ($line -match $patterns.AaaBare) { return ConvertTo-CommentFinding -Category 'aaa-marker-outside-csharp' -Disposition 'delete' }
+    if ($line -match $patterns.AaaNarrative) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
+    if ($line -match $patterns.Banner) {
+        $bannerDisposition = if ($IsNumberedMigration) { 'needs-triage' } else { 'delete' }
+        return ConvertTo-CommentFinding -Category 'section-banner' -Disposition $bannerDisposition
+    }
+    if ($line -match $patterns.Leading) { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
+    if ($lang -eq 'Yaml' -and $line -match $pinnedActionVersionPattern) { return }
+    if ((ConvertTo-StringLiteralStrippedLine -line $line) -match $patterns.Trailing) { return ConvertTo-CommentFinding -Category 'trailing-comment' -Disposition 'needs-triage' }
+}
+
+$pythonDocstringStart = '^[rRuU]?["'']'
+$pythonWholeString = '^[rRuU]?(?:"""[\s\S]*?"""|''''''[\s\S]*?''''''|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*'')\s*(?:#.*)?$'
+$pythonDefinitionStart = '^(?:async\s+)?(?:def|class)\s'
+$pythonHeaderEnd = ':\s*(?:#.*)?$'
+
+$pythonLineCode = 'code'
+$pythonLineSkipped = 'skipped'
+$pythonLineDocstring = 'docstring'
+
+function Get-PythonQuoteClose([string]$Code, [int]$Start) {
+    $quote = $Code[$Start]
+    $j = $Start + 1
+    while ($j -lt $Code.Length -and $Code[$j] -ne $quote) {
+        if ($Code[$j] -eq '\') { $j++ }
+        $j++
+    }
+    return $j
+}
+
+function Get-PythonStringEnd([string]$Code, [int]$Start) {
+    $triple = ([string]$Code[$Start]) * 3
+    if ($Start + 3 -le $Code.Length -and $Code.Substring($Start, 3) -eq $triple) {
+        $close = $Code.IndexOf($triple, $Start + 3)
+        if ($close -lt 0) { return @{ Open = $triple; Next = $Code.Length } }
+        return @{ Open = $null; Next = $close + 3 }
+    }
+    return @{ Open = $null; Next = (Get-PythonQuoteClose -Code $Code -Start $Start) + 1 }
+}
+
+function Get-PythonOpenTriple([string]$Code, [string]$Open) {
+    $i = 0
+    if ($Open) {
+        $close = $Code.IndexOf($Open)
+        if ($close -lt 0) { return $Open }
+        $i = $close + 3
+    }
+    while ($i -lt $Code.Length) {
+        $c = $Code[$i]
+        if ($c -eq '#') { return $null }
+        if ($c -ne '"' -and $c -ne "'") {
+            $i++
+            continue
+        }
+        $end = Get-PythonStringEnd -Code $Code -Start $i
+        if ($end.Open) { return $end.Open }
+        $i = $end.Next
+    }
+    return $null
+}
+
+function Get-PythonLineKind($State, [string]$Trimmed) {
+    if (-not $State.Expecting) { return $pythonLineCode }
+    if ($Trimmed -eq '' -or $Trimmed.StartsWith('#')) { return $pythonLineSkipped }
+    $State.Expecting = $false
+    if ($Trimmed -match $pythonDocstringStart -and ($State.Open -or $Trimmed -match $pythonWholeString)) { return $pythonLineDocstring }
+    return $pythonLineCode
+}
+
+function Step-PythonHeader($State, [string]$Trimmed) {
+    if ($Trimmed -match $pythonDefinitionStart) { $State.InHeader = $true }
+    if ($State.InHeader -and $Trimmed -match $pythonHeaderEnd) {
+        $State.InHeader = $false
+        $State.Expecting = $true
+    }
+}
+
+function Get-PythonDocstringLine([string[]]$Lines) {
+    $state = @{ Open = $null; Expecting = $true; InHeader = $false }
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $wasOpen = $state.Open
+        $state.Open = Get-PythonOpenTriple -Code $Lines[$i] -Open $wasOpen
+        if ($wasOpen) { continue }
+        $trimmed = $Lines[$i].Trim()
+        $kind = Get-PythonLineKind -State $state -Trimmed $trimmed
+        if ($kind -eq $pythonLineDocstring) { $i }
+        if ($kind -ne $pythonLineCode) { continue }
+        Step-PythonHeader -State $state -Trimmed $trimmed
+    }
+}
+
+function Search-Python($file, $repo, $relPath) {
+    $text = Read-GateFileText -Path $file.FullName -ErrorAction SilentlyContinue
+    if (-not $text) { return }
+    $lines = $text -split "`r?`n"
+    foreach ($index in @(Get-PythonDocstringLine -Lines $lines)) {
+        ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($index + 1) -lang 'Python' -category 'docstring' -disposition 'migrate-and-delete' -snippet $lines[$index]
+    }
+    Search-HashComment -file $file -repo $repo -relPath $relPath -lang 'Python' -StripPythonDocstrings
+}
+
+function Search-PowerShell($file, $repo, $relPath) {
+    $text = Read-GateFileText -Path $file.FullName -ErrorAction SilentlyContinue
+    if (-not $text) { return }
+    $lines = $text -split "`r?`n"
+    $state = @{ Inside = $false; IsHelp = $false; HereStringEnd = $null }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = Get-PowerShellJudgedText -State $state -Line $lines[$i]
+        if ($null -eq $line) { continue }
+        $finding = Get-PowerShellCommentFinding -State $state -Lines $lines -Index $i -Line $line -RelPath $relPath
+        if ($finding) { ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($i + 1) -lang 'PowerShell' -category $finding.Category -disposition $finding.Disposition -snippet $line }
+    }
+}
+
+function Get-PowerShellJudgedText($State, [string]$Line) {
+    if ($State.HereStringEnd) {
+        if ($Line.StartsWith($State.HereStringEnd)) { $State.HereStringEnd = $null }
+        return $null
+    }
+    if (-not $State.Inside -and (ConvertTo-StringLiteralStrippedLine -line $Line) -match '@([''"])\s*$') {
+        $State.HereStringEnd = $Matches[1] + '@'
+        return $Line.Substring(0, $Line.LastIndexOf('@'))
+    }
+    return $Line
+}
+
+function Get-PowerShellBlockLineFinding($State, [string]$Line) {
+    if ($Line -match '#>') { $State.Inside = $false }
+    if (-not $State.IsHelp -and $Line.Trim() -ne '') { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+}
+
+function Get-PowerShellBlockOpenFinding($State, [string[]]$Lines, [int]$Index, [string]$Code) {
+    $State.Inside = $Code -notmatch '#>'
+    $State.IsHelp = ($Lines[$Index..([Math]::Min($Index + 15, $Lines.Count - 1))] -join "`n") -match '\.SYNOPSIS|\.DESCRIPTION|\.EXAMPLE'
+    if ($State.IsHelp) { return ConvertTo-CommentFinding -Category 'comment-based-help' -Disposition 'migrate-and-delete' }
+    if (-not $State.Inside) { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+}
+
+function Get-PowerShellCommentFinding($State, [string[]]$Lines, [int]$Index, [string]$Line, [string]$RelPath) {
+    if ($State.Inside) { return Get-PowerShellBlockLineFinding -State $State -Line $Line }
+    $code = ConvertTo-StringLiteralStrippedLine -line $Line
+    if ($code -match '<#') { return Get-PowerShellBlockOpenFinding -State $State -Lines $Lines -Index $Index -Code $code }
+    return Get-PowerShellLineFinding -line $Line -relPath $RelPath
+}
+
+function Get-PowerShellLineFinding([string]$line, [string]$relPath) {
+    if ($line -match $toolingDirectivePattern) { return }
+    if ($line -match $aaaBarePattern) { return Get-BareMarkerFinding -relPath $relPath -markersAllowed $false }
+    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
+    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category 'section-banner' -Disposition 'delete' }
+    if ($line -match '^\s*#(?!#)') { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
+}
+
+function Get-CommentScanRoot([string]$WorkspaceRoot, [string]$Repo, [string]$RepoPath) {
+    $scanRoot = if ($RepoPath) { $RepoPath } elseif ($Repo) { Join-Path $WorkspaceRoot $Repo } else { $WorkspaceRoot }
+    if (-not (Test-GateDirectory -Path $scanRoot)) { throw "Repo '$Repo' is not a directory under $WorkspaceRoot." }
+    return $scanRoot
+}
+
+function Get-CommentScanFile([string]$ScanRoot, [string]$PathsFile) {
+    $paths = if ($PathsFile) { @(Read-GateFileLine -Path $PathsFile) }
+    $items = @(Find-GateFileItem -Root $ScanRoot | Where-Object { (Test-CatalogScanFile -File $_ -Catalog 'Comment catalog') -and -not (Test-Excluded -file $_) })
+    Select-ScanPath -PathSet (Get-ScanPathSet -Root $ScanRoot -Paths $paths) -Items $items
+}
+
+function Search-CommentFile($File, [string]$Repo, [string]$Rel, [string]$Lang) {
+    switch ($Lang) {
+        'Python' { Search-Python -file $File -repo $Repo -relPath $Rel }
+        'PowerShell' { Search-PowerShell -file $File -repo $Repo -relPath $Rel }
+        'Shell' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Shell' }
+        'Sql' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Sql' -CommentToken '--' -IsNumberedMigration:($Rel -match '[\\/]migrations[\\/]\d{4}_') }
+        'Yaml' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Yaml' }
+        default { Search-CStyle -file $File -repo $Repo -relPath $Rel -lang $Lang }
+    }
+}
+
+function Invoke-CommentCatalog {
+    param(
+        [Parameter(Mandatory)][string]$WorkspaceRoot,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$VendorSuppressionIds,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [string]$Repo,
+        [string]$RepoPath,
+        [string]$Only,
+        [string]$PathsFile
+    )
+    $script:vendorSuppressionIds = $VendorSuppressionIds
+    if ($RepoPath) {
+        $RepoPath = Get-GateItemPath -Path $RepoPath
+        if (-not $Repo) { $Repo = Split-Path -Leaf $RepoPath }
+        $WorkspaceRoot = Split-Path -Parent $RepoPath
+    }
+    if (-not (Test-GateDirectory -Path $WorkspaceRoot)) {
+        throw "WorkspaceRoot '$WorkspaceRoot' does not exist. Pass -WorkspaceRoot or -RepoPath naming the folder to scan."
+    }
+    $WorkspaceRoot = Get-GateItemPath -Path $WorkspaceRoot
+    $rows = New-Object System.Collections.Generic.List[object]
+
+    Show-ScanStart -WorkspaceRoot $WorkspaceRoot
+
+    $extMap = Get-ScanExtensionMap
+
+    $scanRoot = Get-CommentScanRoot -WorkspaceRoot $WorkspaceRoot -Repo $Repo -RepoPath $RepoPath
+    $files = @(Get-CommentScanFile -ScanRoot $scanRoot -PathsFile $PathsFile)
+
+    $total = $files.Count
+    $n = 0
+    foreach ($f in $files) {
+        $n++
+        if ($n % 200 -eq 0) { Show-ScanProgress -Scanned $n -Total $total }
+        $repo = Get-RepoName -fullPath $f.FullName -root $WorkspaceRoot
+        $rel = $f.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
+        @(Search-CommentFile -File $f -Repo $repo -Rel $rel -Lang $extMap[$f.Extension]) | Add-Row
+    }
+
+    $outDir = Split-Path -Parent $OutputPath
+    New-GateDirectory -Path $outDir
+    Write-GateCsv -Path $OutputPath -Rows @($rows | Sort-Object Repo, Path, Line)
+
+    if ($Only) {
+        $failing = @($rows | Where-Object { $_.Category -ceq $Only })
+        Show-OnlyCategoryResult -Failing $failing -Only $Only -OutputPath $OutputPath
+        return $(if ($failing.Count) { 1 } else { 0 })
+    }
+
+    Show-CatalogSummary -Total $total -Rows $rows -OutputPath $OutputPath
+    return 0
+}

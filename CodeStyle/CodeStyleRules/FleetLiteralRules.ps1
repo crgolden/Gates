@@ -1,0 +1,154 @@
+$script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
+$script:fleetPublicVisibility = 'PUBLIC'
+$script:fleetPathCharacter = '[^\s''"`)\]>,;|*{}<]'
+$script:fleetPathEnd = [char[]]@('.', ':')
+$script:fleetSeparator = '/'
+$script:fleetParentSegment = '..'
+$script:fleetCurrentSegment = '.'
+$script:fleetProfilePath = '(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+Users[\\/]+[^\\/\s''"`<>%$]+'
+$script:fleetUrlToken = '[A-Za-z][A-Za-z0-9+.-]*://[^\s''"`<>)\]]*'
+$script:fleetActionToken = '(?<=\buses:\s*[''"]?)(?<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@''"]*)?)@[^\s''"]+'
+$script:fleetActionHost = 'github.com/'
+$script:fleetJsonExtensions = @('.json', '.map')
+$script:fleetJsonSeparatorEscape = '\\[\\/]'
+$script:fleetJsonOtherEscape = '\\.'
+$script:fleetJsonEscapeBlank = ' '
+$script:fleetDisposition = 'generate-or-configure-it'
+$script:fleetPathCategory = 'names-a-fleet-path'
+$script:fleetHostCategory = 'names-a-fleet-host'
+$script:fleetUrlCategory = 'names-a-private-url'
+$script:fleetProfileCategory = 'names-a-profile-path'
+
+function Get-FleetManifestPath {
+    $path = [Environment]::GetEnvironmentVariable($script:fleetManifestVariable)
+    if (-not [string]::IsNullOrWhiteSpace($path)) { return $path }
+    return [Environment]::GetEnvironmentVariable($script:fleetManifestVariable, 'User')
+}
+
+function ConvertTo-FleetTerm($Manifest) {
+    $rows = @($Manifest.repos | Where-Object { $null -ne $_ })
+    if (-not $rows.Count) { throw 'The fleet manifest lists no repos: rule 29 judges each repo by its row.' }
+    $visibility = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $rows) {
+        if (-not $row.name -or -not $row.visibility -or -not $row.agentGuide) {
+            throw 'Every repos row of the fleet manifest names its name, its visibility and its agentGuide.'
+        }
+        $visibility[[string]$row.name] = [string]$row.visibility
+    }
+    $machines = @($Manifest.machines | Where-Object { $null -ne $_ })
+    if (-not $machines.Count -or @($machines | Where-Object { -not $_.name }).Count) {
+        throw 'The fleet manifest lists its machines, each by its name: rule 29 reads them as the fleet hosts.'
+    }
+    if ($null -eq $Manifest.privateUrls) { throw 'The fleet manifest names no privateUrls: rule 29 reads them as the URL prefixes no public repo holds.' }
+    $guideRoots = @($rows | ForEach-Object { ([string]$_.agentGuide -split '[\\/]')[0] })
+    [pscustomobject]@{
+        Visibility = $visibility
+        Roots      = [string[]]@(@($visibility.Keys) + $guideRoots | Sort-Object -Unique)
+        Hosts      = [string[]]@($machines | ForEach-Object { [string]$_.name })
+        Urls       = [string[]]@($Manifest.privateUrls | Where-Object { $_ })
+    }
+}
+
+function Test-FleetPublicRepo($Terms, [string]$Repo) {
+    if (-not $Terms.Visibility.ContainsKey($Repo)) { throw "The fleet manifest has no repos row for $Repo`: rule 29 judges a repo by its row's visibility." }
+    [string]::Equals($Terms.Visibility[$Repo], $script:fleetPublicVisibility, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-FleetPath([string]$Folder, [string]$Path) {
+    $segments = [Collections.Generic.List[string]]::new()
+    foreach ($segment in @(($Folder + $script:fleetSeparator + $Path) -split '[\\/]')) {
+        if (-not $segment -or $segment -eq $script:fleetCurrentSegment) { continue }
+        if ($segment -ne $script:fleetParentSegment) { $segments.Add($segment); continue }
+        if (-not $segments.Count) { return $null }
+        $segments.RemoveAt($segments.Count - 1)
+    }
+    return $segments -join $script:fleetSeparator
+}
+
+function Get-FleetPathPattern($Terms) {
+    $roots = @($Terms.Roots | Sort-Object { $_.Length } -Descending | ForEach-Object { [regex]::Escape($_) })
+    '(?<![A-Za-z0-9_.-])(?<climb>(?:\.\.[\\/])*)(?<root>' + ($roots -join '|') + ')[\\/](?<rest>' + $script:fleetPathCharacter + '*)'
+}
+
+function Get-FleetRepoPath([string[]]$Paths) {
+    $held = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $Paths) {
+        $parts = @($path -split '[\\/]' | Where-Object { $_ })
+        for ($depth = 1; $depth -le $parts.Count; $depth++) { [void]$held.Add($parts[0..($depth - 1)] -join $script:fleetSeparator) }
+        for ($depth = 0; $depth -lt $parts.Count - 1; $depth++) { [void]$names.Add($parts[$depth]) }
+    }
+    [pscustomobject]@{ Held = $held; Names = $names }
+}
+
+function Test-FleetOwnPath([string]$Folder, [string]$Path, [string]$Root, [scriptblock]$Holds, [scriptblock]$Names) {
+    if ($null -ne (Resolve-FleetPath -Folder $Folder -Path $Path) -and (& $Names $Root)) { return $true }
+    foreach ($base in @([string]::Empty, $Folder)) {
+        $resolved = Resolve-FleetPath -Folder $base -Path $Path
+        if ($resolved -and (& $Holds $resolved)) { return $true }
+    }
+    return $false
+}
+
+function Test-FleetInsideSpan([int]$Index, [object[]]$Spans) {
+    foreach ($span in $Spans) {
+        if ($Index -ge $span.Index -and $Index -lt $span.Index + $span.Length) { return $true }
+    }
+    return $false
+}
+
+function ConvertFrom-FleetJsonEscape([string]$Line) {
+    $separated = [regex]::Replace($Line, $script:fleetJsonSeparatorEscape, $script:fleetSeparator)
+    [regex]::Replace($separated, $script:fleetJsonOtherEscape, $script:fleetJsonEscapeBlank)
+}
+
+function Test-FleetPrivateAction([object[]]$Actions, $Terms) {
+    foreach ($action in $Actions) {
+        $reference = $script:fleetActionHost + $action.Groups['action'].Value + $script:fleetSeparator
+        if (@($Terms.Urls | Where-Object { $reference.Contains($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { return $true }
+    }
+    return $false
+}
+
+function Get-FleetLiteralCategory([string]$Line, $Terms, [string]$Folder, [scriptblock]$Holds, [scriptblock]$Names, [string]$PathPattern) {
+    $actions = @([regex]::Matches($Line, $script:fleetActionToken))
+    if (Test-FleetPrivateAction -Actions $actions -Terms $Terms) { return $script:fleetUrlCategory }
+    $urls = @([regex]::Matches($Line, $script:fleetUrlToken)) + $actions
+    foreach ($match in [regex]::Matches($Line, $PathPattern)) {
+        if (Test-FleetInsideSpan -Index $match.Index -Spans $urls) { continue }
+        $root = $match.Groups['root'].Value
+        $path = $match.Groups['climb'].Value + $root + $script:fleetSeparator + $match.Groups['rest'].Value.TrimEnd($script:fleetPathEnd)
+        if (-not (Test-FleetOwnPath -Folder $Folder -Path $path -Root $root -Holds $Holds -Names $Names)) { return $script:fleetPathCategory }
+    }
+    foreach ($fleetHost in $Terms.Hosts) {
+        if ($Line -match ('(?i)(?<![A-Za-z0-9-])' + [regex]::Escape($fleetHost) + '(?![A-Za-z0-9-])')) { return $script:fleetHostCategory }
+    }
+    foreach ($url in $Terms.Urls) {
+        if ($Line.Contains($url, [StringComparison]::OrdinalIgnoreCase)) { return $script:fleetUrlCategory }
+    }
+    if ($Line -match $script:fleetProfilePath) { return $script:fleetProfileCategory }
+    return $null
+}
+
+function Get-FleetLiteralLine([string[]]$Lines, $Terms, [string]$Folder, [scriptblock]$Holds, [scriptblock]$Names = { $false }, [switch]$Json) {
+    $pattern = Get-FleetPathPattern -Terms $Terms
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $text = if ($Json) { ConvertFrom-FleetJsonEscape -Line $Lines[$i] } else { $Lines[$i] }
+        $category = Get-FleetLiteralCategory -Line $text -Terms $Terms -Folder $Folder -Holds $Holds -Names $Names -PathPattern $pattern
+        if ($category) { [pscustomobject]@{ Line = $i + 1; Raw = $Lines[$i].Trim(); Category = $category; Disposition = $script:fleetDisposition } }
+    }
+}
+
+function Test-FleetTextLine([string[]]$Lines) {
+    -not ([string]::Join([string]::Empty, $Lines).Contains([char]0))
+}
+
+function Get-FleetFileFinding([string[]]$Lines, $Terms, [string]$RelativeFolder, [string]$Extension, $RepoPaths) {
+    if (-not (Test-FleetTextLine -Lines $Lines)) { return }
+    $held = $RepoPaths.Held
+    $names = $RepoPaths.Names
+    $holds = { $held.Contains($args[0]) }.GetNewClosure()
+    $named = { $names.Contains($args[0]) }.GetNewClosure()
+    $json = $Extension -in $script:fleetJsonExtensions
+    Get-FleetLiteralLine -Lines $Lines -Terms $Terms -Folder $RelativeFolder -Holds $holds -Names $named -Json:$json
+}

@@ -1,0 +1,9 @@
+function Get-GatePesterSuiteFile([string]$RepoPath, [string[]]$Paths, [string[]]$Files = (Get-GateRepoFile -RepoPath $RepoPath)) {
+    $suites = @($Files | Where-Object { $_ -like '*.Tests.ps1' -and (Test-StepInputMatch -file $_ -patterns $Paths) } | Sort-Object -Unique)
+    return [string[]]@($suites | ForEach-Object { Join-Path $RepoPath $_ })
+}
+
+function Get-GatePesterCoverageFile([string]$RepoPath, [string[]]$Patterns, [string[]]$Files = (Get-GateRepoFile -RepoPath $RepoPath)) {
+    $sources = @($Files | Where-Object { $_ -like '*.ps1' -and $_ -notlike '*.Tests.ps1' -and (Test-StepInputMatch -file $_ -patterns $Patterns) } | Sort-Object -Unique)
+    return [string[]]@($sources | ForEach-Object { Join-Path $RepoPath $_ })
+}

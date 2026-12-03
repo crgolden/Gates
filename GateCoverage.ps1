@@ -1,0 +1,48 @@
+function Get-CoberturaPath([string]$Report) {
+    "$Report.cobertura.xml"
+}
+
+function Get-CoverageRelativePath([string]$Name, [string]$Source, [string]$Root) {
+    $full = if ([IO.Path]::IsPathRooted($Name) -or -not $Source) { $Name } else { [IO.Path]::Combine($Source, $Name) }
+    $full = [IO.Path]::GetFullPath($full)
+    $relative = if ($full.StartsWith($Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { $full.Substring($Root.Length + 1) } else { $full }
+    return $relative -replace '\\', '/'
+}
+
+function ConvertTo-CoverageLineMap([string]$Cobertura, [string]$RepoRoot) {
+    $root = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+    $files = [Collections.Generic.SortedDictionary[string, Collections.Generic.SortedDictionary[int, bool]]]::new([StringComparer]::Ordinal)
+    $report = [xml]$Cobertura
+    $source = @($report.coverage.sources.source | Where-Object { $_ }) | Select-Object -First 1
+    foreach ($class in @($report.SelectNodes('//class'))) {
+        $relative = Get-CoverageRelativePath -Name ([string]$class.filename) -Source ([string]$source) -Root $root
+        if (-not $files.ContainsKey($relative)) { $files[$relative] = [Collections.Generic.SortedDictionary[int, bool]]::new() }
+        $lines = $files[$relative]
+        foreach ($line in @($class.SelectNodes('lines/line'))) {
+            $number = [int]$line.number
+            $lines[$number] = ([long]$line.hits -gt 0) -or ($lines.ContainsKey($number) -and $lines[$number])
+        }
+    }
+    return $files
+}
+
+function Format-SonarGenericCoverage($Files) {
+    $builder = [Text.StringBuilder]::new()
+    [void]$builder.AppendLine('<coverage version="1">')
+    foreach ($file in $Files.Keys) {
+        [void]$builder.AppendLine(('  <file path="{0}">' -f [Security.SecurityElement]::Escape($file)))
+        foreach ($entry in $Files[$file].GetEnumerator()) {
+            [void]$builder.AppendLine(('    <lineToCover lineNumber="{0}" covered="{1}"/>' -f $entry.Key, $entry.Value.ToString().ToLowerInvariant()))
+        }
+        [void]$builder.AppendLine('  </file>')
+    }
+    [void]$builder.Append('</coverage>')
+    return $builder.ToString()
+}
+
+function Write-SonarGenericCoverage([string]$Report, [string]$RepoRoot) {
+    $cobertura = Get-CoberturaPath -Report $Report
+    if (-not (Test-GateFile -Path $cobertura)) { return $false }
+    Write-GateFileText -Path $Report -Text (Format-SonarGenericCoverage -Files (ConvertTo-CoverageLineMap -Cobertura (Read-GateFileText -Path $cobertura) -RepoRoot $RepoRoot))
+    return $true
+}

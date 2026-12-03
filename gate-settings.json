@@ -1,0 +1,12 @@
+{
+  "$schema": "gate-settings.schema.json",
+  "queueHeadExpirySeconds": 900,
+  "stepConcurrencyReservedCores": 2,
+  "stepConcurrencyGbPerWorker": 2,
+  "treeExcludedPathspecs": [
+    ":(glob,icase)**/*.md",
+    ":(glob).github/**",
+    ":(glob)**/StrykerOutput/**",
+    ":(glob)**/.sonarqube/**"
+  ]
+}

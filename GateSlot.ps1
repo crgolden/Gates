@@ -1,0 +1,376 @@
+$script:gateStateVariable = 'GATE_STATE_ROOT'
+$script:gateStateFolder = 'crgolden-gates'
+$script:gateSlotPollSeconds = 15
+$script:gateSlotProbeAttempts = 5
+$script:gateSlotProbeMilliseconds = 200
+$script:errorSharingViolation = 32
+$script:gateOwnerVariable = 'GATE_OWNER_VARIABLE'
+$script:gateOwnerProcessVariable = 'GATE_OWNER_PROCESS_VARIABLE'
+
+function Get-GateNamedValue([string]$Variable) {
+    $name = Get-GateVariable -Name $Variable
+    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
+    $value = Get-GateVariable -Name $name.Trim()
+    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+    return $value.Trim()
+}
+
+function Get-GateOwner {
+    return Get-GateNamedValue -Variable $script:gateOwnerVariable
+}
+
+function Get-GateOwnerProcessId {
+    $value = Get-GateNamedValue -Variable $script:gateOwnerProcessVariable
+    $parsed = 0
+    if ($null -eq $value -or -not [int]::TryParse($value, [ref]$parsed) -or $parsed -le 0) { return $null }
+    return $parsed
+}
+
+function Get-GateProcessStart([int]$ProcessId) {
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $process -or $null -eq $process.StartTime) { return $null }
+    return $process.StartTime.ToUniversalTime().ToString('o')
+}
+
+function Test-GateProcessLive($ProcessId, [string]$StartedAt) {
+    $parsed = 0
+    if ($null -eq $ProcessId -or -not [int]::TryParse([string]$ProcessId, [ref]$parsed) -or $parsed -le 0) { return $false }
+    $process = Get-Process -Id $parsed -ErrorAction SilentlyContinue
+    if (-not $process) { return $false }
+    if ($null -eq $process.StartTime) { return $true }
+    return [string]::Equals($process.StartTime.ToUniversalTime().ToString('o'), $StartedAt, [StringComparison]::Ordinal)
+}
+
+function ConvertTo-GateLongPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full -notmatch '~') { return $full }
+    $root = [IO.Path]::GetPathRoot($full)
+    $current = $root
+    foreach ($segment in $full.Substring($root.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)) {
+        $name = $segment
+        if ($segment -match '~' -and (Test-GatePath -Path $current)) {
+            $match = Get-GateChildName -Path $current -Filter $segment
+            if ($match) { $name = $match }
+        }
+        $current = Join-Path $current $name
+    }
+    return $current
+}
+
+function Get-GateStateRoot {
+    $named = Get-GateVariable -Name $script:gateStateVariable
+    if ([string]::IsNullOrWhiteSpace($named)) { $named = Get-GateScopedVariable -Name $script:gateStateVariable -Scope User }
+    if (-not [string]::IsNullOrWhiteSpace($named)) { return ConvertTo-GateLongPath -Path $named }
+    $base = $(Get-GateVariable 'LOCALAPPDATA')
+    if ([string]::IsNullOrWhiteSpace($base)) { return Join-Path (ConvertTo-GateLongPath -Path ([IO.Path]::GetTempPath())) $script:gateStateFolder }
+    return Join-Path (ConvertTo-GateLongPath -Path (Join-Path $base 'Temp')) $script:gateStateFolder
+}
+
+function Get-GateCheckoutKey([string]$Checkout) {
+    $full = (ConvertTo-GateLongPath -Path $Checkout).TrimEnd('\', '/').ToLowerInvariant()
+    return [regex]::Replace($full, '[^a-z0-9]', '-')
+}
+
+function Get-GateRecordsDirectory([string]$Checkout) {
+    return Join-Path (Join-Path (Get-GateStateRoot) 'records') (Get-GateCheckoutKey -Checkout $Checkout)
+}
+
+function Get-GateSlotDirectory {
+    return Get-GateStateRoot
+}
+
+function Write-GateSlotRecord([string]$json, [string]$Name = 'gate-slot') {
+    $bytes = [byte[]]@()
+    if ($json) { $bytes = [Text.Encoding]::UTF8.GetBytes($json) }
+    Write-GateFileInPlace -Path (Join-Path (Get-GateSlotDirectory) "$Name.json") -Bytes $bytes
+}
+
+function Get-GateSlotHolder([string]$Name = 'gate-slot') {
+    $sidecar = Join-Path (Get-GateSlotDirectory) "$Name.json"
+    if (-not (Test-GatePath -Path $sidecar)) { return $null }
+    try { $holder = Read-GateFileText -Path $sidecar | ConvertFrom-Json -DateKind String }
+    catch { return $null }
+    if ($null -eq $holder -or -not (Test-GateProcessLive -ProcessId $holder.pid -StartedAt ([string]$holder.processStartedAt))) { return $null }
+    return $holder
+}
+
+function Enter-GateSlot([string]$Owner, [int]$TimeoutMinutes, [string]$Name = 'gate-slot') {
+    $directory = Get-GateSlotDirectory
+    New-GateDirectory -Path $directory
+    $lock = Join-Path $directory "$Name.lock"
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes($TimeoutMinutes)
+    $attempts = 0
+    while ($true) {
+        $attempts++
+        try {
+            $stream = Open-GateLockFile -Path $lock
+            break
+        }
+        catch [IO.IOException] {
+            if (($_.Exception.HResult -band 0xFFFF) -ne $script:errorSharingViolation) { throw }
+            if ([DateTimeOffset]::UtcNow -ge $deadline -and $attempts -ge $script:gateSlotProbeAttempts) { return $null }
+            if ($attempts -lt $script:gateSlotProbeAttempts) { Start-Sleep -Milliseconds $script:gateSlotProbeMilliseconds }
+            else { Start-Sleep -Seconds $script:gateSlotPollSeconds }
+        }
+    }
+    $slot = [pscustomobject]@{
+        owner            = $Owner
+        token            = [Guid]::NewGuid().ToString('N')
+        pid              = $PID
+        processStartedAt = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+        acquiredAt       = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    try { Write-GateSlotRecord -json ($slot | ConvertTo-Json) -Name $Name }
+    catch {
+        $stream.Dispose()
+        throw
+    }
+    $slot | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
+    $slot | Add-Member -NotePropertyName Name -NotePropertyValue $Name
+    return $slot
+}
+
+function Invoke-SlotFreeStep([scriptblock]$Step, [int]$TimeoutMinutes = 1440) {
+    $held = $script:gateSlot
+    $owner = if ($held) { [string]$held.owner } else { "gate ($(Get-GateVariable -Name 'USERNAME'), owner $(Get-GateOwner))" }
+    if ($held) {
+        Exit-GateSlot -Slot $held
+        $script:gateSlot = $null
+        $script:gateSlotReleased = $true
+        Save-GateRun 'RUNNING'
+    }
+    try {
+        $mutation = Enter-GateSlot -Owner "mutation step of $owner" -TimeoutMinutes $TimeoutMinutes -Name 'mutation-slot'
+        if ($null -eq $mutation) { throw "this account's mutation slot stayed held for $TimeoutMinutes minutes" }
+        try { & $Step }
+        finally { Exit-GateSlot -Slot $mutation }
+    }
+    finally {
+        if ($held) {
+            $script:gateSlot = Enter-GateSlot -Owner $owner -TimeoutMinutes $TimeoutMinutes
+            if ($null -eq $script:gateSlot) { throw "this account's gate slot stayed held for $TimeoutMinutes minutes after a slot-free step" }
+            $script:gateSlotReleased = $false
+            Save-GateRun 'RUNNING'
+        }
+    }
+}
+
+function Get-SessionProbeLockName([string]$SessionId) {
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
+    return 'probe-' + ($SessionId -replace '[^A-Za-z0-9-]', '')
+}
+
+function Enter-SessionProbeLock([string]$SessionId = (Get-GateOwner)) {
+    $name = Get-SessionProbeLockName -SessionId $SessionId
+    if (-not $name -or $(Get-GateVariable 'CRGOLDEN_PROBE_LOCK_HELD')) { return $null }
+    if (Get-GateSlotHolder -Name $name) { Publish-GateLine -Text "PROBE: waiting for this session's earlier probe to end" }
+    do { $lock = Enter-GateSlot -Owner "probe of session $SessionId" -TimeoutMinutes 0 -Name $name } until ($lock)
+    Set-GateVariable -Name 'CRGOLDEN_PROBE_LOCK_HELD' -Value '1'
+    return $lock
+}
+
+function Exit-GateSlot($Slot) {
+    if ($null -eq $Slot) { return }
+    $name = if ($Slot.Name) { [string]$Slot.Name } else { 'gate-slot' }
+    $holder = Get-GateSlotHolder -Name $name
+    if ($holder -and [string]::Equals($holder.token, $Slot.token, [StringComparison]::Ordinal)) {
+        Write-GateSlotRecord -json $null -Name $name
+    }
+    $Slot.Stream.Dispose()
+    if ($name -eq 'gate-slot') { Write-GateQueueNext }
+}
+
+function Get-GateQueuePath {
+    return Join-Path (Get-GateSlotDirectory) 'gate-queue.json'
+}
+
+function Test-GateQueueEntryLive($Entry) {
+    return $null -ne $Entry -and -not [string]::IsNullOrWhiteSpace([string]$Entry.sessionId) -and
+        (Test-GateProcessLive -ProcessId $Entry.pid -StartedAt ([string]$Entry.processStartedAt))
+}
+
+function Copy-GateQueueEntry($Entry, [string]$HeadSince) {
+    return [pscustomobject]@{ sessionId = $Entry.sessionId; repo = $Entry.repo; joinedAt = $Entry.joinedAt
+        pid = $Entry.pid; processStartedAt = $Entry.processStartedAt; headSince = $HeadSince }
+}
+
+function Get-GateQueue([scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry }) {
+    $path = Get-GateQueuePath
+    if (-not (Test-GateFile -Path $path)) { return @() }
+    try { $entries = @(Read-GateFileText -Path $path | ConvertFrom-Json -DateKind String) } catch { return @() }
+    return @($entries | Where-Object { $_ -and $_.sessionId -and (& $IsLive $_) })
+}
+
+function Set-GateQueue {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object[]]$Entries)
+    if ($PSCmdlet.ShouldProcess('gate queue', 'Set')) {
+        New-GateDirectory -Path (Get-GateSlotDirectory)
+        Write-GateFileText -Path (Get-GateQueuePath) -Text (ConvertTo-Json -InputObject @($Entries) -Depth 3)
+    }
+}
+
+function Join-GateQueue([string]$SessionId, [string]$Repo, $ProcessId,
+        [scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry }) {
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { throw "a gate queue entry needs its owner: pass -SessionId, or set $($script:gateOwnerVariable)" }
+    $parsed = 0
+    $started = if ($null -ne $ProcessId -and [int]::TryParse([string]$ProcessId, [ref]$parsed) -and $parsed -gt 0) { Get-GateProcessStart -ProcessId $parsed } else { $null }
+    if ($null -eq $started) {
+        throw "a gate queue entry needs its owner's running process: pass -OwnerProcessId, or set $($script:gateOwnerProcessVariable); '$ProcessId' names none"
+    }
+    $queue = [Collections.Generic.List[object]]::new()
+    foreach ($entry in (Get-GateQueue -IsLive $IsLive)) { $queue.Add($entry) }
+    $at = 0
+    for ($i = 0; $i -lt $queue.Count; $i++) {
+        if ([string]::Equals([string]$queue[$i].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { $at = $i + 1 }
+    }
+    if (-not $at) {
+        $queue.Add([pscustomobject]@{ sessionId = $SessionId; repo = $Repo; joinedAt = [DateTimeOffset]::UtcNow.ToString('o'); pid = $parsed; processStartedAt = $started })
+        $at = $queue.Count
+    }
+    Set-GateQueue -Entries $queue.ToArray()
+    return $at
+}
+
+function Get-GateQueueJoinRefusal($Holder, [object[]]$Queue, [string]$SessionId) {
+    if ($Holder) { return $null }
+    $first = @($Queue | Select-Object -First 1)
+    if ($first.Count -and -not [string]::Equals([string]$first[0].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $state = if ($first.Count) { 'this owner is first in the queue' } else { 'nobody whose turn comes first is queued' }
+    return "GATE QUEUE: the gate slot is free and $state, so there is no turn to wait for: launch your gate now; no queue entry was written"
+}
+
+function Get-GateQueueHeadExpiry([string]$Path = (Get-GateSettingsPath)) {
+    return [TimeSpan]::FromSeconds([int](Read-GateFileText -Path $Path | ConvertFrom-Json).queueHeadExpirySeconds)
+}
+
+function Get-GateHandover {
+    $path = Get-GateHandoverPath
+    if (-not (Test-GateFile -Path $path)) { return $null }
+    try { return Read-GateFileText -Path $path | ConvertFrom-Json }
+    catch { return $null }
+}
+
+function Test-HandoverOwedTo($Handover, [string]$SessionId) {
+    return $null -ne $Handover -and -not $Handover.delivered -and
+        [string]::Equals([string]$Handover.to, $SessionId, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-GateQueueHead([object[]]$Queue, [DateTimeOffset]$Now, [TimeSpan]$Expiry) {
+    $entries = [Collections.Generic.List[object]]::new()
+    foreach ($entry in @($Queue)) { $entries.Add((Copy-GateQueueEntry -Entry $entry -HeadSince $entry.headSince)) }
+    while ($entries.Count) {
+        $since = [DateTimeOffset]::MinValue
+        if ([string]::IsNullOrWhiteSpace([string]$entries[0].headSince) -or
+            -not [DateTimeOffset]::TryParse([string]$entries[0].headSince, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$since)) {
+            $entries[0].headSince = $Now.ToString('o')
+            break
+        }
+        if (($Now - $since) -le $Expiry) { break }
+        $entries.RemoveAt(0)
+    }
+    return $entries.ToArray()
+}
+
+function Get-GateQueueRefusal([string]$SessionId, [scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry },
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [TimeSpan]$Expiry = (Get-GateQueueHeadExpiry)) {
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
+    $queue = @(Get-GateQueue -IsLive $IsLive)
+    if (-not $queue.Count) { return $null }
+    $resolved = @(Resolve-GateQueueHead -Queue $queue -Now $Now -Expiry $Expiry)
+    if ($resolved.Count -ne $queue.Count -or [string]$resolved[0].headSince -ne [string]$queue[0].headSince) { Set-GateQueue -Entries $resolved }
+    if (-not $resolved.Count) { return $null }
+    if ([string]::Equals([string]$resolved[0].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    return "owner $($resolved[0].sessionId) is first in this account's gate queue (joined $($resolved[0].joinedAt), first since $($resolved[0].headSince)) and a gate starts only when the queue is empty or its owner is first: join with Join-GateQueue.ps1 -Repo <Repo> and wait for that owner's turn to pass"
+}
+
+function Remove-FromGateQueue {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$SessionId, [scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry })
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return }
+    $path = Get-GateQueuePath
+    if (-not (Test-GateFile -Path $path)) { return }
+    if ($PSCmdlet.ShouldProcess($SessionId, 'Remove from gate queue')) {
+        Set-GateQueue -Entries @(Get-GateQueue -IsLive $IsLive | Where-Object { -not [string]::Equals([string]$_.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase) })
+    }
+}
+
+function Get-GateHandoverPath {
+    return Join-Path (Get-GateSlotDirectory) 'gate-handover.json'
+}
+
+function Set-GateHandover {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([object]$Record)
+    if ($PSCmdlet.ShouldProcess('gate handover', 'Set')) {
+        New-GateDirectory -Path (Get-GateSlotDirectory)
+        Write-GateFileText -Path (Get-GateHandoverPath) -Text (ConvertTo-Json -InputObject $Record -Depth 3)
+    }
+}
+
+function Write-GateQueueNext([scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry },
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [string]$From = (Get-GateOwner)) {
+    $queue = @(Get-GateQueue -IsLive $IsLive)
+    if (-not $queue.Count) { return }
+    $queue[0] = Copy-GateQueueEntry -Entry $queue[0] -HeadSince $Now.ToString('o')
+    Set-GateQueue -Entries $queue
+    $next = $queue[0]
+    Set-GateHandover -Record ([ordered]@{ from = $From; to = [string]$next.sessionId; since = $Now.ToString('o'); delivered = $false })
+    Publish-GateLine -Text "GATE QUEUE NEXT: owner $($next.sessionId) is first in the queue and the slot is free; $(Get-GateHandoverPath) records the handover until it takes the slot"
+}
+
+function Format-GateSlotLine($Holder) {
+    if ($Holder) { return "slot: held by $($Holder.owner), pid $($Holder.pid), since $($Holder.acquiredAt)" }
+    'slot: free'
+}
+
+function Format-GateQueue([object[]]$Entries) {
+    $place = 0
+    foreach ($entry in $Entries) {
+        $place++
+        "  $place. session $($entry.sessionId) for $($entry.repo), joined $($entry.joinedAt)"
+    }
+    if (-not $place) { '  (queue empty)' }
+}
+
+function Resolve-GateSlotForGate([string]$Repo) {
+    $holder = Get-GateSlotHolder
+    if ($holder -and -not [string]::IsNullOrWhiteSpace($(Get-GateVariable 'CRGOLDEN_GATE_SLOT_TOKEN')) -and
+        [string]::Equals($holder.token, $(Get-GateVariable 'CRGOLDEN_GATE_SLOT_TOKEN'), [StringComparison]::Ordinal)) {
+        return [pscustomobject]@{ Slot = $null; Note = "gate slot held by the launching process: $($holder.owner)"; Refusal = $null }
+    }
+    $behind = if ($holder) { $null } else { Get-GateQueueRefusal -SessionId (Get-GateOwner) }
+    if ($behind) { return [pscustomobject]@{ Slot = $null; Note = $null; Refusal = "the slot is free, but $behind" } }
+    try { $slot = Enter-GateSlot -Owner "gate $Repo ($(Get-GateVariable -Name 'USERNAME'), owner $(Get-GateOwner))" -TimeoutMinutes 0 }
+    catch {
+        return [pscustomobject]@{ Slot = $null; Note = $null
+            Refusal = "could not open this account's gate slot in $(Get-GateSlotDirectory): $($_.Exception.Message)" }
+    }
+    if ($null -eq $slot) {
+        $current = Get-GateSlotHolder
+        $who = if ($current) { "$($current.owner), pid $($current.pid), since $($current.acquiredAt)" } else { 'a process that left no holder record' }
+        return [pscustomobject]@{ Slot = $null; Note = $null
+            Refusal = "this account's gate slot is held by $who; one gate at a time per account" }
+    }
+    Remove-FromGateQueue -SessionId (Get-GateOwner)
+    return [pscustomobject]@{ Slot = $slot; Note = $null; Refusal = $null }
+}
+
+function Enter-GateSlotForGate([string]$Repo, [string]$Verdict = 'GATE: FAILED') {
+    $resolved = Resolve-GateSlotForGate -Repo $Repo
+    if ($resolved.Refusal) {
+        Exit-GateFailure -Text "$Verdict ($($resolved.Refusal))"
+    }
+    if ($resolved.Note) { Publish-GateLine -Text $resolved.Note }
+    Complete-GateHandover -SessionId (Get-GateOwner)
+    return $resolved.Slot
+}
+
+function Complete-GateHandover {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$SessionId, $Handover = (Get-GateHandover))
+    if ([string]::IsNullOrWhiteSpace($SessionId) -or -not (Test-HandoverOwedTo $Handover $SessionId)) { return }
+    if ($PSCmdlet.ShouldProcess('gate handover', 'Complete')) {
+        Set-GateHandover -Record ([ordered]@{ from = $Handover.from; to = $Handover.to; since = $Handover.since; delivered = $true })
+    }
+}

@@ -1,0 +1,127 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+
+BeforeAll {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
+    Mock Get-GateVariable { throw 'Get-GateVariable is an adapter, which a unit test replaces' }
+    Mock Set-GateVariable { throw 'Set-GateVariable is an adapter, which a unit test replaces' }
+    Mock Enter-GateFolder { throw 'Enter-GateFolder is an adapter, which a unit test replaces' }
+    Mock Exit-GateFolder { throw 'Exit-GateFolder is an adapter, which a unit test replaces' }
+    Mock Invoke-GateNative { throw 'Invoke-GateNative is an adapter, which a unit test replaces' }
+    Mock Invoke-GateCommandWithError { throw 'Invoke-GateCommandWithError is an adapter, which a unit test replaces' }
+    function Write-FakeVariable([string]$Name, [AllowNull()][object]$Value) {
+        if ($null -eq $Value) { $script:variables.Remove($Name) } else { $script:variables[$Name] = [string]$Value }
+    }
+}
+
+Describe 'Use-GateVariable' {
+    BeforeEach {
+        $script:variables = @{}
+        $script:events = [Collections.Generic.List[string]]::new()
+        Mock Get-GateVariable { $script:variables[$Name] }
+        Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value; $script:events.Add("set $Name") }
+        $script:set, $script:unset = (Get-UppercaseToken), (Get-UppercaseToken)
+        $script:earlier, $script:value, $script:other = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:variables[$script:set] = $script:earlier
+    }
+    It 'must-scope: the body sees each value it is handed' {
+        $seen = Use-GateVariable -Environment @{ $script:set = $script:value; $script:unset = $script:other } -Body { "$($script:variables[$script:set])|$($script:variables[$script:unset])" }
+        $seen | Should -Be "$($script:value)|$($script:other)"
+    }
+    It 'must-restore: every variable reads as before once the body ends, an unset one unset again' {
+        $null = Use-GateVariable -Environment @{ $script:set = $script:value; $script:unset = $script:other } -Body { }
+        "$($script:variables[$script:set])|$($null -eq $script:variables[$script:unset])" | Should -Be "$($script:earlier)|True"
+    }
+    It 'must-remove: a null value hides the variable from the body only' {
+        $seen = Use-GateVariable -Environment @{ $script:set = $null } -Body { $null -eq $script:variables[$script:set] }
+        "$seen|$($script:variables[$script:set])" | Should -Be "True|$($script:earlier)"
+    }
+    It 'must-restore: a body that throws still leaves the variable as before, and the throw reaches the caller' {
+        { Use-GateVariable -Environment @{ $script:set = $script:value } -Body { throw 'body failed' } } | Should -Throw 'body failed'
+        $script:variables[$script:set] | Should -Be $script:earlier
+    }
+    It 'must-return: the body''s output is the call''s output' {
+        Use-GateVariable -Environment @{ $script:set = $script:value } -Body { $script:other } | Should -Be $script:other
+    }
+    It 'control: an environment with no names sets nothing and still runs the body' {
+        Use-GateVariable -Environment @{} -Body { $script:value } | Should -Be $script:value
+        $script:events | Should -BeNullOrEmpty
+    }
+    It 'control: a null environment sets nothing and still runs the body' {
+        Use-GateVariable -Environment $null -Body { $script:value } | Should -Be $script:value
+        $script:events | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Use-GateFolder' {
+    BeforeEach {
+        $script:events = [Collections.Generic.List[string]]::new()
+        $script:folder = "C:\$(Get-LowercaseToken)"
+        Mock Enter-GateFolder { $script:events.Add("enter $Path") }
+        Mock Exit-GateFolder { $script:events.Add('exit') }
+    }
+    It 'must-order: enters the folder, runs the body, then leaves it' {
+        $null = Use-GateFolder -Path $script:folder -Body { $script:events.Add('body') }
+        $script:events | Should -Be @("enter $($script:folder)", 'body', 'exit')
+    }
+    It 'must-leave: a body that throws still leaves the folder' {
+        { Use-GateFolder -Path $script:folder -Body { throw 'body failed' } } | Should -Throw 'body failed'
+        $script:events[-1] | Should -Be 'exit'
+    }
+    It 'must-return: what the body run in the folder writes is the call''s output' {
+        $value = Get-LowercaseToken
+        Use-GateFolder -Path $script:folder -Body { $value } | Should -Be $value
+    }
+}
+
+Describe 'Invoke-GateCommandInFolder' {
+    BeforeEach {
+        $script:variables = @{}
+        $script:events = [Collections.Generic.List[string]]::new()
+        Mock Get-GateVariable { $script:variables[$Name] }
+        Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value }
+        Mock Enter-GateFolder { $script:events.Add("enter $Path") }
+        Mock Exit-GateFolder { $script:events.Add('exit') }
+        $script:command, $script:argument, $script:line = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:folder = "C:\$(Get-LowercaseToken)"
+        $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)
+    }
+    It 'must-run: the command and its arguments in the folder, with the variables it is handed, returning its lines' {
+        Mock Invoke-GateCommandWithError { $script:events.Add("run $Command $($Arguments -join ' ') $($script:variables[$script:name])"); [pscustomobject]@{ ExitCode = 1; Output = [string[]]@($script:line) } }
+        $output = Invoke-GateCommandInFolder -Command $script:command -Arguments @($script:argument) -WorkingDirectory $script:folder -Environment @{ $script:name = $script:value }
+        $output | Should -Be @($script:line)
+        $script:events | Should -Be @("enter $($script:folder)", "run $($script:command) $($script:argument) $($script:value)", 'exit')
+    }
+    It 'must-restore: the variable reads as before once the command ends' {
+        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@() } }
+        $null = Invoke-GateCommandInFolder -Command $script:command -Arguments @() -WorkingDirectory $script:folder -Environment @{ $script:name = $script:value }
+        $script:variables[$script:name] | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-GateStreamedCommand' {
+    BeforeEach {
+        $script:variables = @{}
+        $script:events = [Collections.Generic.List[string]]::new()
+        Mock Get-GateVariable { $script:variables[$Name] }
+        Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value }
+        Mock Enter-GateFolder { $script:events.Add("enter $Path") }
+        Mock Exit-GateFolder { $script:events.Add('exit') }
+        $script:command, $script:argument, $script:line = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:folder = "C:\$(Get-LowercaseToken)"
+        $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)
+    }
+    It 'must-run: the command streams its output from the folder, with the variables it is handed' {
+        Mock Invoke-GateNative { $script:events.Add("run $Command $($Arguments -join ' ') $($script:variables[$script:name])"); $script:line }
+        $output = Invoke-GateStreamedCommand -Command $script:command -Arguments @($script:argument) -WorkingDirectory $script:folder -Environment @{ $script:name = $script:value }
+        $output | Should -Be $script:line
+        $script:events | Should -Be @("enter $($script:folder)", "run $($script:command) $($script:argument) $($script:value)", 'exit')
+    }
+    It 'must-clear: an exit code an earlier command left is gone before the command runs' {
+        $global:LASTEXITCODE = Get-GeneratedNumber
+        Mock Invoke-GateNative { $script:seenCode = $global:LASTEXITCODE }
+        $null = Invoke-GateStreamedCommand -Command $script:command -Arguments @() -WorkingDirectory $script:folder
+        $script:seenCode | Should -BeNullOrEmpty
+    }
+}

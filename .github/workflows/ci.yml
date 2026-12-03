@@ -1,0 +1,93 @@
+name: Gate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  gate:
+    name: Lint and test the gate library
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      TZ: UTC
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install pinned PowerShell modules
+        run: pwsh -NoProfile -File scripts/gate/Install-GateModules.ps1
+
+      - name: Gate settings
+        run: if (-not (Test-Json -Path gate-settings.json -SchemaFile gate-settings.schema.json)) { exit 1 }
+
+      - name: PSScriptAnalyzer
+        run: pwsh -NoProfile -File Invoke-GateScriptAnalyzer.ps1 -Path $env:GITHUB_WORKSPACE -Settings PSScriptAnalyzerSettings.psd1
+
+      - name: Gate shape
+        run: pwsh -NoProfile -File scripts/gate/Assert-GateShape.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Gate loads
+        run: pwsh -NoProfile -File scripts/gate/Assert-GateLoads.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Entry loaders
+        run: pwsh -NoProfile -File scripts/gate/Assert-EntryLoaders.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Gate doubles
+        run: pwsh -NoProfile -File scripts/gate/Assert-GateDoubles.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Comment patterns
+        run: pwsh -NoProfile -File scripts/gate/Assert-CommentPatterns.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Pester data tables
+        run: pwsh -NoProfile -File scripts/gate/Assert-PesterTables.ps1 -Repo $env:GITHUB_WORKSPACE
+
+      - name: Pester unit tests
+        run: pwsh -NoProfile -File Invoke-PesterStep.ps1 -RepoPath $env:GITHUB_WORKSPACE -Paths '*,!integration/*' -Sequential -Coverage $env:COVERAGE -Report coverage-reports/pester-unit-coverage.xml
+        env:
+          COVERAGE: '*.ps1,!Tests/*,!CodeStyle/Tests/*,!CommentAudit/Tests/*,!integration/*,!Gate*IO.ps1'
+
+      - name: Pester integration tests
+        run: pwsh -NoProfile -File Invoke-PesterStep.ps1 -RepoPath $env:GITHUB_WORKSPACE -Paths 'integration/*' -Sequential -Coverage $env:COVERAGE -Report coverage-reports/pester-integration-coverage.xml
+        env:
+          COVERAGE: 'Gate*IO.ps1'
+
+      - name: SonarCloud analysis
+        if: github.actor != 'dependabot[bot]'
+        uses: sonarsource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.sources=.
+            -Dsonar.tests=.
+            -Dsonar.test.inclusions=**/Tests/**,**/*.Tests.ps1,integration/**
+            -Dsonar.exclusions=.scannerwork/**,coverage-reports/**
+            -Dsonar.cpd.exclusions=**/Tests/**,**/*.Tests.ps1,integration/**
+            -Dsonar.coverageReportPaths=coverage-reports/pester-unit-coverage.xml,coverage-reports/pester-integration-coverage.xml
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.scanner.skipJreProvisioning=true
+            -Dsonar.scm.use.blame.algorithm=GIT_NATIVE_BLAME
+
+      - name: Fail on open Sonar issues
+        if: github.actor != 'dependabot[bot]'
+        uses: ./actions/sonar-analysis
+        with:
+          project-key: ${{ vars.SONAR_PROJECT_KEY }}
+          token: ${{ secrets.SONAR_TOKEN }}
+          pull-request: ${{ github.event.pull_request.number }}
+          branch: ${{ github.ref_name }}

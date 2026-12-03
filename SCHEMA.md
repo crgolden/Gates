@@ -1,0 +1,53 @@
+# Gate state
+
+What the gate library writes outside a checkout, and where. Any reader (a hook, a dashboard, an audit) reads these
+files as data, through this document, never through the library's code.
+
+## The state root
+
+One folder per account, `Get-GateStateRoot` (`GateSlot.ps1`):
+
+1. `GATE_STATE_ROOT`, when it is set and not blank, in the process environment and else the User environment;
+2. else `crgolden-gates` under `%LOCALAPPDATA%\Temp`;
+3. else `crgolden-gates` under the process's temp folder.
+
+It is never `%TEMP%`: a Remote Desktop logon's `%TEMP%` can be a numbered subfolder (`Temp\2`) while a scheduled
+task's is `Temp`, and the slot must be one per account. The root sits in the temp tree on purpose: every file in it is
+working state, a swept file costs at most a full gate run, and no reader may treat a missing file as anything but a
+fresh start. A path is long-path normalized once, where the root is read.
+
+## Files
+
+| Path under the root | Writer | Content |
+|---|---|---|
+| `gate-slot.lock` | the gate holding the slot | empty; opened with no sharing for the gate's life, so it is held exactly while the holder lives and a crash frees it |
+| `gate-slot.json` | the slot's holder | `owner`, `token`, `pid`, `processStartedAt` and `acquiredAt` (ISO 8601 UTC); a claim beside the lock, never the lock itself, naming its holder only while that pid runs with that start time |
+| `mutation-slot.lock`, `mutation-slot.json` | a mutation step | the same pair, for the one mutation run an account runs at a time |
+| `probe-<session>.lock`, `probe-<session>.json` | a probe | the same pair, so one owner's probes run in turn |
+| `gate-queue.json` | `Join-GateQueue.ps1` | the ordered queue of owners waiting for the slot: per entry `sessionId` (the owner), `repo`, `joinedAt`, `pid` and `processStartedAt` (the owner's process, live only while both match), and `headSince` once it is first |
+| `gate-handover.json` | `Write-GateQueueNext`, on every slot release and when the queue's head leaves a free slot | the last handover: `from` (the releasing owner), `to` (the owner handed the free slot), `since`, and `delivered`, false until the head's gate takes the slot or a reader records that it woke the head |
+| `records\<checkout key>\<Repo>.<MACHINE>.last.json` | the gate | the gate record: verdict, every step's row, `tree` |
+| `records\<checkout key>\<Repo>.<MACHINE>.json` | the gate | the per-step carry: fingerprints, manifest, tool versions |
+| `<Repo>\` | the gate's steps and probes | the `{output}` token's folder: logs and reports a step writes, and a probe's report (`probe-report.*`, `probe-results\`, `probe-catalog.csv`) |
+| `script-analyzer\<digest>.json` | `Invoke-GateScriptAnalyzer.ps1` | its report cache, keyed by the first 16 hex digits of the SHA-256 of the checkout's lowercased full path |
+| `s\<name>\` | `Get-GateScratchPath` (`GateScratch.ps1`): the tree id's index copy, the comment catalog's output, a lint's plant | a scratch file or folder, removed by its writer when it is done |
+
+A lock is the only liveness signal. A `.json` beside it says who took it, and is read only while its lock is held.
+
+## Published data
+
+| Path in the Gates checkout | Content |
+|---|---|
+| `gate-settings.json` | `treeExcludedPathspecs`, the git magic pathspecs (`:(glob)...`) a record's `tree` leaves out. A reader takes a checkout's tree id as the gate does: copy the index `git rev-parse --git-path index` names, then with `GIT_INDEX_FILE` set to the copy run `git add -A -- .` with each pathspec as `:(exclude,...)` and `git write-tree`. The record is current exactly while that id equals its `tree` |
+| `CommentAudit/comment-patterns.json` | the comment catalog's scope: `extensions`, a map from file extension (lowercase, with its dot) to the language it is scanned as, and `patterns`, four .NET regular expressions matched case-insensitively against one line: `suppression` (a suppression directive), `aaaBare`, `pinnedActionVersion` and `toolingDirective` (the three allowed comment shapes). A reader finds the checkout as the folder holding the file `GATE_LIBRARY` names. The `Comment patterns` step (`scripts/gate/Assert-CommentPatterns.ps1`) fails when it differs from what the catalogs scan by |
+
+## Data the library reads
+
+| File | Named by | What the library reads |
+|---|---|---|
+| the fleet manifest | `-FleetManifest`, else `GATE_FLEET_MANIFEST` (process, else User) | the code-style catalog's rule 29: `repos`, one row per repository with `name`, `visibility` (`PUBLIC` or `PRIVATE`, as `gh repo view` prints it) and `agentGuide` (a path whose first segment is the folder of agent guides); `machines`, each with its `name`; `privateUrls`, the URL prefixes no public repository may hold, matched in any case; a repository name inside a URL is judged by these prefixes alone, so a link to a private repository fires only when its remote's prefix is listed. Every other key is ignored. A missing file, a missing field, or a scanned repository with no row fails the catalog |
+
+## The checkout key
+
+`Get-GateCheckoutKey`: the checkout's full, long-path-normalized path, trailing separators removed, lowercased, with
+every character but `a`-`z` and `0`-`9` replaced by `-`. The main checkout and each worktree have their own key.

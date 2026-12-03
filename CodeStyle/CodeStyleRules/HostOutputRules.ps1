@@ -1,0 +1,61 @@
+$script:hostOutputExtensions = @('.ps1', '.psm1')
+$script:hostOutCommands = @('Out-Host', 'oh')
+$script:consoleTypes = @('Console', 'System.Console')
+$script:hostVariableName = 'Host'
+$script:hostInterfaceMember = 'UI'
+$script:writeMemberPrefix = 'Write'
+$script:whatIfParameterName = 'WhatIf'
+$script:whatIfPreferenceName = 'WhatIfPreference'
+$script:unsilencedCategory = 'writes-past-every-stream'
+$script:unsilencedDisposition = 'write-to-the-information-stream'
+$script:whatIfCategory = 'runs-what-if-in-a-test'
+$script:whatIfDisposition = 'test-the-logic-not-should-process'
+
+function Test-VariableNamed($Node, [string]$Name) {
+    $Node -is [Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.IsVariable -and
+    [string]::Equals(($Node.VariablePath.UserPath -split ':')[-1], $Name, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-WriteMember($Node) {
+    ([string]$Node.Member.Value).StartsWith($script:writeMemberPrefix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-ConsoleWrite($Node) {
+    $Node -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $Node.Static -and
+    $Node.Expression -is [Management.Automation.Language.TypeExpressionAst] -and
+    $script:consoleTypes -contains $Node.Expression.TypeName.FullName -and (Test-WriteMember $Node)
+}
+
+function Test-HostInterfaceWrite($Node) {
+    if (-not ($Node -is [Management.Automation.Language.InvokeMemberExpressionAst]) -or $Node.Static) { return $false }
+    $owner = $Node.Expression
+    $owner -is [Management.Automation.Language.MemberExpressionAst] -and (Test-VariableNamed $owner.Expression $script:hostVariableName) -and
+    [string]::Equals([string]$owner.Member.Value, $script:hostInterfaceMember, [StringComparison]::OrdinalIgnoreCase) -and (Test-WriteMember $Node)
+}
+
+function Test-UnsilencedWrite($Node) {
+    if ($Node -is [Management.Automation.Language.CommandAst]) { return $script:hostOutCommands -contains $Node.GetCommandName() }
+    (Test-ConsoleWrite $Node) -or (Test-HostInterfaceWrite $Node)
+}
+
+function Test-WhatIfRun($Node) {
+    if ($Node -is [Management.Automation.Language.CommandParameterAst]) {
+        return [string]::Equals($Node.ParameterName, $script:whatIfParameterName, [StringComparison]::OrdinalIgnoreCase)
+    }
+    $Node -is [Management.Automation.Language.AssignmentStatementAst] -and (Test-VariableNamed $Node.Left $script:whatIfPreferenceName)
+}
+
+function Get-HostOutputLine($Tree, [string[]]$Lines, [scriptblock]$Judge, [string]$Category, [string]$Disposition) {
+    $nodes = @($Tree.FindAll($Judge, $true))
+    foreach ($line in @($nodes | ForEach-Object { $_.Extent.StartLineNumber } | Sort-Object -Unique)) {
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $Category; Disposition = $Disposition }
+    }
+}
+
+function Get-HostOutputFinding([string[]]$Lines, [bool]$IsTest) {
+    $tree = [Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
+    Get-HostOutputLine -Tree $tree -Lines $Lines -Judge { param($n) Test-UnsilencedWrite $n } -Category $script:unsilencedCategory -Disposition $script:unsilencedDisposition
+    if ($IsTest) {
+        Get-HostOutputLine -Tree $tree -Lines $Lines -Judge { param($n) Test-WhatIfRun $n } -Category $script:whatIfCategory -Disposition $script:whatIfDisposition
+    }
+}

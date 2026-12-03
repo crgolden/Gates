@@ -1,0 +1,36 @@
+name: Assert Sonar analysis
+description: Fails a SonarCloud branch analysis that holds no lines of code, and any analysis with an open issue.
+inputs:
+  project-key:
+    description: The SonarCloud project key.
+    required: true
+  token:
+    description: A SonarCloud token that can browse the project.
+    required: true
+  pull-request:
+    description: The pull request number the analysis ran on, when it ran on one.
+    required: false
+    default: ''
+  branch:
+    description: The branch the analysis ran on, when it ran on no pull request.
+    required: false
+    default: ''
+  server:
+    description: The SonarCloud server.
+    required: false
+    default: https://sonarcloud.io
+runs:
+  using: composite
+  steps:
+    - name: Assert Sonar analysis
+      shell: pwsh
+      env:
+        SONAR_TOKEN: ${{ inputs.token }}
+        SONAR_PROJECT_KEY: ${{ inputs.project-key }}
+        SONAR_PULL_REQUEST: ${{ inputs.pull-request }}
+        SONAR_BRANCH: ${{ inputs.branch }}
+        SONAR_SERVER: ${{ inputs.server }}
+      run: >
+        & (Join-Path $env:GITHUB_ACTION_PATH 'Assert-SonarAnalysis.ps1')
+        -ProjectKey $env:SONAR_PROJECT_KEY -PullRequest $env:SONAR_PULL_REQUEST
+        -Branch $env:SONAR_BRANCH -Server $env:SONAR_SERVER

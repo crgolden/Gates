@@ -1,0 +1,5 @@
+{
+  "experimentalApiDiagnostics": [
+    { "id": "OPENAI001", "vendor": "OpenAI .NET SDK", "marks": "an API the vendor ships as experimental, with no stable equivalent yet" }
+  ]
+}
