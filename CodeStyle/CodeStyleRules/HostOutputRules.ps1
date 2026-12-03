@@ -20,10 +20,18 @@ function Test-WriteMember($Node) {
     ([string]$Node.Member.Value).StartsWith($script:writeMemberPrefix, [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Test-ConsoleType($Node) {
+    $Node -is [Management.Automation.Language.TypeExpressionAst] -and $script:consoleTypes -contains $Node.TypeName.FullName
+}
+
+function Test-ConsoleStream($Node) {
+    $Node -is [Management.Automation.Language.MemberExpressionAst] -and $Node.Static -and (Test-ConsoleType $Node.Expression)
+}
+
 function Test-ConsoleWrite($Node) {
-    $Node -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $Node.Static -and
-    $Node.Expression -is [Management.Automation.Language.TypeExpressionAst] -and
-    $script:consoleTypes -contains $Node.Expression.TypeName.FullName -and (Test-WriteMember $Node)
+    if (-not ($Node -is [Management.Automation.Language.InvokeMemberExpressionAst]) -or -not (Test-WriteMember $Node)) { return $false }
+    if ($Node.Static) { return Test-ConsoleType $Node.Expression }
+    Test-ConsoleStream $Node.Expression
 }
 
 function Test-HostInterfaceWrite($Node) {
@@ -38,10 +46,18 @@ function Test-UnsilencedWrite($Node) {
     (Test-ConsoleWrite $Node) -or (Test-HostInterfaceWrite $Node)
 }
 
+function Test-WhatIfName([string]$Name) {
+    [string]::Equals($Name, $script:whatIfParameterName, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-WhatIfSplat($Node) {
+    $Node -is [Management.Automation.Language.HashtableAst] -and
+    @($Node.KeyValuePairs | Where-Object { $_.Item1 -is [Management.Automation.Language.StringConstantExpressionAst] -and (Test-WhatIfName $_.Item1.Value) }).Count -gt 0
+}
+
 function Test-WhatIfRun($Node) {
-    if ($Node -is [Management.Automation.Language.CommandParameterAst]) {
-        return [string]::Equals($Node.ParameterName, $script:whatIfParameterName, [StringComparison]::OrdinalIgnoreCase)
-    }
+    if ($Node -is [Management.Automation.Language.CommandParameterAst]) { return Test-WhatIfName $Node.ParameterName }
+    if (Test-WhatIfSplat $Node) { return $true }
     $Node -is [Management.Automation.Language.AssignmentStatementAst] -and (Test-VariableNamed $Node.Left $script:whatIfPreferenceName)
 }
 

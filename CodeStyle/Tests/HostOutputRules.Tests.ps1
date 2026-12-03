@@ -47,6 +47,30 @@ Describe 'Get-HostOutputFinding' {
     It 'must-flag: a write through the host interface named through a scope' {
         (Get-Found -Line "`$global:Host.UI.WriteLine('$(Get-LowercaseToken)')" -IsTest $false).Category | Should -Be @($script:unsilencedCategory)
     }
+    It 'must-flag: a write through the Console error stream' {
+        (Get-Found -Line "[Console]::Error.WriteLine('$(Get-LowercaseToken)')").Category | Should -Be @($script:unsilencedCategory)
+    }
+    It 'must-flag: a write through a Console stream on the full type name' {
+        (Get-Found -Line "[System.Console]::Out.Write('$(Get-LowercaseToken)')" -IsTest $false).Category | Should -Be @($script:unsilencedCategory)
+    }
+    It 'must-flag: WhatIf splatted from a hashtable in a test' {
+        (Get-Found -Line "`$$(Get-LowercaseToken) = @{ WhatIf = `$true }").Category | Should -Be @($script:whatIfCategory)
+    }
+    It 'must-flag: WhatIf splatted under a quoted key in other capitals in a test' {
+        (Get-Found -Line "Set-$(Get-UppercaseToken) @{ 'whatif' = `$true }").Category | Should -Be @($script:whatIfCategory)
+    }
+    It 'control: a Console stream member that writes nothing' {
+        (Get-Found -Line '[Console]::Out.Flush()' -IsTest $false).Count | Should -Be 0
+    }
+    It 'control: a write through another type''s stream' {
+        (Get-Found -Line "[$(Get-UppercaseToken)]::Out.WriteLine('$(Get-LowercaseToken)')" -IsTest $false).Count | Should -Be 0
+    }
+    It 'control: a hashtable with no WhatIf key in a test' {
+        (Get-Found -Line "`$$(Get-LowercaseToken) = @{ WhatIfLog = `$true }").Count | Should -Be 0
+    }
+    It 'control: a WhatIf splat in production code is a dry run, not a test' {
+        (Get-Found -Line "`$$(Get-LowercaseToken) = @{ WhatIf = `$true }" -IsTest $false).Count | Should -Be 0
+    }
     It 'control: loading the rule leaves the WhatIf preference off' {
         $WhatIfPreference | Should -BeFalse
     }
