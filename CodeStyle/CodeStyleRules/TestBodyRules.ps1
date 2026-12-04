@@ -1,20 +1,43 @@
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 
+$script:testLogicRule = 12
+$script:aaaRule = 18
+$script:logicCategoryFormat = '{0}-in-{1}'
+$script:ifKind = 'if'
+$script:nullCoalesceKind = 'null-coalesce'
+$script:matchKind = 'match'
+$script:tsTestNameFormat = 'test-at-line-{0}'
+$script:generatedTheoryDataFormat = 'generated-theory-data-in-{0}'
+$script:aaaMissingFormat = 'aaa-missing-in-{0}'
+$script:splitTestDisposition = 'restructure-split-test'
+$script:useTheoryDisposition = 'restructure-use-theory'
+$script:useAssertThrowsDisposition = 'use-assert-throws'
+$script:useEachDisposition = 'restructure-use-each'
+$script:useParametrizeDisposition = 'restructure-use-parametrize'
+$script:usePytestRaisesDisposition = 'use-pytest-raises'
+$script:splitIntoFactsDisposition = 'split-into-facts'
+$script:addAaaMarkersDisposition = 'add-aaa-markers'
+$script:splitActFromAssertDisposition = 'split-act-from-assert'
+$script:removeEmptyArrangeDisposition = 'remove-empty-arrange'
+$script:removeDuplicateMarkerDisposition = 'remove-duplicate-marker'
+$script:reorderAaaMarkersDisposition = 'reorder-aaa-markers'
+$script:pythonTestDefinitionPattern = '^(\s*)(?:async\s+)?def\s+(' + [regex]::Escape($script:pythonTestPrefix) + '\w*)\s*\('
+
 function ConvertTo-RuleFinding([int]$Line, [string]$Area, [int]$Rule, [string]$Category, [string]$Disposition, [string]$Raw) {
     [pscustomobject]@{ Line = $Line; Area = $Area; Rule = $Rule; Category = $Category; Disposition = $Disposition; Raw = $Raw }
 }
 
 function Get-TestBodyFinding([int[]]$Rules, [string]$Area, [string]$Extension, [string[]]$Lines) {
-    if ($Area -ne 'test-unit') { return }
+    if ($Area -ne $script:scanUnitArea) { return }
     $language = (Get-ScanExtensionMap)[$Extension]
-    if ($Rules -contains 12) {
+    if ($Rules -contains $script:testLogicRule) {
         switch ($language) {
             'CSharp' { Search-TestLogic -area $Area -lines $Lines; Search-GeneratedTheoryData -area $Area -lines $Lines }
             'TypeScript' { Search-TsTestLogic -area $Area -lines $Lines }
             'Python' { Search-PyTestLogic -lines $Lines }
         }
     }
-    if ($Rules -contains 18 -and $language -eq 'CSharp') { Search-TestAaa -area $Area -lines $Lines }
+    if ($Rules -contains $script:aaaRule -and $language -eq 'CSharp') { Search-TestAaa -area $Area -lines $Lines }
 }
 
 function Search-TestLogic($area, $lines) {
@@ -100,7 +123,7 @@ function Search-GeneratedTheoryData($area, $lines) {
         $bodyText = Get-MemberBodyText -lines $lines -i $i[0]
         $readsGeneratedField = @($generatedFields | Where-Object { $bodyText -match ('\b' + [regex]::Escape($_) + '\b') }).Count -gt 0
         if ($bodyText -match $generatorPattern -or $readsGeneratedField) {
-            ConvertTo-RuleFinding -Line ($i[0] + 1) -Area $area -Rule 12 -Category "generated-theory-data-in-$name" -Disposition 'split-into-facts' -Raw $lines[$i[0]]
+            ConvertTo-RuleFinding -Line ($i[0] + 1) -Area $area -Rule $script:testLogicRule -Category ($script:generatedTheoryDataFormat -f $name) -Disposition $script:splitIntoFactsDisposition -Raw $lines[$i[0]]
         }
     }
 }
@@ -133,12 +156,12 @@ function Search-TestAaa($area, $lines) {
     $markers = Get-EmptyAaaMarkerState
     foreach ($walked in @(Read-CSharpTestLine -lines $lines -KeepCommentLines)) {
         switch ($walked.Role) {
-            'expression-test' { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule 18 -Category "aaa-missing-in-$($walked.MethodName)" -Disposition 'add-aaa-markers' -Raw $walked.MethodRaw }
+            'expression-test' { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
             'start' { $markers = Get-EmptyAaaMarkerState }
             'body' { Step-AaaMarker -markers $markers -walked $walked -area $area }
             'end' {
-                if ($markers.SawCombined) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule 18 -Category "aaa-combined-in-$($walked.MethodName)" -Disposition 'split-act-from-assert' -Raw $walked.MethodRaw }
-                elseif (-not $markers.SawAct) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule 18 -Category "aaa-missing-in-$($walked.MethodName)" -Disposition 'add-aaa-markers' -Raw $walked.MethodRaw }
+                if ($markers.SawCombined) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category "aaa-combined-in-$($walked.MethodName)" -Disposition $script:splitActFromAssertDisposition -Raw $walked.MethodRaw }
+                elseif (-not $markers.SawAct) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
                 Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.EntryDepth
             }
             'scope' { Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.Depth }
@@ -165,7 +188,7 @@ function Step-AaaMarker($markers, $walked, $area) {
     [void]$markers.Scopes[$walked.Depth].Add($marker)
     if ($marker -eq 'Act') {
         $markers.SawAct = $true
-        if ($markers.PendingArrange) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule 18 -Category "aaa-empty-arrange-in-$($walked.MethodName)" -Disposition 'remove-empty-arrange' -Raw $walked.MethodRaw }
+        if ($markers.PendingArrange) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category "aaa-empty-arrange-in-$($walked.MethodName)" -Disposition $script:removeEmptyArrangeDisposition -Raw $walked.MethodRaw }
     }
     $markers.PendingArrange = $marker -eq 'Arrange'
 }
@@ -175,13 +198,13 @@ function Resolve-ScopeMarker($area, $methodName, $methodLine, $methodRaw, $scope
     foreach ($scopeDepth in @($scopes.Keys | Where-Object { $_ -gt $keepDepth })) {
         $order = $scopes[$scopeDepth]
         if (@($order | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
-            ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule 18 -Category "aaa-duplicate-in-$methodName" -Disposition 'remove-duplicate-marker' -Raw $methodRaw
+            ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category "aaa-duplicate-in-$methodName" -Disposition $script:removeDuplicateMarkerDisposition -Raw $methodRaw
         }
 
         $ranks = @($order | ForEach-Object { $markerRank[$_] })
         for ($k = 1; $k -lt $ranks.Count; $k++) {
             if ($ranks[$k] -lt $ranks[$k - 1]) {
-                ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule 18 -Category "aaa-out-of-order-in-$methodName" -Disposition 'reorder-aaa-markers' -Raw $methodRaw
+                ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category "aaa-out-of-order-in-$methodName" -Disposition $script:reorderAaaMarkersDisposition -Raw $methodRaw
                 break
             }
         }
@@ -196,28 +219,28 @@ $script:ifPattern = '\bif\s*\('
 $script:elsePattern = '^\s*\}?\s*else\b'
 
 $script:csharpLogicShapes = @(
-    @{ Pattern = $script:ifPattern; Kind = 'if'; Disposition = 'restructure-split-test' }
-    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = 'restructure-split-test' }
-    @{ Pattern = '\bswitch\s*[\(\{]'; Kind = 'switch'; Disposition = 'restructure-split-test' }
-    @{ Pattern = '\b(for|foreach|while)\s*\('; Kind = 'loop'; Disposition = 'restructure-use-theory' }
-    @{ Pattern = $script:tryCatchPattern; Kind = 'try-catch'; Disposition = 'use-assert-throws' }
-    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = 'needs-triage' }
+    @{ Pattern = $script:ifPattern; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\bswitch\s*[\(\{]'; Kind = 'switch'; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\b(for|foreach|while)\s*\('; Kind = 'loop'; Disposition = $script:useTheoryDisposition }
+    @{ Pattern = $script:tryCatchPattern; Kind = 'try-catch'; Disposition = $script:useAssertThrowsDisposition }
+    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = $script:needsTriageDisposition }
 )
 
 $script:typeScriptLogicShapes = @(
-    @{ Pattern = $script:ifPattern; Kind = 'if'; Disposition = 'restructure-split-test' }
-    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = 'restructure-split-test' }
-    @{ Pattern = '\bswitch\s*\('; Kind = 'switch'; Disposition = 'restructure-split-test' }
-    @{ Pattern = '\b(for|while)\s*\('; Kind = 'loop'; Disposition = 'restructure-use-each' }
+    @{ Pattern = $script:ifPattern; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\bswitch\s*\('; Kind = 'switch'; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\b(for|while)\s*\('; Kind = 'loop'; Disposition = $script:useEachDisposition }
     @{ Pattern = $script:tryCatchPattern; Kind = 'try-catch'; Disposition = 'use-expect-throw' }
-    @{ Pattern = '\?\?'; Kind = 'null-coalesce'; Disposition = 'restructure-split-test' }
-    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = 'needs-triage' }
+    @{ Pattern = '\?\?'; Kind = $script:nullCoalesceKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = $script:needsTriageDisposition }
 )
 
 function Get-LogicShapeFinding([object[]]$Shapes, $lineNum, $area, [string]$testName, $code, $raw) {
     foreach ($shape in $Shapes) {
         if ($code -match $shape.Pattern) {
-            return ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "$($shape.Kind)-in-$testName" -Disposition $shape.Disposition -Raw $raw
+            return ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $shape.Kind, $testName) -Disposition $shape.Disposition -Raw $raw
         }
     }
 }
@@ -239,7 +262,7 @@ function Search-TsTestLogic($area, $lines) {
         $state.Depth += $net
         if (-not $state.InBody) { Step-TsTestCall -state $state -code $code -net $net -before $before -lineNum ($i + 1); continue }
         if ($state.Depth -le $state.BodyBase) { $state.InBody = $false; continue }
-        Test-TsLogicLine -lineNum ($i + 1) -area $area -testName "test-at-line-$($state.TestLine)" -code $code -Raw $raw
+        Test-TsLogicLine -lineNum ($i + 1) -area $area -testName ($script:tsTestNameFormat -f $state.TestLine) -code $code -Raw $raw
     }
 }
 
@@ -282,7 +305,7 @@ function Search-PyTestLogic($lines) {
         if ($bracketDepth -lt 0) { $bracketDepth = 0 }
         $indent = $raw.Length - $raw.TrimStart().Length
         if ($statementStart -and $testIndent -ge 0 -and $indent -le $testIndent) { $testIndent = -1 }
-        if ($statementStart -and $raw -match '^(\s*)(?:async\s+)?def\s+(test_\w*)\s*\(') {
+        if ($statementStart -and $raw -match $script:pythonTestDefinitionPattern) {
             $testIndent = $Matches[1].Length
             $testName = $Matches[2]
             continue
@@ -304,13 +327,13 @@ function Get-PyStatementLineIndex($lines) {
 }
 
 function Test-PyLogicLine($lineNum, $testName, $code, $raw, $statementStart) {
-    $area = 'test-unit'
+    $area = $script:scanUnitArea
     if ($statementStart) {
-        if ($code -match '^\s*(if|elif)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "if-in-$testName" -Disposition 'restructure-split-test' -Raw $raw; return }
-        if ($code -match '^\s*else\s*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "else-in-$testName" -Disposition 'restructure-split-test' -Raw $raw; return }
-        if ($code -match '^\s*match\s+.+:\s*$') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "match-in-$testName" -Disposition 'restructure-split-test' -Raw $raw; return }
-        if ($code -match '^\s*(?:async\s+)?(for|while)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "loop-in-$testName" -Disposition 'restructure-use-parametrize' -Raw $raw; return }
-        if ($code -match '^\s*(try|except|finally)\b[^:]*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "try-except-in-$testName" -Disposition 'use-pytest-raises' -Raw $raw; return }
+        if ($code -match '^\s*(if|elif)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:ifKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
+        if ($code -match '^\s*else\s*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "else-in-$testName" -Disposition $script:splitTestDisposition -Raw $raw; return }
+        if ($code -match '^\s*match\s+.+:\s*$') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:matchKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
+        if ($code -match '^\s*(?:async\s+)?(for|while)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "loop-in-$testName" -Disposition $script:useParametrizeDisposition -Raw $raw; return }
+        if ($code -match '^\s*(try|except|finally)\b[^:]*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "try-except-in-$testName" -Disposition $script:usePytestRaisesDisposition -Raw $raw; return }
     }
-    if ($code -match '\S\s+if\s+\S.*\s+else\s+\S') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule 12 -Category "ternary-in-$testName" -Disposition 'needs-triage' -Raw $raw }
+    if ($code -match '\S\s+if\s+\S.*\s+else\s+\S') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "ternary-in-$testName" -Disposition $script:needsTriageDisposition -Raw $raw }
 }

@@ -1,11 +1,24 @@
-$script:testOnlyRules = @(19, 21)
-$script:productionOnlyRules = @(27, 28)
+. (Join-Path $PSScriptRoot 'ScanExclusionRules.ps1')
+. (Join-Path $PSScriptRoot 'WhereItRunsRules.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+
+$script:testLanguageRule = 19
+$script:testTierRule = 20
+$script:testSkipRule = 21
+$script:onePlaceRule = 23
+$script:testOnlyRules = @($script:testLanguageRule, $script:testSkipRule)
+$script:productionOnlyRules = @($script:repoClimbRule, $script:machineBranchRule)
+$script:scopedRules = $script:testOnlyRules + $script:testTierRule + $script:onePlaceRule + $script:productionOnlyRules
+$script:everyScanMode = 'Every'
+$script:directoriesScanMode = 'Directories'
+$script:defaultScanMode = 'Default'
+$script:hiddenFolderMark = '.'
 
 function Test-RuleJudgesFile([int]$Rule, [string]$Area, [bool]$IsTest) {
     if ($script:testOnlyRules -contains $Rule) { return $IsTest }
-    if ($Rule -eq 20) { return $IsTest -and $Area -ne 'test-e2e' }
-    if ($Rule -eq 23) { return -not $IsTest }
-    if ($script:productionOnlyRules -contains $Rule) { return $Area -eq 'prod' -and -not $IsTest }
+    if ($Rule -eq $script:testTierRule) { return $IsTest -and $Area -ne $script:scanE2EArea }
+    if ($Rule -eq $script:onePlaceRule) { return -not $IsTest }
+    if ($script:productionOnlyRules -contains $Rule) { return $Area -eq $script:scanProductionArea -and -not $IsTest }
     $true
 }
 
@@ -16,15 +29,15 @@ function Get-ScanRepoName([string]$FullPath, [string]$Root, [string]$RepoPath, [
 
 function Test-RuleScanItem([string]$FullName, [ValidateSet('Every', 'Directories', 'Default')][string]$Mode, [string]$CatalogPath) {
     switch ($Mode) {
-        'Every' { -not (Test-ExcludedFolderPath -Path $FullName) }
-        'Directories' { $FullName -ne $CatalogPath -and -not (Test-ExcludedFolderPath -Path $FullName) }
+        $script:everyScanMode { -not (Test-ExcludedFolderPath -Path $FullName) }
+        $script:directoriesScanMode { $FullName -ne $CatalogPath -and -not (Test-ExcludedFolderPath -Path $FullName) }
         default { -not (Test-ExcludedScanPath -Path $FullName) }
     }
 }
 
 function ConvertTo-RuleFileEntry([System.IO.FileInfo]$File, [string]$WorkspaceRoot, [string]$RepoPath, [string]$Repo) {
     $name = Get-ScanRepoName -FullPath $File.FullName -Root $WorkspaceRoot -RepoPath $RepoPath -Repo $Repo
-    if ($name.StartsWith('.')) { return }
+    if ($name.StartsWith($script:hiddenFolderMark)) { return }
     $rel = $File.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
     $area = Get-ScanArea -RelativePath $rel
     [pscustomobject]@{

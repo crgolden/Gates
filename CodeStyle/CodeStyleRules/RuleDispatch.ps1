@@ -1,5 +1,3 @@
-$script:unitIsolationExtensions = @('.py', '.cs', '.ts', '.tsx', '.mts', '.cts', '.ps1', '.psm1')
-
 function ConvertTo-RuleFindingRow($Entry, [int]$RuleNumber, $Finding) {
     ConvertTo-CodeStyleRow -repo $Entry.Repo -relPath $Entry.Rel -lineNum $Finding.Line -area $Entry.Area -ruleNum $RuleNumber -category $Finding.Category -disposition $Finding.Disposition -snippet $Finding.Raw
 }
@@ -9,14 +7,14 @@ function Get-CatalogLineRow([string]$Repo, [string]$Rel, [string]$Area, [string]
         $raw = $Lines[$i]
         if ([string]::IsNullOrWhiteSpace($raw)) { continue }
         $findings = @()
-        if ($Extension -eq '.cs') {
+        if ($Extension -eq $script:csharpSourceExtension) {
             $findings += @(Get-CSharpCatalogLineFinding -Raw $raw -Area $Area -Rules $Rules -Continuation $Contexts.Continuation[$i] -MandatedLoggerParameters $LineFacts.Logger -StatementPrefix $Contexts.PrefixBefore[$i] -TypeName $LineFacts.TypeName -Facts $LineFacts.StringFacts -ParsedLocals $LineFacts.ParsedLocals)
         }
-        elseif ($typeScriptExtensions -contains $Extension) {
+        elseif ($script:typeScriptExtensions -contains $Extension) {
             $findings += @(Get-TypeScriptLineFinding -Raw $raw -Rules $Rules)
-            if ($Rules -contains 14) { $findings += @(Get-ComponentInlineStyleFinding -Raw $raw -Area $Area | ForEach-Object { [pscustomobject]@{ Rule = 14; Category = $_.Category; Disposition = $_.Disposition } }) }
+            if ($Rules -contains $script:styleRule) { $findings += @(Get-ComponentInlineStyleFinding -Raw $raw -Area $Area | ForEach-Object { [pscustomobject]@{ Rule = $script:styleRule; Category = $_.Category; Disposition = $_.Disposition } }) }
         }
-        if ($Rules -contains 17) { $findings += @(Get-TimeoutFinding -Area $Area -Raw $raw -Extension $Extension | ForEach-Object { [pscustomobject]@{ Rule = 17; Category = $_.Category; Disposition = $_.Disposition } }) }
+        if ($Rules -contains $script:timeoutRule) { $findings += @(Get-TimeoutFinding -Area $Area -Raw $raw -Extension $Extension | ForEach-Object { [pscustomobject]@{ Rule = $script:timeoutRule; Category = $_.Category; Disposition = $_.Disposition } }) }
         foreach ($finding in $findings) {
             ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum $finding.Rule -category $finding.Category -disposition $finding.Disposition -snippet $raw
         }
@@ -28,13 +26,13 @@ function Get-CatalogFileRow([string]$Repo, [string]$Rel, [string]$Area, [string]
     foreach ($finding in @(Get-TestBodyFinding -Rules $Rules -Area $Area -Extension $Extension -Lines $lines)) {
         ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $finding.Line -area $finding.Area -ruleNum $finding.Rule -category $finding.Category -disposition $finding.Disposition -snippet $finding.Raw
     }
-    $rawMap = Initialize-TestDataFileState -FullName $FullName -Extension $Extension -Rel $Rel -Area $Area -Text $Text -Lines $lines -SweepsTestData ($Area -ne 'prod')
-    $csharp = $Extension -eq '.cs'
+    $rawMap = Initialize-TestDataFileState -FullName $FullName -Extension $Extension -Rel $Rel -Area $Area -Text $Text -Lines $lines -SweepsTestData ($Area -ne $script:scanProductionArea)
+    $csharp = $Extension -eq $script:csharpSourceExtension
     $contexts = if ($csharp) { Get-CSharpLineContextTable -Lines $lines }
     $lineFacts = [pscustomobject]@{
         Logger       = Get-BasePassThroughLoggerParameterSet -text $Text
         TypeName     = [IO.Path]::GetFileNameWithoutExtension($Rel)
-        StringFacts  = if ($csharp -and $Rules -contains 2) { & $StringFacts }
+        StringFacts  = if ($csharp -and $Rules -contains $script:stringTypeRule) { & $StringFacts }
         ParsedLocals = if ($csharp) { Get-ParsedStringLocalTable -Text $Text }
     }
     Get-CatalogLineRow -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $lines -Rules $Rules -Contexts $contexts -LineFacts $lineFacts
@@ -42,17 +40,17 @@ function Get-CatalogFileRow([string]$Repo, [string]$Rel, [string]$Area, [string]
 }
 
 function Get-PythonCatalogRow([string]$Repo, [string]$Rel, [string[]]$Lines, [int[]]$Rules) {
-    foreach ($finding in @(Get-TestBodyFinding -Rules $Rules -Area (Get-CopyScanArea -relPath $Rel) -Extension '.py' -Lines $Lines)) {
+    foreach ($finding in @(Get-TestBodyFinding -Rules $Rules -Area (Get-CopyScanArea -relPath $Rel) -Extension $script:pythonModuleExtension -Lines $Lines)) {
         ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $finding.Line -area $finding.Area -ruleNum $finding.Rule -category $finding.Category -disposition $finding.Disposition -snippet $finding.Raw
     }
-    if ($Rules -contains 11) { Get-TestDataFileFinding -Repo $Repo -Rel $Rel -Area (Get-ScanArea -RelativePath $Rel) -Extension '.py' -Lines $Lines -RawMap $null -Contexts $null -Rules 11 }
+    if ($Rules -contains $script:testDataRule) { Get-TestDataFileFinding -Repo $Repo -Rel $Rel -Area (Get-ScanArea -RelativePath $Rel) -Extension $script:pythonModuleExtension -Lines $Lines -RawMap $null -Contexts $null -Rules $script:testDataRule }
 }
 
 function Get-StyleFileRow([object[]]$Entries, [scriptblock]$ReadText) {
     $extensions = Get-MarkupScanExtension
     foreach ($entry in $Entries) {
         if ($extensions -notcontains $entry.File.Extension -or (Test-VendoredStylePath -Path $entry.File.FullName)) { continue }
-        foreach ($finding in @(Get-StyleFileFinding -Extension $entry.File.Extension -Text (& $ReadText $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 14 -Finding $finding }
+        foreach ($finding in @(Get-StyleFileFinding -Extension $entry.File.Extension -Text (& $ReadText $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:styleRule -Finding $finding }
     }
 }
 
@@ -65,21 +63,21 @@ function Get-FleetLiteralRow([object[]]$Entries, [object[]]$RepoEntries, $Terms,
         if (-not (Test-FleetPublicRepo -Terms $Terms -Repo $entry.Repo)) { continue }
         $folder = [IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.DirectoryName)
         foreach ($finding in @(Get-FleetFileFinding -Lines @(& $ReadLines $entry) -Terms $Terms -RelativeFolder $folder -Extension $entry.File.Extension -RepoPaths $pathsByRepo[$entry.Repo])) {
-            ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 29 -Finding $finding
+            ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:fleetLiteralRule -Finding $finding
         }
     }
 }
 
 function Get-WhereItRunsRow([object[]]$Entries, [int[]]$Rules, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if ($script:machineBranchExtensions -notcontains $entry.File.Extension -or -not (Test-RuleJudgesFile -Rule 27 -Area $entry.Area -IsTest $entry.IsTest)) { continue }
+        if ($script:machineBranchExtensions -notcontains $entry.File.Extension -or -not (Test-RuleJudgesFile -Rule $script:repoClimbRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         $lines = @(& $ReadLines $entry)
-        if ($Rules -contains 27) {
+        if ($Rules -contains $script:repoClimbRule) {
             $depth = Get-FolderDepth -RelativeFolder ([IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.DirectoryName))
-            foreach ($finding in @(Get-RepoClimbFinding -Lines $lines -Depth $depth -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 27 -Finding $finding }
+            foreach ($finding in @(Get-RepoClimbFinding -Lines $lines -Depth $depth -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:repoClimbRule -Finding $finding }
         }
-        if ($Rules -contains 28) {
-            foreach ($finding in @(Get-MachineBranchFinding -Lines $lines -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 28 -Finding $finding }
+        if ($Rules -contains $script:machineBranchRule) {
+            foreach ($finding in @(Get-MachineBranchFinding -Lines $lines -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:machineBranchRule -Finding $finding }
         }
     }
 }
@@ -92,7 +90,7 @@ function Get-RetiredWordRow([object[]]$Entries, [scriptblock]$Exists, [scriptblo
         if (-not $words.Count) { continue }
         $lines = @(& $ReadLines $entry)
         foreach ($word in $words) {
-            foreach ($finding in @(Get-RetiredWordLine -Lines $lines -Word $word)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 26 -Finding $finding }
+            foreach ($finding in @(Get-RetiredWordLine -Lines $lines -Word $word)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:retiredWordRule -Finding $finding }
         }
     }
 }
@@ -100,18 +98,25 @@ function Get-RetiredWordRow([object[]]$Entries, [scriptblock]$Exists, [scriptblo
 function Get-PesterParallelRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]$Read, [scriptblock]$ReadLines) {
     $cache = @{}
     foreach ($entry in $Entries) {
-        if ($entry.File.Name -notlike '*.Tests.ps1') { continue }
+        if (-not $entry.File.Name.EndsWith("$script:pesterSuiteMark$script:powerShellScriptExtension", [StringComparison]::OrdinalIgnoreCase)) { continue }
         $steps = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:pesterManifestFile -Convert { Get-PesterParallelStep $args[0] } -Exists $Exists -Read $Read)
         if (-not $steps.Count) { continue }
         $suite = [IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.FullName).Replace('\', '/')
-        foreach ($finding in @(Get-PesterParallelFinding -Suite $suite -Lines @(& $ReadLines $entry) -Steps $steps)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 25 -Finding $finding }
+        foreach ($finding in @(Get-PesterParallelFinding -Suite $suite -Lines @(& $ReadLines $entry) -Steps $steps)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:pesterParallelRule -Finding $finding }
     }
 }
 
 function Get-HostOutputRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
         if ($script:hostOutputExtensions -notcontains $entry.File.Extension) { continue }
-        foreach ($finding in @(Get-HostOutputFinding -Lines @(& $ReadLines $entry) -IsTest $entry.IsTest)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 30 -Finding $finding }
+        foreach ($finding in @(Get-HostOutputFinding -Lines @(& $ReadLines $entry) -IsTest $entry.IsTest)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:hostOutputRule -Finding $finding }
+    }
+}
+
+function Get-PowerShellTestDataRow([object[]]$Entries, [scriptblock]$ReadLines, [string[]]$Extensions = $script:powerShellTestDataExtensions) {
+    foreach ($entry in $Entries) {
+        if ($Extensions -notcontains $entry.File.Extension -or -not (Test-TestDataArea -Area $entry.Area)) { continue }
+        foreach ($finding in @(Get-PowerShellTestDataFinding -Lines @(& $ReadLines $entry) -RelPath $entry.Rel)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testDataRule -Finding $finding }
     }
 }
 
@@ -122,7 +127,7 @@ function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines) {
         if (-not $kind) { continue }
         $lines = @(& $ReadLines $entry)
         $findings = @(Get-UnitIsolationLine -Kind $kind -Lines $lines)
-        if ($kind -eq 'powershell-unit-test') {
+        if ($kind -eq $script:powerShellUnitTestKind) {
             $sources = @{}
             foreach ($source in @(Get-PowerShellDotSource -Lines $lines)) {
                 $match = Select-RepoFileByName -Entries $judged -Name $source.Name -Repo $entry.Repo
@@ -130,7 +135,7 @@ function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines) {
             }
             $findings += @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $sources)
         }
-        foreach ($finding in $findings) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 24 -Finding $finding }
+        foreach ($finding in $findings) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:unitIsolationRule -Finding $finding }
     }
 }
 
@@ -140,10 +145,10 @@ function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]
         $file = $entry.File
         $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:onePlaceSettingsFile -Convert { ConvertTo-OnePlaceValue $args[0] } -Exists $Exists -Read $Read |
                 Where-Object { Test-OnePlaceFile -File $file -Value $_ })
-        if (-not $values.Count -or -not (Test-RuleJudgesFile -Rule 23 -Area $entry.Area -IsTest $entry.IsTest)) { continue }
+        if (-not $values.Count -or -not (Test-RuleJudgesFile -Rule $script:onePlaceRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         $lines = @(& $ReadLines $entry)
         foreach ($value in $values) {
-            foreach ($finding in @(Get-OnePlaceSpellingLine -Lines $lines -Value $value)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 23 -Finding $finding }
+            foreach ($finding in @(Get-OnePlaceSpellingLine -Lines $lines -Value $value)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:onePlaceRule -Finding $finding }
         }
     }
 }
@@ -151,27 +156,27 @@ function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]
 function Get-LocalRunRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
         if (-not (Test-LocalRunFile -File $entry.File)) { continue }
-        foreach ($finding in @(Get-LocalRunFileFinding -RelPath $entry.Rel -Name $entry.File.Name -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 22 -Finding $finding }
+        foreach ($finding in @(Get-LocalRunFileFinding -RelPath $entry.Rel -Name $entry.File.Name -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:localRunRule -Finding $finding }
     }
 }
 
 function Get-TestSkipRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if (-not (Test-TestSkipExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule 21 -Area $entry.Area -IsTest $entry.IsTest)) { continue }
-        foreach ($finding in @(Get-TestSkipLine -Extension $entry.File.Extension -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 21 -Finding $finding }
+        if (-not (Test-TestSkipExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule $script:testSkipRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
+        foreach ($finding in @(Get-TestSkipLine -Extension $entry.File.Extension -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testSkipRule -Finding $finding }
     }
 }
 
 function Get-TestLanguageRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if (-not (Test-TestLanguageExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule 19 -Area $entry.Area -IsTest $entry.IsTest)) { continue }
-        foreach ($finding in @(Get-TestLanguageFileFinding -Extension $entry.File.Extension -Area $entry.Area -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 19 -Finding $finding }
+        if (-not (Test-TestLanguageExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule $script:testLanguageRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
+        foreach ($finding in @(Get-TestLanguageFileFinding -Extension $entry.File.Extension -Area $entry.Area -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testLanguageRule -Finding $finding }
     }
 }
 
 function Get-TestTierRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if (-not (Test-ProcessLaunchExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule 20 -Area $entry.Area -IsTest $entry.IsTest)) { continue }
-        foreach ($finding in @(Get-TestTierFinding -Extension $entry.File.Extension -Name $entry.File.Name -Area $entry.Area -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber 20 -Finding $finding }
+        if (-not (Test-ProcessLaunchExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule $script:testTierRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
+        foreach ($finding in @(Get-TestTierFinding -Extension $entry.File.Extension -Name $entry.File.Name -Area $entry.Area -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testTierRule -Finding $finding }
     }
 }

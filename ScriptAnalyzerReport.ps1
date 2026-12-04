@@ -1,4 +1,7 @@
 $script:AnalyzedExtensions = @('.ps1', '.psm1', '.psd1')
+$script:analyzerRunKey = '{0} {1} {2}'
+$script:analyzerFindingLine = '{0}:{1} {2} {3}'
+$script:analyzerSummaryLine = '{0} finding(s) from PSScriptAnalyzer {1}; analyzed {2} file(s), carried {3} on unchanged content'
 
 function Get-AnalyzedFile([string]$Root) {
     return @(Get-GateTreeFile -Root $Root |
@@ -34,7 +37,7 @@ function Get-FileFinding([string]$File, [string]$Settings) {
 function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Version, [string]$CachePath) {
     Import-Module PSScriptAnalyzer -RequiredVersion $Version
     $root = Get-GateItemPath -Path $Path
-    $runKey = '{0} {1} {2}' -f $Version, $PSVersionTable.PSVersion, (Get-GateFileHash -Path $Settings)
+    $runKey = $script:analyzerRunKey -f $Version, $PSVersionTable.PSVersion, (Get-GateFileHash -Path $Settings)
     $cached = Read-AnalyzerCache -CachePath $CachePath -RunKey $runKey
     $files = @{}
     $analyzed = 0
@@ -50,11 +53,11 @@ function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Ver
     }
     Save-AnalyzerCache -CachePath $CachePath -RunKey $runKey -Files $files
     $lines = @(foreach ($relative in $files.Keys | Sort-Object) {
-            foreach ($finding in $files[$relative].findings) { '{0}:{1} {2} {3}' -f $relative, $finding.line, $finding.rule, $finding.message }
+            foreach ($finding in $files[$relative].findings) { $script:analyzerFindingLine -f $relative, $finding.line, $finding.rule, $finding.message }
         })
     $carried = $files.Count - $analyzed
     [pscustomobject]@{
-        Lines    = $lines + "$($lines.Count) finding(s) from PSScriptAnalyzer $Version; analyzed $analyzed file(s), carried $carried on unchanged content"
+        Lines    = $lines + ($script:analyzerSummaryLine -f $lines.Count, $Version, $analyzed, $carried)
         ExitCode = [int]($lines.Count -gt 0)
     }
 }

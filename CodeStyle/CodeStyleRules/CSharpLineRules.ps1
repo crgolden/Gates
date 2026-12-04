@@ -1,6 +1,32 @@
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path $PSScriptRoot 'TypeScriptLineRules.ps1')
 
+$script:dateTimeRule = 3
+$script:nullableCollectionRule = 4
+$script:isNullOrEmptyRule = 5
+$script:stringComparisonRule = 8
+$script:adHocLoggingRule = 13
+$script:cSharpLineRules = @($script:emptyStringRule, $script:dateTimeRule, $script:nullableCollectionRule, $script:isNullOrEmptyRule,
+    $script:stringComparisonRule, $script:nullForgivingRule, $script:adHocLoggingRule)
+$script:emptyStringArgumentCategory = 'empty-string-argument'
+$script:useIsNullOrWhiteSpaceDisposition = 'use-isnullorwhitespace'
+$script:dateTimeNowCategory = 'datetime-now'
+$script:dateTimeDeclarationCategory = 'datetime-declaration'
+$script:useDateTimeOffsetDisposition = 'use-datetimeoffset'
+$script:nullableGenericCollectionCategory = 'nullable-generic-collection'
+$script:nullableArrayCategory = 'nullable-array'
+$script:useEmptyCollectionDisposition = 'use-empty-collection'
+$script:useStringEqualsOrdinalDisposition = 'use-string-equals-ordinal'
+$script:useOrdinalDisposition = 'use-ordinal'
+$script:useStringCompareOrdinalDisposition = 'use-string-compare-ordinal'
+$script:useOrdinalIgnoreCaseDisposition = 'use-ordinalignorecase'
+$script:stateOrdinalDisposition = 'state-ordinal'
+$script:consoleWriteCategory = 'console-write'
+$script:removeConsoleWriteDisposition = 'remove-console-write'
+$script:iLoggerFactoryCategory = 'iloggerfactory'
+$script:recordOnActivityDisposition = 'record-on-activity'
+$script:removeAdHocLoggingDisposition = 'remove-ad-hoc-logging'
+
 function Test-CallStatesComparison([string]$code, [int]$nameIndex) {
     $comparisonWords = 'StringComparison|StringComparer|EqualityComparer<|(?<!\w)Comparer<(?!\s*(?:System\.)?[Ss]tring\s*>)|CultureInfo|IFormatProvider'
     $open = $code.IndexOf('(', $nameIndex)
@@ -97,79 +123,79 @@ function Get-CSharpLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [stri
     $noStrWithContinuation = if ($Continuation -eq '') { $noStr } else { $noStr + "`n" + $Continuation }
 
     $bareEmpty = '(?<![.\w])Empty(?![\w<(])'
-    if ($Rules -contains 1) { Get-EmptyStringFinding -code $code -Area $Area -bareEmpty $bareEmpty }
-    if ($Rules -contains 3) { Get-DateTimeFinding -noStr $noStr }
-    if ($Rules -contains 4) { Get-NullableCollectionFinding -noStr $noStr }
+    if ($Rules -contains $script:emptyStringRule) { Get-EmptyStringFinding -code $code -Area $Area -bareEmpty $bareEmpty }
+    if ($Rules -contains $script:dateTimeRule) { Get-DateTimeFinding -noStr $noStr }
+    if ($Rules -contains $script:nullableCollectionRule) { Get-NullableCollectionFinding -noStr $noStr }
 
-    if ($Rules -contains 5) { Get-IsNullOrEmptyFinding -noStr $noStr }
+    if ($Rules -contains $script:isNullOrEmptyRule) { Get-IsNullOrEmptyFinding -noStr $noStr }
 
-    if (($Rules -contains 8) -and -not (Test-EfQueryable -code (($StatementPrefix, $noStr) -join "`n"))) {
+    if (($Rules -contains $script:stringComparisonRule) -and -not (Test-EfQueryable -code (($StatementPrefix, $noStr) -join "`n"))) {
         Get-StringComparisonFinding -noStr $noStr -noStrWithContinuation $noStrWithContinuation
     }
-    if ($Rules -contains 13) { Get-AdHocLoggingFinding -noStr $noStr -MandatedLoggerParameters $MandatedLoggerParameters }
-    if ($Rules -contains 9) { Get-NullForgivingFinding -noStr $noStr }
+    if ($Rules -contains $script:adHocLoggingRule) { Get-AdHocLoggingFinding -noStr $noStr -MandatedLoggerParameters $MandatedLoggerParameters }
+    if ($Rules -contains $script:nullForgivingRule) { Get-NullForgivingFinding -noStr $noStr }
 }
 
 function Get-IsNullOrEmptyFinding([string]$noStr) {
     if ($noStr -match '\bstring\.IsNullOrEmpty\s*\(' -or $noStr -match '(?<![.\w])IsNullOrEmpty\s*\(') {
-        return ConvertTo-CSharpLineFinding -Rule 5 -Category 'isnullorempty' -Disposition 'use-isnullorwhitespace'
+        return ConvertTo-CSharpLineFinding -Rule $script:isNullOrEmptyRule -Category 'isnullorempty' -Disposition $script:useIsNullOrWhiteSpaceDisposition
     }
 }
 
 function Get-NullForgivingFinding([string]$noStr) {
-    if ($noStr -match $script:NullForgivingPattern) { return ConvertTo-CSharpLineFinding -Rule 9 -Category 'null-forgiving' -Disposition 'narrow-the-type' }
+    if ($noStr -match $script:NullForgivingPattern) { return ConvertTo-CSharpLineFinding -Rule $script:nullForgivingRule -Category $script:nullForgivingCategory -Disposition $script:narrowTheTypeDisposition }
 }
 
 function Get-EmptyStringFinding([string]$code, [string]$Area, [string]$bareEmpty) {
-    if ($code -match "\?\?\s*(string\.Empty|`"`"|$bareEmpty)") { return ConvertTo-CSharpLineFinding -Rule 1 -Category 'null-coalesce-to-empty' -Disposition 'use-null' }
-    if ($code -match "\breturn\s+(string\.Empty|`"`"|$bareEmpty)\s*;") { return ConvertTo-CSharpLineFinding -Rule 1 -Category 'returns-empty-string' -Disposition 'use-null' }
-    if ($code -match "=>\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)]") { return ConvertTo-CSharpLineFinding -Rule 1 -Category 'returns-empty-string' -Disposition 'use-null' }
-    if ($code -match "=\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)}]") { return ConvertTo-CSharpLineFinding -Rule 1 -Category 'assigned-empty-string' -Disposition 'use-null' }
-    if ($Area -eq 'prod' -and (Test-EmptyStringValueArgument -code $code -bareEmptyPattern $bareEmpty)) { return ConvertTo-CSharpLineFinding -Rule 1 -Category 'empty-string-argument' -Disposition 'use-null' }
+    if ($code -match "\?\?\s*(string\.Empty|`"`"|$bareEmpty)") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:nullCoalesceToEmptyCategory -Disposition $script:useNullDisposition }
+    if ($code -match "\breturn\s+(string\.Empty|`"`"|$bareEmpty)\s*;") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:returnsEmptyStringCategory -Disposition $script:useNullDisposition }
+    if ($code -match "=>\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)]") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:returnsEmptyStringCategory -Disposition $script:useNullDisposition }
+    if ($code -match "=\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)}]") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:assignedEmptyStringCategory -Disposition $script:useNullDisposition }
+    if ($Area -eq $script:scanProductionArea -and (Test-EmptyStringValueArgument -code $code -bareEmptyPattern $bareEmpty)) { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:emptyStringArgumentCategory -Disposition $script:useNullDisposition }
 }
 
 function Get-DateTimeFinding([string]$noStr) {
-    if ($noStr -match '\bDateTime\.(Now|UtcNow|Today)\b') { return ConvertTo-CSharpLineFinding -Rule 3 -Category 'datetime-now' -Disposition 'use-datetimeoffset' }
-    if ($noStr -match '\bDateTimeKind\b') { return ConvertTo-CSharpLineFinding -Rule 3 -Category 'datetimekind' -Disposition 'use-timespan-zero' }
-    if ($noStr -match '\bGetDateTime\s*\(') { return ConvertTo-CSharpLineFinding -Rule 3 -Category 'reader-getdatetime' -Disposition 'use-getfieldvalue-dto' }
+    if ($noStr -match '\bDateTime\.(Now|UtcNow|Today)\b') { return ConvertTo-CSharpLineFinding -Rule $script:dateTimeRule -Category $script:dateTimeNowCategory -Disposition $script:useDateTimeOffsetDisposition }
+    if ($noStr -match '\bDateTimeKind\b') { return ConvertTo-CSharpLineFinding -Rule $script:dateTimeRule -Category 'datetimekind' -Disposition 'use-timespan-zero' }
+    if ($noStr -match '\bGetDateTime\s*\(') { return ConvertTo-CSharpLineFinding -Rule $script:dateTimeRule -Category 'reader-getdatetime' -Disposition 'use-getfieldvalue-dto' }
     if ($noStr -match '(?<!\w)DateTime\??\s+\w+\s*[{=;,)]' -and $noStr -notmatch 'DateTimeOffset') {
-        return ConvertTo-CSharpLineFinding -Rule 3 -Category 'datetime-declaration' -Disposition 'use-datetimeoffset'
+        return ConvertTo-CSharpLineFinding -Rule $script:dateTimeRule -Category $script:dateTimeDeclarationCategory -Disposition $script:useDateTimeOffsetDisposition
     }
 }
 
 function Get-NullableCollectionFinding([string]$noStr) {
     if ($noStr -match '\b(List|IList|ICollection|IEnumerable|IReadOnlyList|IReadOnlyCollection|HashSet|Dictionary|IDictionary|IReadOnlyDictionary|Collection)<[^>]*>\?\s+\w+') {
-        return ConvertTo-CSharpLineFinding -Rule 4 -Category 'nullable-generic-collection' -Disposition 'use-empty-collection'
+        return ConvertTo-CSharpLineFinding -Rule $script:nullableCollectionRule -Category $script:nullableGenericCollectionCategory -Disposition $script:useEmptyCollectionDisposition
     }
-    if ($noStr -match '\w\[\]\?\s+\w+') { return ConvertTo-CSharpLineFinding -Rule 4 -Category 'nullable-array' -Disposition 'use-empty-collection' }
+    if ($noStr -match '\w\[\]\?\s+\w+') { return ConvertTo-CSharpLineFinding -Rule $script:nullableCollectionRule -Category $script:nullableArrayCategory -Disposition $script:useEmptyCollectionDisposition }
 }
 
 function Get-StringComparisonFinding([string]$noStr, [string]$noStrWithContinuation) {
     if ($noStr -match '[=!]=\s*"' -or $noStr -match '"\s*[=!]=' ) {
-        return ConvertTo-CSharpLineFinding -Rule 8 -Category 'string-literal-equality' -Disposition 'use-string-equals-ordinal'
+        return ConvertTo-CSharpLineFinding -Rule $script:stringComparisonRule -Category 'string-literal-equality' -Disposition $script:useStringEqualsOrdinalDisposition
     }
     if ($noStr -match '[=!]=\s*string\.Empty' -or $noStr -match 'string\.Empty\s*[=!]=') {
-        return ConvertTo-CSharpLineFinding -Rule 8 -Category 'string-empty-equality' -Disposition 'use-isnullorwhitespace'
+        return ConvertTo-CSharpLineFinding -Rule $script:stringComparisonRule -Category 'string-empty-equality' -Disposition $script:useIsNullOrWhiteSpaceDisposition
     }
     Get-UnstatedComparisonCallFinding -noStr $noStr -noStrWithContinuation $noStrWithContinuation
 }
 
 function Get-UnstatedComparisonCallFinding([string]$noStr, [string]$noStrWithContinuation) {
     $ruleEightChecks = @(
-        @{ Rx = '\.(StartsWith|EndsWith|IndexOf|LastIndexOf)\s*\(\s*""'; Cat = 'culture-default-{0}'; Disp = 'use-ordinal' }
-        @{ Rx = '(?<![.\w])(string\.Compare)\s*\('; Cat = 'culture-default-compare'; Disp = 'use-ordinal' }
-        @{ Rx = '\.(CompareTo)\s*\('; Cat = 'compareto-no-overload'; Disp = 'use-string-compare-ordinal' }
-        @{ Rx = '\.(To(?:Lower|Upper))\s*\(\s*\)'; Cat = 'case-fold-to-compare'; Disp = 'use-ordinalignorecase' }
-        @{ Rx = '(?<![.\w])(string\.Equals)\s*\('; Cat = 'equals-without-comparison'; Disp = 'state-ordinal' }
-        @{ Rx = '\.(Equals)\s*\(\s*""'; Cat = 'equals-without-comparison'; Disp = 'state-ordinal' }
-        @{ Rx = '(?<!\bAssert|[Pp]arameters)\.(Contains|Replace)\s*\(\s*""'; Cat = 'ordinal-default-{0}'; Disp = 'state-ordinal' }
-        @{ Rx = '\.(OrderBy|OrderByDescending|ThenBy|ThenByDescending|GroupBy|ToDictionary|Except|Intersect|Union)\s*\(\s*(?!\))'; Cat = 'no-comparer-{0}'; Disp = 'needs-triage' }
-        @{ Rx = '\.(Distinct)\s*\(\s*\)'; Cat = 'no-comparer-{0}'; Disp = 'needs-triage' }
+        @{ Rx = '\.(StartsWith|EndsWith|IndexOf|LastIndexOf)\s*\(\s*""'; Cat = 'culture-default-{0}'; Disp = $script:useOrdinalDisposition }
+        @{ Rx = '(?<![.\w])(string\.Compare)\s*\('; Cat = 'culture-default-compare'; Disp = $script:useOrdinalDisposition }
+        @{ Rx = '\.(CompareTo)\s*\('; Cat = 'compareto-no-overload'; Disp = $script:useStringCompareOrdinalDisposition }
+        @{ Rx = '\.(To(?:Lower|Upper))\s*\(\s*\)'; Cat = 'case-fold-to-compare'; Disp = $script:useOrdinalIgnoreCaseDisposition }
+        @{ Rx = '(?<![.\w])(string\.Equals)\s*\('; Cat = 'equals-without-comparison'; Disp = $script:stateOrdinalDisposition }
+        @{ Rx = '\.(Equals)\s*\(\s*""'; Cat = 'equals-without-comparison'; Disp = $script:stateOrdinalDisposition }
+        @{ Rx = '(?<!\bAssert|[Pp]arameters)\.(Contains|Replace)\s*\(\s*""'; Cat = 'ordinal-default-{0}'; Disp = $script:stateOrdinalDisposition }
+        @{ Rx = '\.(OrderBy|OrderByDescending|ThenBy|ThenByDescending|GroupBy|ToDictionary|Except|Intersect|Union)\s*\(\s*(?!\))'; Cat = 'no-comparer-{0}'; Disp = $script:needsTriageDisposition }
+        @{ Rx = '\.(Distinct)\s*\(\s*\)'; Cat = 'no-comparer-{0}'; Disp = $script:needsTriageDisposition }
     )
 
     foreach ($check in $ruleEightChecks) {
         $name = Get-UncomparedCallName -noStr $noStr -noStrWithContinuation $noStrWithContinuation -Pattern $check.Rx
-        if ($name) { return ConvertTo-CSharpLineFinding -Rule 8 -Category ([string]::Format($check.Cat, $name)) -Disposition $check.Disp }
+        if ($name) { return ConvertTo-CSharpLineFinding -Rule $script:stringComparisonRule -Category ([string]::Format($check.Cat, $name)) -Disposition $check.Disp }
     }
 }
 
@@ -185,14 +211,14 @@ function Get-UncomparedCallName([string]$noStr, [string]$noStrWithContinuation, 
 }
 
 function Get-AdHocLoggingFinding([string]$noStr, $MandatedLoggerParameters) {
-    if ($noStr -match '\bConsole\.(WriteLine|Write|Error)\b') { return ConvertTo-CSharpLineFinding -Rule 13 -Category 'console-write' -Disposition 'remove-console-write' }
+    if ($noStr -match '\bConsole\.(WriteLine|Write|Error)\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category $script:consoleWriteCategory -Disposition $script:removeConsoleWriteDisposition }
     if ($noStr -match '\.Log(Information|Warning|Error|Debug|Trace|Critical)\s*\(') {
         $level = $Matches[1]
-        if ($noStr -match '\b(ex|exception|error)\b') { return ConvertTo-CSharpLineFinding -Rule 13 -Category "log$level-of-exception" -Disposition 'record-on-activity' }
-        return ConvertTo-CSharpLineFinding -Rule 13 -Category "log$level" -Disposition 'remove-ad-hoc-logging'
+        if ($noStr -match '\b(ex|exception|error)\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category "log$level-of-exception" -Disposition $script:recordOnActivityDisposition }
+        return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category "log$level" -Disposition $script:removeAdHocLoggingDisposition
     }
     if ($noStr -match '\b(?:RemoveAll|Remove|Replace)\s*<\s*ILoggerFactory\s*>') { return }
     if ($noStr -match '\bILogger(?:Factory)?(?:\s*<[^>]*>)?\s+(\w+)' -and $MandatedLoggerParameters.Contains($Matches[1])) { return }
-    if ($noStr -match '\bILoggerFactory\b') { return ConvertTo-CSharpLineFinding -Rule 13 -Category 'iloggerfactory' -Disposition 'remove-ad-hoc-logging' }
-    if ($noStr -match '\bILogger\b') { return ConvertTo-CSharpLineFinding -Rule 13 -Category 'ilogger-dependency' -Disposition 'remove-ad-hoc-logging' }
+    if ($noStr -match '\bILoggerFactory\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category $script:iLoggerFactoryCategory -Disposition $script:removeAdHocLoggingDisposition }
+    if ($noStr -match '\bILogger\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category 'ilogger-dependency' -Disposition $script:removeAdHocLoggingDisposition }
 }

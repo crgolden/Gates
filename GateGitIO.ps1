@@ -1,5 +1,9 @@
+$script:gitRepoFileArguments = @('ls-files', '-co', '--exclude-standard')
+$script:gitIndexVariable = 'GIT_INDEX_FILE'
+$script:gitFolder = '.git'
+
 function Get-GateRepoFile([string]$RepoPath) {
-    [string[]]@(git -C $RepoPath ls-files -co --exclude-standard)
+    [string[]]@(git -C $RepoPath @script:gitRepoFileArguments)
 }
 
 function Invoke-GateGit([string]$RepoPath, [string[]]$Arguments) {

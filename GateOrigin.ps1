@@ -1,10 +1,62 @@
+$script:gateOriginModule = Split-Path -Leaf $PSCommandPath
+$script:dotNetProjectFilter = '*.csproj'
+$script:dotNetProjectExtensions = @('csproj', 'props')
+$script:packageSkippedFolders = @('node_modules', 'bin', 'obj')
+$script:npmRcFile = '.npmrc'
+$script:npmRegistryKey = ':registry'
+$script:npmPublicRegistry = 'registry.npmjs.org'
+$script:npmDependencySections = @('dependencies', 'devDependencies')
+$script:npmPackageName = 'name'
+$script:npmPackageVersion = 'version'
+$script:nuGetConfigFile = 'nuget.config'
+$script:nuGetPublicSource = 'api.nuget.org'
+$script:nuGetWildcard = '*'
+$script:dependencyNone = 'pins no shared package'
+$script:dependencyNoSource = "{0} pins {1} {2}, but the package's source is not in the workspace, so the order cannot be checked"
+$script:dependencyNotPlain = '{0} pins {1} {2} against local {3}, and one of them is not a plain version'
+$script:dependencyBehind = '{0} pins {1} {2} but the local package is at {3}'
+$script:dependencyListing = '    {0}'
+$script:dependencyRemedy = "gate and publish the package, bump this repo's pin to it, then gate this repo"
+$script:dependencyCurrent = '{0} pin(s) current with the local package'
+$script:originRemote = 'origin'
+$script:originRemotePrefix = "$($script:originRemote)/"
+$script:originQuietEnvironment = @{ GIT_TERMINAL_PROMPT = '0'; GCM_INTERACTIVE = 'never' }
+$script:originFetchArguments = @('fetch', '--quiet', $script:originRemote)
+$script:originDefaultArguments = @('symbolic-ref', '--quiet', '--short', "refs/remotes/$($script:originRemote)/HEAD")
+$script:originBranchArguments = @('symbolic-ref', '--quiet', '--short', 'HEAD')
+$script:originStagedArguments = @('diff', '--cached', '--quiet')
+$script:originMergeArguments = @('merge', '--ff-only', '--quiet')
+$script:originCountArguments = @('rev-list', '--count')
+$script:originBehindRange = 'HEAD..{0}'
+$script:originAheadRange = '{0}..HEAD'
+$script:originGateFailed = 'GATE: FAILED (Current with origin: {0})'
+$script:originNoDefault = "$($script:originRemote)/HEAD is not set, so the default branch is unknown: run git -C `"{0}`" remote set-head $($script:originRemote) --auto"
+$script:originNoCompare = 'could not compare HEAD with {0}'
+$script:originMergeRemedy = 'git -C "{0}" merge --ff-only {1}'
+$script:originDivergedRemedy = 'HEAD also holds {0} commit(s) {1} lacks, so merge or rebase onto {1}'
+$script:originBehind = '{0} commit(s) behind {1}: set uncommitted edits aside, {2}, reapply them, then gate'
+$script:originFetchFailed = "git fetch $($script:originRemote) failed (exit {0}), so this checkout cannot be shown current: {1}"
+$script:originFastForwarded = 'fast-forwarded {0} commit(s) to {1}'
+$script:originMergeFailed = 'git merge --ff-only {0} failed (exit {1}): {2}'
+$script:originOutputJoin = ' '
+$script:originFetchedNow = 'fetched now'
+$script:originTriageRefs = 'against the refs the triage runner fetched for this job'
+$script:originPassDetail = 'HEAD contains {0} ({1})'
+$script:originSourceJoin = '; '
+
 function Get-PackageSourceFile([string]$directory) {
-    if (Test-GatePath -Path (Join-Path $directory '.git')) {
-        return @(Get-GateRepoFile -RepoPath $directory | Where-Object { $_ -match '(^|/)(package\.json|[^/]+\.csproj)$' })
+    $manifest = [regex]::Escape($script:nodePackageManifest)
+    if (Test-GatePath -Path (Join-Path $directory $script:gitFolder)) {
+        return @(Get-GateRepoFile -RepoPath $directory | Where-Object { $_ -match "(^|/)($manifest|[^/]+\.csproj)$" })
     }
-    $files = Find-GateFile -Root $directory -Include @('package.json', '*.csproj')
+    $skipped = ($script:packageSkippedFolders | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $files = Find-GateFile -Root $directory -Include @($script:nodePackageManifest, $script:dotNetProjectFilter)
     return @($files | ForEach-Object { [IO.Path]::GetRelativePath($directory, $_) -replace '\\', '/' } |
-            Where-Object { $_ -notmatch '(^|/)(node_modules|bin|obj)/' })
+            Where-Object { $_ -notmatch "(^|/)($skipped)/" })
+}
+
+function Test-NpmManifestPath([string]$File) {
+    $File -match ('(^|/)' + [regex]::Escape($script:nodePackageManifest) + '$')
 }
 
 function Get-WorkspacePackageVersionTable([string]$workspace) {
@@ -24,9 +76,11 @@ function Get-WorkspacePackageVersionTable([string]$workspace) {
 }
 
 function Get-PackageIdentity([string]$file, [string]$text) {
-    if ($file -match '(^|/)package\.json$') {
+    if (Test-NpmManifestPath $file) {
         $manifest = $text | ConvertFrom-Json -AsHashtable
-        if ($manifest['name'] -and $manifest['version']) { return [pscustomobject]@{ Id = $manifest['name']; Version = $manifest['version'] } }
+        if ($manifest[$script:npmPackageName] -and $manifest[$script:npmPackageVersion]) {
+            return [pscustomobject]@{ Id = $manifest[$script:npmPackageName]; Version = $manifest[$script:npmPackageVersion] }
+        }
         return $null
     }
     if ($text -notmatch '<PackageId>\s*([^<\s]+)\s*</PackageId>') { return $null }
@@ -48,11 +102,12 @@ function Get-AncestorDirectory([string]$repoPath, [string]$file) {
 
 function Get-PrivateNpmScopeList([string]$repoPath, [string]$file) {
     $scopes = [Collections.Generic.List[string]]::new()
+    $pattern = '^\s*(@[^:\s]+)' + [regex]::Escape($script:npmRegistryKey) + '\s*=\s*(\S+)'
     foreach ($directory in Get-AncestorDirectory -repoPath $repoPath -file $file) {
-        $npmrc = Join-Path $directory '.npmrc'
+        $npmrc = Join-Path $directory $script:npmRcFile
         if (-not (Test-GateFile -Path $npmrc)) { continue }
         foreach ($line in Read-GateFileLine -Path $npmrc) {
-            if ($line -match '^\s*(@[^:\s]+):registry\s*=\s*(\S+)' -and $Matches[2] -notmatch 'registry\.npmjs\.org') { $scopes.Add($Matches[1]) }
+            if ($line -match $pattern -and -not $Matches[2].Contains($script:npmPublicRegistry, [StringComparison]::OrdinalIgnoreCase)) { $scopes.Add($Matches[1]) }
         }
     }
     return , $scopes
@@ -61,7 +116,7 @@ function Get-PrivateNpmScopeList([string]$repoPath, [string]$file) {
 function Get-PrivateNuGetPatternList([string]$repoPath, [string]$file) {
     $patterns = [Collections.Generic.List[string]]::new()
     foreach ($directory in Get-AncestorDirectory -repoPath $repoPath -file $file) {
-        foreach ($config in @(Get-GateChildFile -Path $directory -Filter 'nuget.config')) {
+        foreach ($config in @(Get-GateChildFile -Path $directory -Filter $script:nuGetConfigFile)) {
             foreach ($pattern in @(Get-NuGetConfigPrivatePattern -Path $config)) { $patterns.Add($pattern) }
         }
     }
@@ -73,7 +128,7 @@ function Get-NuGetConfigPrivatePattern([string]$path) {
     $sources = @{}
     foreach ($add in @($doc.configuration.packageSources.add)) { if ($add.key) { $sources[$add.key] = $add.value } }
     foreach ($source in @($doc.configuration.packageSourceMapping.packageSource)) {
-        if ($source -and $sources.ContainsKey($source.key) -and "$($sources[$source.key])" -notmatch 'api\.nuget\.org') {
+        if ($source -and $sources.ContainsKey($source.key) -and -not "$($sources[$source.key])".Contains($script:nuGetPublicSource, [StringComparison]::OrdinalIgnoreCase)) {
             @($source.package) | Where-Object { $_.pattern } | ForEach-Object { $_.pattern }
         }
     }
@@ -82,18 +137,19 @@ function Get-NuGetConfigPrivatePattern([string]$path) {
 function Test-NuGetPatternMatch([string]$name, [string[]]$patterns) {
     foreach ($pattern in $patterns) {
         if ([string]::Equals($name, $pattern, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-        if ($pattern.EndsWith('*') -and $name.StartsWith($pattern.TrimEnd('*'), [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($pattern.EndsWith($script:nuGetWildcard) -and $name.StartsWith($pattern.TrimEnd($script:nuGetWildcard), [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }
 
 function Get-SharedPackagePinList([string]$repoPath) {
     $pins = [Collections.Generic.List[object]]::new()
+    $projects = '\.(' + (($script:dotNetProjectExtensions | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
     foreach ($file in @(Get-GateRepoFile -RepoPath $repoPath)) {
         $full = Join-Path $repoPath $file
         if (-not (Test-GateFile -Path $full)) { continue }
-        $found = if ($file -match '(^|/)package\.json$') { Get-NpmSharedPin -repoPath $repoPath -file $file -full $full }
-            elseif ($file -match '\.(csproj|props)$') { Get-NuGetSharedPin -repoPath $repoPath -file $file -full $full }
+        $found = if (Test-NpmManifestPath $file) { Get-NpmSharedPin -repoPath $repoPath -file $file -full $full }
+            elseif ($file -match $projects) { Get-NuGetSharedPin -repoPath $repoPath -file $file -full $full }
         foreach ($pin in @($found | Where-Object { $null -ne $_ })) { $pins.Add($pin) }
     }
     return , $pins
@@ -103,7 +159,7 @@ function Get-NpmSharedPin([string]$repoPath, [string]$file, [string]$full) {
     $scopes = Get-PrivateNpmScopeList -repoPath $repoPath -file $file
     if ($scopes.Count -eq 0) { return }
     $manifest = Read-GateFileText -Path $full | ConvertFrom-Json -AsHashtable
-    foreach ($section in 'dependencies', 'devDependencies') {
+    foreach ($section in $script:npmDependencySections) {
         foreach ($package in @($manifest[$section].Keys | Where-Object { $_ })) {
             if ($scopes | Where-Object { $package.StartsWith("$_/") }) {
                 [ordered]@{ package = $package; pin = $manifest[$section][$package]; file = $file }
@@ -115,7 +171,7 @@ function Get-NpmSharedPin([string]$repoPath, [string]$file, [string]$full) {
 function Get-NuGetSharedPin([string]$repoPath, [string]$file, [string]$full) {
     $patterns = Get-PrivateNuGetPatternList -repoPath $repoPath -file $file
     if ($patterns.Count -eq 0) { return }
-    foreach ($match in [regex]::Matches((Read-GateFileText -Path $full),'<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"')) {
+    foreach ($match in [regex]::Matches((Read-GateFileText -Path $full), '<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"')) {
         if (Test-NuGetPatternMatch -Name $match.Groups[1].Value -patterns $patterns) {
             [ordered]@{ package = $match.Groups[1].Value; pin = $match.Groups[2].Value; file = $file }
         }
@@ -123,37 +179,41 @@ function Get-NuGetSharedPin([string]$repoPath, [string]$file, [string]$full) {
 }
 
 function Invoke-DependencyOrderStep {
-    Use-GateModule 'GateOrigin.ps1'
+    Use-GateModule $script:gateOriginModule
     $pins = Get-SharedPackagePinList -repoPath $script:gateRepoPath
-    if ($pins.Count -eq 0) { Write-Row $script:gateDependencyOrderStep 'PASS' 'pins no shared package'; return }
+    if ($pins.Count -eq 0) { Write-Row $script:gateDependencyOrderStep $script:gatePassVerdict $script:dependencyNone; return }
     $localVersions = Get-WorkspacePackageVersionTable -workspace (Split-Path -Parent $script:gateRepoPath)
     $behind = [Collections.Generic.List[string]]::new()
     foreach ($pin in $pins) {
         $local = $localVersions[$pin.package]
         if ($null -eq $local) {
-            $behind.Add("$($pin.file) pins $($pin.package) $($pin.pin), but the package's source is not in the workspace, so the order cannot be checked")
+            $behind.Add(($script:dependencyNoSource -f $pin.file, $pin.package, $pin.pin))
             continue
         }
         $pinned = $null
         $current = $null
         if (-not [version]::TryParse($pin.pin, [ref]$pinned) -or -not [version]::TryParse($local, [ref]$current)) {
-            $behind.Add("$($pin.file) pins $($pin.package) $($pin.pin) against local $local, and one of them is not a plain version")
+            $behind.Add(($script:dependencyNotPlain -f $pin.file, $pin.package, $pin.pin, $local))
             continue
         }
         if ($current -gt $pinned) {
-            $behind.Add("$($pin.file) pins $($pin.package) $($pin.pin) but the local package is at $local")
+            $behind.Add(($script:dependencyBehind -f $pin.file, $pin.package, $pin.pin, $local))
         }
     }
     if ($behind.Count -gt 0) {
-        $behind | ForEach-Object { Publish-GateLine -Text "    $_" }
-        Stop-GateRun $script:gateDependencyOrderStep 'gate and publish the package, bump this repo''s pin to it, then gate this repo'
+        $behind | ForEach-Object { Publish-GateLine -Text ($script:dependencyListing -f $_) }
+        Stop-GateRun $script:gateDependencyOrderStep $script:dependencyRemedy
     }
-    Write-Row $script:gateDependencyOrderStep 'PASS' "$($pins.Count) pin(s) current with the local package"
+    Write-Row $script:gateDependencyOrderStep $script:gatePassVerdict ($script:dependencyCurrent -f $pins.Count)
+}
+
+function Get-OriginCount([string]$RepoPath, [string]$Range) {
+    Get-GateGitValue -RepoPath $RepoPath -Arguments ($script:originCountArguments + $Range)
 }
 
 function Invoke-OriginFetch([string]$repoPath) {
-    $fetched = Use-GateVariable -Environment @{ GIT_TERMINAL_PROMPT = '0'; GCM_INTERACTIVE = 'never' } -Body { Invoke-GateGitWithError -RepoPath $repoPath -Arguments @('fetch', '--quiet', 'origin') }
-    [pscustomobject]@{ ExitCode = $fetched.ExitCode; Output = ($fetched.Output -join ' ').Trim() }
+    $fetched = Use-GateVariable -Environment $script:originQuietEnvironment -Body { Invoke-GateGitWithError -RepoPath $repoPath -Arguments $script:originFetchArguments }
+    [pscustomobject]@{ ExitCode = $fetched.ExitCode; Output = ($fetched.Output -join $script:originOutputJoin).Trim() }
 }
 
 $script:gateOriginChecked = $false
@@ -161,33 +221,26 @@ $script:gateOriginChecked = $false
 function Assert-OriginCatchUp([string]$repoPath) {
     Invoke-OriginFastForward $repoPath
     $script:gateOriginChecked = $true
-    if ($script:gateOriginCatchUpFailed) { return "GATE: FAILED (Current with origin: $script:gateOriginFastForward)" }
-    if ([string]::IsNullOrWhiteSpace($(Get-GateVariable 'GATE_RUN_KIND')) -and $script:gateOriginFetchFailure) { return "GATE: FAILED (Current with origin: $script:gateOriginFetchFailure)" }
+    if ($script:gateOriginCatchUpFailed) { return $script:originGateFailed -f $script:gateOriginFastForward }
+    if ([string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable)) -and $script:gateOriginFetchFailure) { return $script:originGateFailed -f $script:gateOriginFetchFailure }
     $problem = (Get-OriginCurrency $repoPath).Problem
-    if ($problem) { return "GATE: FAILED (Current with origin: $problem)" }
+    if ($problem) { return $script:originGateFailed -f $problem }
     return $null
 }
 
-function Get-OriginGitValue([string]$repoPath, [string[]]$Arguments) {
-    $result = Invoke-GateGit -RepoPath $repoPath -Arguments $Arguments
-    [pscustomobject]@{ ExitCode = $result.ExitCode; Value = ($result.Output -join '').Trim() }
-}
-
 function Get-OriginCurrency([string]$repoPath) {
-    $default = Get-OriginGitValue $repoPath @('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')
-    if ($default.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($default.Value)) {
-        return [pscustomobject]@{ Default = $null; Problem = "origin/HEAD is not set, so the default branch is unknown: run git -C `"$repoPath`" remote set-head origin --auto" }
+    $default = Get-GateGitValue -RepoPath $repoPath -Arguments $script:originDefaultArguments
+    if ($null -eq $default) {
+        return [pscustomobject]@{ Default = $null; Problem = $script:originNoDefault -f $repoPath }
     }
-    $default = $default.Value
-    $behind = Get-OriginGitValue $repoPath @('rev-list', '--count', "HEAD..$default")
-    if ($behind.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($behind.Value)) { return [pscustomobject]@{ Default = $default; Problem = "could not compare HEAD with $default" } }
-    $behind = $behind.Value
+    $behind = Get-OriginCount -RepoPath $repoPath -Range ($script:originBehindRange -f $default)
+    if ($null -eq $behind) { return [pscustomobject]@{ Default = $default; Problem = $script:originNoCompare -f $default } }
     if ([int]$behind -eq 0) { return [pscustomobject]@{ Default = $default; Problem = $null } }
     if ($script:gateOriginCatchUpFailed) { return [pscustomobject]@{ Default = $default; Problem = $script:gateOriginFastForward } }
-    $ahead = (Get-OriginGitValue $repoPath @('rev-list', '--count', "$default..HEAD")).Value
-    $remedy = if ([int]$ahead -eq 0) { "git -C `"$repoPath`" merge --ff-only $default" }
-        else { "HEAD also holds $ahead commit(s) $default lacks, so merge or rebase onto $default" }
-    [pscustomobject]@{ Default = $default; Problem = "$behind commit(s) behind ${default}: set uncommitted edits aside, $remedy, reapply them, then gate" }
+    $ahead = Get-OriginCount -RepoPath $repoPath -Range ($script:originAheadRange -f $default)
+    $remedy = if ([int]$ahead -eq 0) { $script:originMergeRemedy -f $repoPath, $default }
+        else { $script:originDivergedRemedy -f $ahead, $default }
+    [pscustomobject]@{ Default = $default; Problem = $script:originBehind -f $behind, $default, $remedy }
 }
 
 function Invoke-OriginFastForward([string]$repoPath) {
@@ -195,56 +248,55 @@ function Invoke-OriginFastForward([string]$repoPath) {
     $script:gateOriginFastForward = $null
     $script:gateOriginCatchUpFailed = $false
     $script:gateOriginFetchFailure = $null
-    if (-not [string]::IsNullOrWhiteSpace($(Get-GateVariable 'GATE_RUN_KIND'))) { return }
+    if (-not [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))) { return }
     $fetch = Invoke-OriginFetch -repoPath $repoPath
     if ($fetch.ExitCode -ne 0) {
-        $script:gateOriginFetchFailure = "git fetch origin failed (exit $($fetch.ExitCode)), so this checkout cannot be shown current: $($fetch.Output)"
+        $script:gateOriginFetchFailure = $script:originFetchFailed -f $fetch.ExitCode, $fetch.Output
         return
     }
-    $default = Get-OriginGitValue $repoPath @('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')
-    if ($default.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($default.Value)) { return }
-    $default = $default.Value
-    $branch = Get-OriginGitValue $repoPath @('symbolic-ref', '--quiet', '--short', 'HEAD')
-    if ($branch.ExitCode -ne 0) { return }
-    $branch = $branch.Value
-    $onDefault = [string]::Equals("origin/$branch", $default, [StringComparison]::Ordinal)
+    $default = Get-GateGitValue -RepoPath $repoPath -Arguments $script:originDefaultArguments
+    if ($null -eq $default) { return }
+    $branch = Get-GateGitValue -RepoPath $repoPath -Arguments $script:originBranchArguments
+    if ($null -eq $branch) { return }
+    $onDefault = [string]::Equals($script:originRemotePrefix + $branch, $default, [StringComparison]::Ordinal)
     $owner = Get-GateOwner
     $onSession = -not [string]::IsNullOrWhiteSpace($owner) -and
         [string]::Equals($branch, $owner, [StringComparison]::Ordinal)
     if (-not $onDefault -and -not $onSession) { return }
-    $behind = Get-OriginGitValue $repoPath @('rev-list', '--count', "HEAD..$default")
-    if ($behind.ExitCode -ne 0 -or [int]$behind.Value -eq 0) { return }
-    $behind = $behind.Value
-    $ahead = Get-OriginGitValue $repoPath @('rev-list', '--count', "$default..HEAD")
-    if ($ahead.ExitCode -ne 0) { return }
-    if ((Invoke-GateGit -RepoPath $repoPath -Arguments @('diff', '--cached', '--quiet')).ExitCode -ne 0) { return }
-    if ([int]$ahead.Value -ne 0) { return }
-    $merged = Invoke-GateGitWithError -RepoPath $repoPath -Arguments @('merge', '--ff-only', '--quiet', $default)
-    if ($merged.ExitCode -eq 0) { $script:gateOriginFastForward = "fast-forwarded $behind commit(s) to $default"; return }
+    $behind = Get-OriginCount -RepoPath $repoPath -Range ($script:originBehindRange -f $default)
+    if ($null -eq $behind -or [int]$behind -eq 0) { return }
+    $ahead = Get-OriginCount -RepoPath $repoPath -Range ($script:originAheadRange -f $default)
+    if ($null -eq $ahead) { return }
+    if ((Invoke-GateGit -RepoPath $repoPath -Arguments $script:originStagedArguments).ExitCode -ne 0) { return }
+    if ([int]$ahead -ne 0) { return }
+    $merged = Invoke-GateGitWithError -RepoPath $repoPath -Arguments ($script:originMergeArguments + $default)
+    if ($merged.ExitCode -eq 0) { $script:gateOriginFastForward = $script:originFastForwarded -f $behind, $default; return }
     $script:gateOriginCatchUpFailed = $true
-    $script:gateOriginFastForward = "git merge --ff-only $default failed (exit $($merged.ExitCode)): $(($merged.Output -join ' ').Trim())"
+    $script:gateOriginFastForward = $script:originMergeFailed -f $default, $merged.ExitCode, ($merged.Output -join $script:originOutputJoin).Trim()
 }
 
 function Get-OriginRefsSource([string]$step, [string]$repoPath) {
-    if ([string]::IsNullOrWhiteSpace($(Get-GateVariable 'GATE_RUN_KIND'))) {
+    $kind = Get-GateVariable $script:gateRunKindVariable
+    if ([string]::IsNullOrWhiteSpace($kind)) {
         $fetch = Invoke-OriginFetch -repoPath $repoPath
         if ($fetch.ExitCode -ne 0) {
-            Stop-GateRun $step "git fetch origin failed (exit $($fetch.ExitCode)), so this checkout cannot be shown current: $($fetch.Output)"
+            Stop-GateRun $step ($script:originFetchFailed -f $fetch.ExitCode, $fetch.Output)
         }
-        return 'fetched now'
+        return $script:originFetchedNow
     }
-    if ([string]::Equals($(Get-GateVariable 'GATE_RUN_KIND'), 'triage', [StringComparison]::Ordinal)) {
-        return 'against the refs the triage runner fetched for this job'
+    if ([string]::Equals($kind, $script:gateTriageRunKind, [StringComparison]::Ordinal)) {
+        return $script:originTriageRefs
     }
-    Stop-GateRun $step "GATE_RUN_KIND '$(Get-GateVariable 'GATE_RUN_KIND')' is neither unset nor triage"
+    Stop-GateRun $step ($script:gateRunKindRefusal -f $script:gateRunKindVariable, $kind, $script:gateTriageRunKind)
 }
 
 function Invoke-OriginCurrencyStep {
-    Use-GateModule 'GateOrigin.ps1'
+    Use-GateModule $script:gateOriginModule
     $step = $script:gateOriginStep
     $repoPath = $script:gateRepoPath
     $source = Get-OriginRefsSource -step $step -repoPath $repoPath
     $currency = Get-OriginCurrency $repoPath
     if ($currency.Problem) { Stop-GateRun $step $currency.Problem }
-    Write-Row $step 'PASS' "HEAD contains $($currency.Default) ($source$(if ($script:gateOriginFastForward) { "; $script:gateOriginFastForward" }))"
+    $sources = @($source, $script:gateOriginFastForward) | Where-Object { $_ }
+    Write-Row $step $script:gatePassVerdict ($script:originPassDetail -f $currency.Default, ($sources -join $script:originSourceJoin))
 }

@@ -23,9 +23,35 @@ function Show-CatalogSummary([int]$Total, [Collections.Generic.List[object]]$Row
 
 . "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1"
 
-$script:commentCatalogCategories = @('aaa-marker-outside-csharp', 'aaa-marker-outside-unit-tests', 'aaa-marker-with-narrative',
-    'block-comment', 'comment-based-help', 'docstring', 'jsdoc-block', 'narrative-or-restate', 'section-banner',
-    'suppression-directive', 'trailing-comment', 'xml-doc')
+$script:aaaOutsideCSharpCategory = 'aaa-marker-outside-csharp'
+$script:aaaOutsideUnitTestsCategory = 'aaa-marker-outside-unit-tests'
+$script:aaaWithNarrativeCategory = 'aaa-marker-with-narrative'
+$script:blockCommentCategory = 'block-comment'
+$script:commentBasedHelpCategory = 'comment-based-help'
+$script:docstringCategory = 'docstring'
+$script:jsdocBlockCategory = 'jsdoc-block'
+$script:narrativeCategory = 'narrative-or-restate'
+$script:sectionBannerCategory = 'section-banner'
+$script:suppressionCategory = 'suppression-directive'
+$script:trailingCommentCategory = 'trailing-comment'
+$script:xmlDocCategory = 'xml-doc'
+$script:commentCatalogCategories = @($script:aaaOutsideCSharpCategory, $script:aaaOutsideUnitTestsCategory, $script:aaaWithNarrativeCategory,
+    $script:blockCommentCategory, $script:commentBasedHelpCategory, $script:docstringCategory, $script:jsdocBlockCategory,
+    $script:narrativeCategory, $script:sectionBannerCategory, $script:suppressionCategory, $script:trailingCommentCategory, $script:xmlDocCategory)
+$script:needsTriageDisposition = 'needs-triage'
+$script:deleteDisposition = 'delete'
+$script:fixTheCauseDisposition = 'fix-the-cause'
+$script:migrateAndDeleteDisposition = 'migrate-and-delete'
+$script:deleteOrMigrateDisposition = 'delete-or-migrate'
+$script:trimToMarkerDisposition = 'trim-to-marker'
+$script:aaaMarkers = @('Arrange', 'Act', 'Assert', 'Given', 'When', 'Then')
+$script:aaaMarkerAlternation = '(' + ($script:aaaMarkers -join '|') + ')'
+$script:noqaDirective = 'noqa'
+$script:messageSuppressionAttribute = 'SuppressMessage'
+$script:actionShaDigits = 40
+$script:minifiedStyleSuffix = '.min.css'
+$script:numberedMigrationFolder = 'migrations'
+$script:numberedMigrationPattern = '[\\/]' + [regex]::Escape($script:numberedMigrationFolder) + '[\\/]\d{4}_'
 
 $excludeDirNames = @(
     'bin', 'obj', 'node_modules', 'dist', 'dist-test', 'dist-integration', '.angular', 'venv', '.venv', '__pycache__',
@@ -43,7 +69,7 @@ function Test-Excluded([System.IO.FileInfo]$file) {
         if ($file.Extension -eq '.cs' -and $csharpOnlyExcludeDirNames -contains $p) { return $true }
         if ($p -match '^\.?venv') { return $true }
     }
-    if ($file.Name -like '*.min.css') { return $true }
+    if ($file.Name.EndsWith($script:minifiedStyleSuffix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     foreach ($frag in $excludePathFragments) {
         if ($file.FullName -like "*$frag*") { return $true }
     }
@@ -56,11 +82,11 @@ function Get-RepoName([string]$fullPath, [string]$root) {
     return $rel.Split('\')[0]
 }
 
-$suppressionPattern = '(#pragma\s+warning\s+(disable|restore)|(eslint|stylelint)-disable|SuppressMessage|(#|--)\s*noqa\b|#\s*type:\s*ignore|#\s*pylint:\s*disable|#\s*pyright:\s*ignore|PSScriptAnalyzer\s+disable|ReSharper\s+disable|NOSONAR|@ts-(nocheck|ignore|expect-error)\b|\b(istanbul|c8)\s+ignore\b|Stryker\s+disable)'
-$aaaBarePattern = '^\s*(//|#)\s*(Arrange|Act|Assert|Given|When|Then)\s*$'
-$aaaNarrativePattern = '^\s*(//|#)\s*(Arrange|Act|Assert|Given|When|Then)\b\s*[:—-]'
+$suppressionPattern = '(#pragma\s+warning\s+(disable|restore)|(eslint|stylelint)-disable|' + $script:messageSuppressionAttribute + '|(#|--)\s*' + $script:noqaDirective + '\b|#\s*type:\s*ignore|#\s*pylint:\s*disable|#\s*pyright:\s*ignore|PSScriptAnalyzer\s+disable|ReSharper\s+disable|NOSONAR|@ts-(nocheck|ignore|expect-error)\b|\b(istanbul|c8)\s+ignore\b|Stryker\s+disable)'
+$aaaBarePattern = '^\s*(//|#)\s*' + $script:aaaMarkerAlternation + '\s*$'
+$aaaNarrativePattern = '^\s*(//|#)\s*' + $script:aaaMarkerAlternation + '\b\s*[:—-]'
 $bannerPattern = '^\s*(//|#)\s*[\u2500\u2550\u2014\-=]{3,}'
-$pinnedActionVersionPattern = '^\s*-?\s*uses:\s*\S+@[0-9a-f]{40}\s+#\s*v?[\w.\-]+\s*$'
+$pinnedActionVersionPattern = '^\s*-?\s*uses:\s*\S+@[0-9a-f]{' + $script:actionShaDigits + '}\s+#\s*v?[\w.\-]+\s*$'
 $toolingDirectivePattern = '^\s*(//\s*@ts-check|#Requires\s+-\w+(\s+(@\{[^}]*\}|\S+))?)\s*$'
 
 function ConvertTo-CommentRow($repo, $relPath, $lineNum, $lang, $category, $disposition, $snippet) {
@@ -132,32 +158,32 @@ function Get-CStyleLineFinding([string]$line, $block, [string]$relPath, [string]
 
 function Step-CStyleBlockLine([string]$line, $block) {
     if ($line -match '\*/') { $block.Inside = $false }
-    if (-not $block.IsDoc -and $line.Trim() -ne '' -and $line -notmatch '^\s*\*') { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+    if (-not $block.IsDoc -and $line.Trim() -ne '' -and $line -notmatch '^\s*\*') { return ConvertTo-CommentFinding -Category $script:blockCommentCategory -Disposition $script:needsTriageDisposition }
 }
 
 function Open-CStyleBlock([string]$code, $block) {
     $block.IsDoc = $code -match '/\*\*'
     $block.Inside = $code -notmatch '\*/'
-    if ($code -match $suppressionPattern) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
-    $category = if ($block.IsDoc) { 'jsdoc-block' } else { 'block-comment' }
-    return ConvertTo-CommentFinding -Category $category -Disposition 'needs-triage'
+    if ($code -match $suppressionPattern) { return ConvertTo-CommentFinding -Category $script:suppressionCategory -Disposition $script:fixTheCauseDisposition }
+    $category = if ($block.IsDoc) { $script:jsdocBlockCategory } else { $script:blockCommentCategory }
+    return ConvertTo-CommentFinding -Category $category -Disposition $script:needsTriageDisposition
 }
 
 function Get-CStyleLineCommentFinding([string]$line, [string]$relPath, [string]$lang) {
-    if ($line -match '^\s*///') { return ConvertTo-CommentFinding -Category 'xml-doc' -Disposition 'delete-or-migrate' }
+    if ($line -match '^\s*///') { return ConvertTo-CommentFinding -Category $script:xmlDocCategory -Disposition $script:deleteOrMigrateDisposition }
     if ($line -match $toolingDirectivePattern) { return }
     if ($line -match $aaaBarePattern) { return Get-BareMarkerFinding -relPath $relPath -markersAllowed ($lang -eq 'CSharp') }
-    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
-    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
-    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category 'section-banner' -Disposition 'delete' }
-    if ($line -match '^\s*//(?!/)\S?') { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
-    if ($line -match ';\s*//(?!/)' -or $line -match '\}\s*//(?!/)') { return ConvertTo-CommentFinding -Category 'trailing-comment' -Disposition 'needs-triage' }
+    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category $script:aaaWithNarrativeCategory -Disposition $script:trimToMarkerDisposition }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category $script:suppressionCategory -Disposition $script:fixTheCauseDisposition }
+    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category $script:sectionBannerCategory -Disposition $script:deleteDisposition }
+    if ($line -match '^\s*//(?!/)\S?') { return ConvertTo-CommentFinding -Category $script:narrativeCategory -Disposition $script:needsTriageDisposition }
+    if ($line -match ';\s*//(?!/)' -or $line -match '\}\s*//(?!/)') { return ConvertTo-CommentFinding -Category $script:trailingCommentCategory -Disposition $script:needsTriageDisposition }
 }
 
 function Get-BareMarkerFinding([string]$relPath, [bool]$markersAllowed) {
-    if (-not $markersAllowed) { return ConvertTo-CommentFinding -Category 'aaa-marker-outside-csharp' -Disposition 'delete' }
-    if ((Get-ScanArea -RelativePath $relPath) -eq 'test-unit') { return $null }
-    return ConvertTo-CommentFinding -Category 'aaa-marker-outside-unit-tests' -Disposition 'delete'
+    if (-not $markersAllowed) { return ConvertTo-CommentFinding -Category $script:aaaOutsideCSharpCategory -Disposition $script:deleteDisposition }
+    if ((Get-ScanArea -RelativePath $relPath) -eq $script:scanUnitArea) { return $null }
+    return ConvertTo-CommentFinding -Category $script:aaaOutsideUnitTestsCategory -Disposition $script:deleteDisposition
 }
 
 function Search-HashComment($file, $repo, $relPath, $lang, [switch]$StripPythonDocstrings, [string]$CommentToken = '#', [switch]$IsNumberedMigration) {
@@ -167,8 +193,8 @@ function Search-HashComment($file, $repo, $relPath, $lang, [switch]$StripPythonD
     $leadingPattern = if ($CommentToken -eq '#') { '^\s*#(?!\!)' } else { "^\s*$token" }
     $trailingPattern = "\S.*\s$token\s\S"
     $tokenBanner = "^\s*$token\s*[─═—\-=]{3,}"
-    $tokenAaaBare = "^\s*$token\s*(Arrange|Act|Assert|Given|When|Then)\s*$"
-    $tokenAaaNarrative = "^\s*$token\s*(Arrange|Act|Assert|Given|When|Then)\b\s*[:—-]"
+    $tokenAaaBare = "^\s*$token\s*$script:aaaMarkerAlternation\s*$"
+    $tokenAaaNarrative = "^\s*$token\s*$script:aaaMarkerAlternation\b\s*[:—-]"
     if ($StripPythonDocstrings) {
         $text = [regex]::Replace($text, '"""[\s\S]*?"""', { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
         $text = [regex]::Replace($text, "'''[\s\S]*?'''", { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
@@ -186,16 +212,16 @@ function Search-HashComment($file, $repo, $relPath, $lang, [switch]$StripPythonD
 }
 
 function Get-HashLineFinding([string]$line, $patterns, [string]$lang, [bool]$IsNumberedMigration) {
-    if ($line -match $patterns.AaaBare) { return ConvertTo-CommentFinding -Category 'aaa-marker-outside-csharp' -Disposition 'delete' }
-    if ($line -match $patterns.AaaNarrative) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
-    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
+    if ($line -match $patterns.AaaBare) { return ConvertTo-CommentFinding -Category $script:aaaOutsideCSharpCategory -Disposition $script:deleteDisposition }
+    if ($line -match $patterns.AaaNarrative) { return ConvertTo-CommentFinding -Category $script:aaaWithNarrativeCategory -Disposition $script:trimToMarkerDisposition }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category $script:suppressionCategory -Disposition $script:fixTheCauseDisposition }
     if ($line -match $patterns.Banner) {
-        $bannerDisposition = if ($IsNumberedMigration) { 'needs-triage' } else { 'delete' }
-        return ConvertTo-CommentFinding -Category 'section-banner' -Disposition $bannerDisposition
+        $bannerDisposition = if ($IsNumberedMigration) { $script:needsTriageDisposition } else { $script:deleteDisposition }
+        return ConvertTo-CommentFinding -Category $script:sectionBannerCategory -Disposition $bannerDisposition
     }
-    if ($line -match $patterns.Leading) { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
+    if ($line -match $patterns.Leading) { return ConvertTo-CommentFinding -Category $script:narrativeCategory -Disposition $script:needsTriageDisposition }
     if ($lang -eq 'Yaml' -and $line -match $pinnedActionVersionPattern) { return }
-    if ((ConvertTo-StringLiteralStrippedLine -line $line) -match $patterns.Trailing) { return ConvertTo-CommentFinding -Category 'trailing-comment' -Disposition 'needs-triage' }
+    if ((ConvertTo-StringLiteralStrippedLine -line $line) -match $patterns.Trailing) { return ConvertTo-CommentFinding -Category $script:trailingCommentCategory -Disposition $script:needsTriageDisposition }
 }
 
 $pythonDocstringStart = '^[rRuU]?["'']'
@@ -283,7 +309,7 @@ function Search-Python($file, $repo, $relPath) {
     if (-not $text) { return }
     $lines = $text -split "`r?`n"
     foreach ($index in @(Get-PythonDocstringLine -Lines $lines)) {
-        ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($index + 1) -lang 'Python' -category 'docstring' -disposition 'migrate-and-delete' -snippet $lines[$index]
+        ConvertTo-CommentRow -repo $repo -relPath $relPath -lineNum ($index + 1) -lang 'Python' -category $script:docstringCategory -disposition $script:migrateAndDeleteDisposition -snippet $lines[$index]
     }
     Search-HashComment -file $file -repo $repo -relPath $relPath -lang 'Python' -StripPythonDocstrings
 }
@@ -303,8 +329,9 @@ function Search-PowerShell($file, $repo, $relPath) {
 
 function Get-PowerShellJudgedText($State, [string]$Line) {
     if ($State.HereStringEnd) {
-        if ($Line.StartsWith($State.HereStringEnd)) { $State.HereStringEnd = $null }
-        return $null
+        if (-not $Line.StartsWith($State.HereStringEnd)) { return $null }
+        $Line = $Line.Substring($State.HereStringEnd.Length)
+        $State.HereStringEnd = $null
     }
     if (-not $State.Inside -and (ConvertTo-StringLiteralStrippedLine -line $Line) -match '@([''"])\s*$') {
         $State.HereStringEnd = $Matches[1] + '@'
@@ -315,14 +342,14 @@ function Get-PowerShellJudgedText($State, [string]$Line) {
 
 function Get-PowerShellBlockLineFinding($State, [string]$Line) {
     if ($Line -match '#>') { $State.Inside = $false }
-    if (-not $State.IsHelp -and $Line.Trim() -ne '') { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+    if (-not $State.IsHelp -and $Line.Trim() -ne '') { return ConvertTo-CommentFinding -Category $script:blockCommentCategory -Disposition $script:needsTriageDisposition }
 }
 
 function Get-PowerShellBlockOpenFinding($State, [string[]]$Lines, [int]$Index, [string]$Code) {
     $State.Inside = $Code -notmatch '#>'
     $State.IsHelp = ($Lines[$Index..([Math]::Min($Index + 15, $Lines.Count - 1))] -join "`n") -match '\.SYNOPSIS|\.DESCRIPTION|\.EXAMPLE'
-    if ($State.IsHelp) { return ConvertTo-CommentFinding -Category 'comment-based-help' -Disposition 'migrate-and-delete' }
-    if (-not $State.Inside) { return ConvertTo-CommentFinding -Category 'block-comment' -Disposition 'needs-triage' }
+    if ($State.IsHelp) { return ConvertTo-CommentFinding -Category $script:commentBasedHelpCategory -Disposition $script:migrateAndDeleteDisposition }
+    if (-not $State.Inside) { return ConvertTo-CommentFinding -Category $script:blockCommentCategory -Disposition $script:needsTriageDisposition }
 }
 
 function Get-PowerShellCommentFinding($State, [string[]]$Lines, [int]$Index, [string]$Line, [string]$RelPath) {
@@ -335,10 +362,10 @@ function Get-PowerShellCommentFinding($State, [string[]]$Lines, [int]$Index, [st
 function Get-PowerShellLineFinding([string]$line, [string]$relPath) {
     if ($line -match $toolingDirectivePattern) { return }
     if ($line -match $aaaBarePattern) { return Get-BareMarkerFinding -relPath $relPath -markersAllowed $false }
-    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category 'aaa-marker-with-narrative' -Disposition 'trim-to-marker' }
-    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category 'suppression-directive' -Disposition 'fix-the-cause' }
-    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category 'section-banner' -Disposition 'delete' }
-    if ($line -match '^\s*#(?!#)') { return ConvertTo-CommentFinding -Category 'narrative-or-restate' -Disposition 'needs-triage' }
+    if ($line -match $aaaNarrativePattern) { return ConvertTo-CommentFinding -Category $script:aaaWithNarrativeCategory -Disposition $script:trimToMarkerDisposition }
+    if (Test-SuppressionDirective -line $line) { return ConvertTo-CommentFinding -Category $script:suppressionCategory -Disposition $script:fixTheCauseDisposition }
+    if ($line -match $bannerPattern) { return ConvertTo-CommentFinding -Category $script:sectionBannerCategory -Disposition $script:deleteDisposition }
+    if ($line -match '^\s*#(?!#)') { return ConvertTo-CommentFinding -Category $script:narrativeCategory -Disposition $script:needsTriageDisposition }
 }
 
 function Get-CommentScanRoot([string]$WorkspaceRoot, [string]$Repo, [string]$RepoPath) {
@@ -358,7 +385,7 @@ function Search-CommentFile($File, [string]$Repo, [string]$Rel, [string]$Lang) {
         'Python' { Search-Python -file $File -repo $Repo -relPath $Rel }
         'PowerShell' { Search-PowerShell -file $File -repo $Repo -relPath $Rel }
         'Shell' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Shell' }
-        'Sql' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Sql' -CommentToken '--' -IsNumberedMigration:($Rel -match '[\\/]migrations[\\/]\d{4}_') }
+        $script:sqlLanguage { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang $script:sqlLanguage -CommentToken '--' -IsNumberedMigration:($Rel -match $script:numberedMigrationPattern) }
         'Yaml' { Search-HashComment -file $File -repo $Repo -relPath $Rel -lang 'Yaml' }
         default { Search-CStyle -file $File -repo $Repo -relPath $Rel -lang $Lang }
     }

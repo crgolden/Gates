@@ -1,269 +1,469 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CSharpLineRules.ps1')
-    $script:allRules = @(1, 3, 4, 5, 8, 9, 13)
-    function Get-CsRule([string]$Raw, [int]$Rule, [string]$Area = 'prod') {
-        @(Get-CSharpLineFinding -Raw $Raw -Area $Area -Rules $script:allRules | Where-Object Rule -EQ $Rule)
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
+    function Get-CsRule([string]$Raw, [int]$Rule, [string]$Area = $script:scanProductionArea) {
+        @(Get-CSharpLineFinding -Raw $Raw -Area $Area -Rules $script:cSharpLineRules | Where-Object Rule -EQ $Rule)
+    }
+
+    function Get-UnsuffixedMember {
+        "$(Get-UppercaseToken)$(Get-GeneratedNumber)"
+    }
+
+    function Get-MandatedLogger([string]$Name) {
+        $mandated = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        [void]$mandated.Add($Name)
+        , $mandated
     }
 }
 
 Describe 'Get-CSharpLineFinding: rule 1, an empty string produced' {
     It 'must-fire: ?? string.Empty' {
-        (Get-CsRule '    public string Coalesced(string? input) => input ?? string.Empty;' 1).Category | Should -Be 'null-coalesce-to-empty'
+        (Get-CsRule (@'
+    public string {0}(string? {1}) => {1} ?? string.Empty;
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule).Category | Should -Be $script:nullCoalesceToEmptyCategory
     }
     It 'must-fire: an empty string passed as a value to a factory' {
-        (Get-CsRule '    public NeedStub DefaultNeed() => NeedStub.EveryProvider(string.Empty);' 1).Category | Should -Be 'empty-string-argument'
+        (Get-CsRule (@'
+    public {0} {1}() => {0}.{2}(string.Empty);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken)) $script:emptyStringRule).Category | Should -Be $script:emptyStringArgumentCategory
     }
     It 'must-fire: an empty string assigned in a one-line object initializer in a test' {
-        (Get-CsRule '    private static Holder BlankInOneLineInitializer() => new Holder { Label = string.Empty };' 1 -Area 'test-unit').Disposition | Should -Be 'use-null'
+        (Get-CsRule (@'
+    private static {0} {1}() => new {0} {{ {2} = string.Empty }};
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken)) $script:emptyStringRule -Area $script:scanUnitArea).Disposition | Should -Be $script:useNullDisposition
     }
     It 'must-fire: an empty string added to a list' {
-        Get-CsRule '    public void AddPlaceholderRole(List<string> roleRows) => roleRows.Add(string.Empty);' 1 | Should -HaveCount 1
+        Get-CsRule (@'
+    public void {0}(List<string> {1}) => {1}.Add(string.Empty);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 1
     }
     It 'control: an empty string as the Replace separator' {
-        Get-CsRule '    public string WithoutSpaces(string spaced) => spaced.Replace(" ", string.Empty, StringComparison.Ordinal);' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string {0}(string {1}) => {1}.Replace(" ", string.Empty, StringComparison.Ordinal);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'control: an empty string as the Join separator' {
-        Get-CsRule '    public string GluedParts(string[] partsToGlue) => string.Join(string.Empty, partsToGlue);' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string {0}(string[] {1}) => string.Join(string.Empty, {1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'control: the empty model-level key of AddModelError' {
-        Get-CsRule '        modelState.AddModelError(string.Empty, failureText);' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+        {0}.AddModelError(string.Empty, {1});
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'must-fire: an empty message passed to AddModelError' {
-        Get-CsRule '        modelState.AddModelError(propertyName, string.Empty);' 1 | Should -HaveCount 1
+        Get-CsRule (@'
+        {0}.AddModelError({1}, string.Empty);
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 1
     }
     It 'control: a parenthesis inside a non-empty literal' {
-        Get-CsRule '    public string Bracketed(string bracketValue) => Wrap("(x)", bracketValue);' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string {0}(string {1}) => {2}("({3})", {1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'control: an empty string argument outside production code' {
-        Get-CsRule -Raw '        Verifier.Verify(string.Empty);' -Rule 1 -Area 'test-unit' | Should -HaveCount 0
+        Get-CsRule -Raw (@'
+        {0}.{1}(string.Empty);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken)) -Rule $script:emptyStringRule -Area $script:scanUnitArea | Should -HaveCount 0
     }
     It 'must-fire: return string.Empty;' {
-        (Get-CsRule '        return string.Empty;' 1).Category | Should -Be 'returns-empty-string'
+        (Get-CsRule (@'
+        return string.Empty;
+'@) $script:emptyStringRule).Category | Should -Be $script:returnsEmptyStringCategory
     }
     It 'must-fire: an expression-bodied => string.Empty' {
-        (Get-CsRule '    public string Blank() => string.Empty;' 1).Category | Should -Be 'returns-empty-string'
+        (Get-CsRule (@'
+    public string {0}() => string.Empty;
+'@ -f (Get-UppercaseToken)) $script:emptyStringRule).Category | Should -Be $script:returnsEmptyStringCategory
     }
     It 'must-fire: return "";' {
-        Get-CsRule '        return "";' 1 | Should -HaveCount 1
+        Get-CsRule (@'
+        return "";
+'@) $script:emptyStringRule | Should -HaveCount 1
     }
     It 'must-fire: a bare Empty assignment via using static' {
-        (Get-CsRule '    public string BareEmptyAssigned { get; set; } = Empty;' 1).Category | Should -Be 'assigned-empty-string'
+        (Get-CsRule (@'
+    public string {0} {{ get; set; }} = Empty;
+'@ -f (Get-UppercaseToken)) $script:emptyStringRule).Category | Should -Be $script:assignedEmptyStringCategory
     }
     It 'must-fire: a bare Empty return' {
-        Get-CsRule '        return Empty;' 1 | Should -HaveCount 1
+        Get-CsRule (@'
+        return Empty;
+'@) $script:emptyStringRule | Should -HaveCount 1
     }
     It 'must-fire: a bare Empty coalesce' {
-        Get-CsRule '    public string BareEmptyCoalesced(string? input) => input ?? Empty;' 1 | Should -HaveCount 1
+        Get-CsRule (@'
+    public string {0}(string? {1}) => {1} ?? Empty;
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:emptyStringRule | Should -HaveCount 1
     }
     It 'control: an empty string array from Array.Empty' {
-        Get-CsRule '    public string[] NotAnEmptyString() => Array.Empty<string>();' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string[] {0}() => Array.Empty<string>();
+'@ -f (Get-UppercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'control: the empty ImmutableArray of int' {
-        Get-CsRule '    public ImmutableArray<int> AlsoNotAnEmptyString() => ImmutableArray<int>.Empty;' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public ImmutableArray<int> {0}() => ImmutableArray<int>.Empty;
+'@ -f (Get-UppercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
     It 'control: a member merely starting with Empty' {
-        Get-CsRule '    public string EmptyLabelIsNotTheKeyword() => EmptyLabel;' 1 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string {0}() => Empty{1};
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken)) $script:emptyStringRule | Should -HaveCount 0
     }
 }
 
 Describe 'Get-CSharpLineFinding: rules 3, 4 and 5' {
     It 'must-fire: a DateTime property' {
-        (Get-CsRule '    public DateTime CreatedAt { get; set; }' 3).Category | Should -Be 'datetime-declaration'
+        (Get-CsRule (@'
+    public DateTime {0} {{ get; set; }}
+'@ -f (Get-UppercaseToken)) $script:dateTimeRule).Category | Should -Be $script:dateTimeDeclarationCategory
     }
     It 'must-fire: DateTime.UtcNow' {
-        (Get-CsRule '    public void Stamp() => Console.WriteLine(DateTime.UtcNow);' 3).Category | Should -Be 'datetime-now'
+        (Get-CsRule (@'
+    public void {0}() => Console.WriteLine(DateTime.UtcNow);
+'@ -f (Get-UppercaseToken)) $script:dateTimeRule).Category | Should -Be $script:dateTimeNowCategory
     }
     It 'control: a DateTimeOffset declaration' {
-        Get-CsRule '    public DateTimeOffset Released { get; init; }' 3 | Should -HaveCount 0
+        Get-CsRule (@'
+    public DateTimeOffset {0} {{ get; init; }}
+'@ -f (Get-UppercaseToken)) $script:dateTimeRule | Should -HaveCount 0
     }
     It 'must-fire: a nullable List of string' {
-        (Get-CsRule '    public List<string>? Tags { get; set; }' 4).Category | Should -Be 'nullable-generic-collection'
+        (Get-CsRule (@'
+    public List<string>? {0} {{ get; set; }}
+'@ -f (Get-UppercaseToken)) $script:nullableCollectionRule).Category | Should -Be $script:nullableGenericCollectionCategory
     }
     It 'must-fire: a nullable array' {
-        (Get-CsRule '    public string[]? Aliases { get; set; }' 4).Category | Should -Be 'nullable-array'
+        (Get-CsRule (@'
+    public string[]? {0} {{ get; set; }}
+'@ -f (Get-UppercaseToken)) $script:nullableCollectionRule).Category | Should -Be $script:nullableArrayCategory
     }
     It 'must-fire: a nullable byte array' {
-        Get-CsRule '    public byte[]? EncryptedKey { get; set; }' 4 | Should -HaveCount 1
+        Get-CsRule (@'
+    public byte[]? {0} {{ get; set; }}
+'@ -f (Get-UppercaseToken)) $script:nullableCollectionRule | Should -HaveCount 1
     }
     It 'must-fire: string.IsNullOrEmpty' {
-        (Get-CsRule '    public bool WeakCheck(string? value) => string.IsNullOrEmpty(value);' 5).Disposition | Should -Be 'use-isnullorwhitespace'
+        (Get-CsRule (@'
+    public bool {0}(string? {1}) => string.IsNullOrEmpty({1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:isNullOrEmptyRule).Disposition | Should -Be $script:useIsNullOrWhiteSpaceDisposition
     }
     It 'control: the RedisValue.IsNullOrEmpty property' {
-        Get-CsRule '    public bool RedisStyleCheck(RedisValueStub cached) => cached.IsNullOrEmpty;' 5 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}({1} {2}) => {2}.IsNullOrEmpty;
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)) $script:isNullOrEmptyRule | Should -HaveCount 0
     }
     It 'must-fire: the line past a // inside a string literal is still read' {
-        Get-CsRule '    public bool CommentStripperRegression(string url) => url.StartsWith("http://", StringComparison.Ordinal) && string.IsNullOrEmpty(url);' 5 |
+        Get-CsRule (@'
+    public bool {0}(string {1}) => {1}.StartsWith("{2}", StringComparison.Ordinal) && string.IsNullOrEmpty({1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), "$([Uri]::UriSchemeHttp)$([Uri]::SchemeDelimiter)") $script:isNullOrEmptyRule |
             Should -HaveCount 1
     }
 }
 
 Describe 'Get-CSharpLineFinding: rule 8, string comparisons' {
     It 'must-fire: == against a literal' {
-        (Get-CsRule '    public bool LiteralEquality(string kind) => kind == "denomination";' 8).Disposition | Should -Be 'use-string-equals-ordinal'
+        (Get-CsRule (@'
+    public bool {0}(string {1}) => {1} == "{2}";
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:useStringEqualsOrdinalDisposition
     }
     It 'control: == inside an interpolated string' {
-        Get-CsRule '    public string Banner(string name) => $"=== {name} ===";' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public string {0}(string {1}) => $"=== {{{1}}} ===";
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: a base64 literal ending in ==' {
-        Get-CsRule '    public const string Base64Vector = "QUJDRA==";' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public const string {0} = "{1}";
+'@ -f (Get-UppercaseToken), [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes((Get-LowercaseToken -Length 1)))) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'must-fire: StartsWith(string) with no comparison' {
-        (Get-CsRule '    public bool BearerPrefix(string header) => header.StartsWith("Bearer ");' 8).Disposition | Should -Be 'use-ordinal'
+        (Get-CsRule (@'
+    public bool {0}() => {1}().StartsWith("{2} ");
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:useOrdinalDisposition
     }
     It 'must-fire: CompareTo, which has no overload to add' {
-        (Get-CsRule '    public int Ranked(string a, string b) => a.CompareTo(b);' 8).Disposition | Should -Be 'use-string-compare-ordinal'
+        (Get-CsRule (@'
+    public int {0}(string {1}) => {2}().CompareTo({1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:useStringCompareOrdinalDisposition
     }
     It 'must-fire: ToLower() case-folding' {
-        (Get-CsRule '    public string Folded(string value) => value.ToLower();' 8).Disposition | Should -Be 'use-ordinalignorecase'
+        (Get-CsRule (@'
+    public string {0}() => {1}().ToLower();
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:useOrdinalIgnoreCaseDisposition
     }
     It 'must-fire: two-arg string.Equals' {
-        (Get-CsRule '    public bool SameClaim(string a, string b) => string.Equals(a, b);' 8).Disposition | Should -Be 'state-ordinal'
+        (Get-CsRule (@'
+    public bool {0}(string {1}, string {2}) => string.Equals({1}, {2});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:stateOrdinalDisposition
     }
     It 'must-fire: string.Contains(string) with no comparison' {
-        (Get-CsRule '    public bool HasScheme(string url) => url.Contains("://");' 8).Disposition | Should -Be 'state-ordinal'
+        (Get-CsRule (@'
+    public bool {0}() => {1}().Contains("{2}");
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), [Uri]::SchemeDelimiter) $script:stringComparisonRule).Disposition | Should -Be $script:stateOrdinalDisposition
     }
     It 'control: DbParameterCollection.Contains' {
-        Get-CsRule '    public bool ParameterBound(DbParameterCollection parameters) => parameters.Contains("@Slug");' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(DbParameterCollection parameters) => parameters.Contains("@{1}");
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: Assert.Contains membership' {
-        Get-CsRule '    public void CollectionMembership(IEnumerable<string> names) => Assert.Contains("openid", names);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public void {0}(IEnumerable<string> {1}) => Assert.Contains("{2}", {1});
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'must-fire: ordering without a comparer is reported for triage' {
-        (Get-CsRule '    public IEnumerable<string> SortedLoosely(IEnumerable<string> names) => names.OrderBy(n => n);' 8).Disposition | Should -Be 'needs-triage'
+        (Get-CsRule (@'
+    public IEnumerable<string> {0}() => {1}().OrderBy({2} => {2});
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule).Disposition | Should -Be $script:needsTriageDisposition
     }
     It 'must-fire: a bare call beside a compliant one' {
-        (Get-CsRule '    public bool MixedCompliance(string header, string a, string b) => header.StartsWith("Bearer ") && string.Equals(a, b, StringComparison.Ordinal);' 8).Disposition |
-            Should -Be 'use-ordinal'
+        (Get-CsRule (@'
+    public bool {0}(string {1}, string {2}) => {3}().StartsWith("{4} ") && string.Equals({1}, {2}, StringComparison.Ordinal);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule).Disposition |
+            Should -Be $script:useOrdinalDisposition
     }
     It 'control: the char overload StartsWith(char)' {
-        Get-CsRule "    public bool BracePrefix(string body) => body.StartsWith('{');" 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(string {1}) => {1}.StartsWith('{{');
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: a call that states StringComparison' {
-        Get-CsRule '    public bool SchemeCheck(string url) => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(string {1}) => {1}.StartsWith("{2}", StringComparison.OrdinalIgnoreCase);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), "$([Uri]::UriSchemeHttp)$([Uri]::SchemeDelimiter)") $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: string.Equals with StringComparison' {
-        Get-CsRule '    public bool ExplicitEquals(string a, string b) => string.Equals(a, b, StringComparison.Ordinal);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(string {1}, string {2}) => string.Equals({1}, {2}, StringComparison.Ordinal);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: OrderBy with a StringComparer' {
-        Get-CsRule '    public IEnumerable<string> SortedExplicitly(IEnumerable<string> names) => names.OrderBy(n => n, StringComparer.Ordinal);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+    public IEnumerable<string> {0}(IEnumerable<string> {1}) => {1}.OrderBy({2} => {2}, StringComparer.Ordinal);
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'must-fire: a wrapped string.Equals read with its continuation stating no comparison' {
-        Get-CSharpLineFinding -Raw '    public bool WrappedWithoutComparison(string a, string b) => string.Equals(' -Area 'prod' -Rules @(8) -Continuation "        a,`n        b);" |
-            Should -HaveCount 1
+        $first = Get-LowercaseToken
+        $second = Get-LowercaseToken
+        $raw = (@'
+    public bool {0}(string {1}, string {2}) => string.Equals(
+'@ -f (Get-UppercaseToken), $first, $second)
+        $continuation = (@'
+        {0},
+        {1});
+'@ -f $first, $second)
+        Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:stringComparisonRule) -Continuation $continuation | Should -HaveCount 1
     }
     It 'control: a wrapped string.Equals whose continuation states the comparison' {
-        @(Get-CSharpLineFinding -Raw '    public bool WrappedOrdinal(string a, string b) => string.Equals(' -Area 'prod' -Rules @(8) -Continuation "        a,`n        b,`n        StringComparison.Ordinal);") |
-            Should -HaveCount 0
+        $first = Get-LowercaseToken
+        $second = Get-LowercaseToken
+        $raw = (@'
+    public bool {0}(string {1}, string {2}) => string.Equals(
+'@ -f (Get-UppercaseToken), $first, $second)
+        $continuation = (@'
+        {0},
+        {1},
+        StringComparison.Ordinal);
+'@ -f $first, $second)
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:stringComparisonRule) -Continuation $continuation) | Should -HaveCount 0
     }
     It 'must-fire: a wrapped ToDictionary whose continuation supplies no comparer' {
-        $raw = '    public Dictionary<string, int> KeyedWithoutComparer(IEnumerable<string> names) => names.ToDictionary('
-        @(Get-CSharpLineFinding -Raw $raw -Area 'prod' -Rules @(8) -Continuation "        name => name,`n        name => name.Length);").Disposition | Should -Be @('needs-triage')
+        $raw = (@'
+    public Dictionary<string, int> {0}() => {1}().ToDictionary(
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken))
+        $continuation = (@'
+        {0} => {0},
+        {0} => {0}.Length);
+'@ -f (Get-LowercaseToken))
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:stringComparisonRule) -Continuation $continuation).Disposition | Should -Be @($script:needsTriageDisposition)
     }
     It 'control: a wrapped ToDictionary whose continuation supplies an EqualityComparer' {
-        $raw = '    public Dictionary<string, int> KeyedWithEqualityComparer(IEnumerable<string> names) => names.ToDictionary('
-        @(Get-CSharpLineFinding -Raw $raw -Area 'prod' -Rules @(8) -Continuation "        name => name,`n        name => name.Length,`n        EqualityComparer<string>.Default);") |
-            Should -HaveCount 0
+        $raw = (@'
+    public Dictionary<string, int> {0}() => {1}().ToDictionary(
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken))
+        $continuation = (@'
+        {0} => {0},
+        {0} => {0}.Length,
+        EqualityComparer<string>.Default);
+'@ -f (Get-LowercaseToken))
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:stringComparisonRule) -Continuation $continuation) | Should -HaveCount 0
     }
     It 'control: an OrderBy supplying the int Comparer' {
-        Get-CsRule '    public IEnumerable<RuleStub> RankedWithIntComparer(IEnumerable<RuleStub> rules) => rules.OrderBy(rule => rule.Rank, Comparer<int>.Default);' 8 |
+        Get-CsRule (@'
+    public IEnumerable<{0}> {1}() => {2}().OrderBy(_ => _.{3}, Comparer<int>.Default);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-UnsuffixedMember)) $script:stringComparisonRule |
             Should -HaveCount 0
     }
     It 'must-fire: an OrderBy supplying the string Comparer' {
-        Get-CsRule '    public IEnumerable<RuleStub> RankedWithStringComparer(IEnumerable<RuleStub> rules) => rules.OrderBy(rule => rule.Label, Comparer<string>.Default);' 8 |
+        Get-CsRule (@'
+    public IEnumerable<{0}> {1}() => {2}().OrderBy(_ => _.{3}, Comparer<string>.Default);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-UnsuffixedMember)) $script:stringComparisonRule |
             Should -HaveCount 1
     }
     It 'must-fire: an OrderBy supplying the System.String Comparer' {
-        Get-CsRule '    public IEnumerable<RuleStub> RankedWithQualifiedStringComparer(IEnumerable<RuleStub> rules) => rules.OrderBy(rule => rule.Label, Comparer<System.String>.Default);' 8 |
+        Get-CsRule (@'
+    public IEnumerable<{0}> {1}() => {2}().OrderBy(_ => _.{3}, Comparer<System.String>.Default);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-UnsuffixedMember)) $script:stringComparisonRule |
             Should -HaveCount 1
     }
     It 'control: a literal comparison inside an EF predicate' {
-        Get-CsRule '        await db.Resources.AnyAsync(r => r.Name == "openid");' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+        await db.{0}.AnyAsync({1} => {1}.{2} == "{3}");
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: ordering over a DbContext queryable' {
-        Get-CsRule '        await _context.Clients.OrderBy(c => c.ClientId).ToListAsync();' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+        await _context.{0}.OrderBy({1} => {1}.{2}).ToListAsync();
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UnsuffixedMember)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: ordering on a continuation line read with its DbContext statement' {
-        @(Get-CSharpLineFinding -Raw '            .OrderByDescending(c => c.Created)' -Area 'prod' -Rules @(8) -Continuation '' -MandatedLoggerParameters $null -StatementPrefix '        await _context.Clients') | Should -HaveCount 0
+        $raw = (@'
+            .OrderByDescending({0} => {0}.{1})
+'@ -f (Get-LowercaseToken), (Get-UnsuffixedMember))
+        $prefix = (@'
+        await _context.{0}
+'@ -f (Get-UppercaseToken))
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:stringComparisonRule) -StatementPrefix $prefix) | Should -HaveCount 0
     }
     It 'control: ordering over an Identity manager queryable' {
-        Get-CsRule '        _userManager.Users.OrderBy(u => u.UserName);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+        _{0}UserManager.Users.OrderBy({1} => {1}.{2});
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-UnsuffixedMember)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: ordering over a key named for a non-string type' {
-        Get-CsRule '        clients.OrderByDescending(c => c.CreatedAt).ThenBy(c => c.MsrpPrice);' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+        {0}().OrderByDescending(_ => _.{1}At).ThenBy(_ => _.{2}Price);
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-UppercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'control: a no-argument OrderBy on a fluent options builder' {
-        Get-CsRule '        oDataOptions.Select().Filter().OrderBy();' 8 | Should -HaveCount 0
+        Get-CsRule (@'
+        {0}.Select().Filter().OrderBy();
+'@ -f (Get-LowercaseToken)) $script:stringComparisonRule | Should -HaveCount 0
     }
     It 'must-fire: a bare Distinct is reported for triage' {
-        Get-CsRule -Raw '        var unique = Seed().Distinct();' -Rule 8 -Area 'test-unit' | Should -HaveCount 1
+        Get-CsRule -Raw (@'
+        var {0} = {1}().Distinct();
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken)) -Rule $script:stringComparisonRule -Area $script:scanUnitArea | Should -HaveCount 1
     }
     It 'control: Distinct with a comparer argument' {
-        Get-CsRule -Raw '        var unique = Seed().Distinct(EqualityComparer<string>.Default);' -Rule 8 -Area 'test-unit' | Should -HaveCount 0
+        Get-CsRule -Raw (@'
+        var {0} = {1}().Distinct(EqualityComparer<string>.Default);
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken)) -Rule $script:stringComparisonRule -Area $script:scanUnitArea | Should -HaveCount 0
     }
 }
 
 Describe 'Get-CSharpLineFinding: rule 9, the null-forgiving bang' {
     It 'must-fire: maybe!.Trim()' {
-        (Get-CsRule '    public string NullForgiving(string? maybe) => maybe!.Trim();' 9).Disposition | Should -Be 'narrow-the-type'
+        (Get-CsRule (@'
+    public string {0}(string? {1}) => {1}!.Trim();
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:nullForgivingRule).Disposition | Should -Be $script:narrowTheTypeDisposition
     }
     It 'control: a != b' {
-        Get-CsRule '    public bool NotEqualIsNotNullForgiving(int a, int b) => a != b;' 9 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(int {1}, int {2}) => {1} != {2};
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:nullForgivingRule | Should -HaveCount 0
     }
     It 'must-fire: a bang on a call result' {
-        Get-CsRule '    public string CallResultNullForgiving(IDictionary<string, string> map) => map.GetValueOrDefault("key")!.Trim();' 9 | Should -HaveCount 1
+        Get-CsRule (@'
+    public string {0}(IDictionary<string, string> {1}) => {1}.GetValueOrDefault("{2}")!.Trim();
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:nullForgivingRule | Should -HaveCount 1
     }
     It 'must-fire: a bang on an index result' {
-        Get-CsRule '    public string IndexResultNullForgiving(string?[] items) => items[0]!.Trim();' 9 | Should -HaveCount 1
+        Get-CsRule (@'
+    public string {0}(string?[] {1}) => {1}[{2}]!.Trim();
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)) $script:nullForgivingRule | Should -HaveCount 1
     }
     It 'control: != between two call results' {
-        Get-CsRule '    public bool NotEqualOnCallResult(string a, string b) => a.GetHashCode() != b.GetHashCode();' 9 | Should -HaveCount 0
+        Get-CsRule (@'
+    public bool {0}(string {1}, string {2}) => {1}.GetHashCode() != {2}.GetHashCode();
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:nullForgivingRule | Should -HaveCount 0
     }
 }
 
 Describe 'Get-CSharpLineFinding: rule 13, ad-hoc logging' {
     It 'must-fire: Console.WriteLine' {
-        (Get-CsRule '    public void Narrate() => Console.WriteLine("starting up");' 13).Disposition | Should -Be 'remove-console-write'
+        (Get-CsRule (@'
+    public void {0}() => Console.WriteLine("{1} {2}");
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:adHocLoggingRule).Disposition | Should -Be $script:removeConsoleWriteDisposition
     }
     It 'must-fire: an ordinary ILoggerFactory dependency' {
-        (Get-CsRule '    public void OrdinaryLoggerFactoryDependency(ILoggerFactory loggerFactory)' 13).Category | Should -Be 'iloggerfactory'
+        (Get-CsRule (@'
+    public void {0}(ILoggerFactory {1})
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)) $script:adHocLoggingRule).Category | Should -Be $script:iLoggerFactoryCategory
     }
     It 'control: RemoveAll of ILoggerFactory' {
-        Get-CsRule '        services.RemoveAll<ILoggerFactory>();' 13 | Should -HaveCount 0
+        Get-CsRule (@'
+        {0}.RemoveAll<ILoggerFactory>();
+'@ -f (Get-LowercaseToken)) $script:adHocLoggingRule | Should -HaveCount 0
     }
     It 'control: a logger parameter the base constructor demands' {
-        $mandated = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-        [void]$mandated.Add('logger')
-        @(Get-CSharpLineFinding -Raw '        ILoggerFactory logger,' -Area 'prod' -Rules @(13) -Continuation '' -MandatedLoggerParameters $mandated) | Should -HaveCount 0
+        $logger = Get-LowercaseToken
+        $raw = (@'
+        ILoggerFactory {0},
+'@ -f $logger)
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:adHocLoggingRule) -MandatedLoggerParameters (Get-MandatedLogger $logger)) | Should -HaveCount 0
     }
     It 'must-fire: a log call naming an exception goes to the span' {
-        (Get-CsRule '        _logger.LogError(ex, "failed");' 13).Disposition | Should -Be 'record-on-activity'
+        (Get-CsRule (@'
+        _{0}.LogError(ex, "{1}");
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken)) $script:adHocLoggingRule).Disposition | Should -Be $script:recordOnActivityDisposition
     }
 }
 
 Describe 'Get-BasePassThroughLoggerParameterSet' {
     It 'control: a generic logger parameter the base constructor demands' {
-        $mandated = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-        [void]$mandated.Add('logger')
-        @(Get-CSharpLineFinding -Raw '        ILogger<Processor> logger,' -Area 'prod' -Rules @(13) -Continuation '' -MandatedLoggerParameters $mandated) | Should -HaveCount 0
+        $logger = Get-LowercaseToken
+        $raw = (@'
+        ILogger<{0}> {1},
+'@ -f (Get-UppercaseToken), $logger)
+        @(Get-CSharpLineFinding -Raw $raw -Area $script:scanProductionArea -Rules @($script:adHocLoggingRule) -MandatedLoggerParameters (Get-MandatedLogger $logger)) | Should -HaveCount 0
     }
     It 'must-find: a logger handed straight to base(...)' {
-        $text = "public Handler(ILoggerFactory logger, UrlEncoder encoder)`n    : base(options, logger, encoder)`n{`n}"
-        [string[]](Get-BasePassThroughLoggerParameterSet -text $text) | Should -Be @('logger')
+        $logger = Get-LowercaseToken
+        $text = (@'
+public {0}(ILoggerFactory {1}, UrlEncoder {2})
+    : base({3}, {1}, {2})
+{{
+}}
+'@ -f (Get-UppercaseToken), $logger, (Get-LowercaseToken), (Get-LowercaseToken))
+        [string[]](Get-BasePassThroughLoggerParameterSet -text $text) | Should -Be @($logger)
     }
     It 'must-find: a logger handed to a primary constructor base initializer' {
-        $text = 'public sealed class Handler(ILoggerFactory logger) : AuthenticationHandler<Options>(logger)'
-        [string[]](Get-BasePassThroughLoggerParameterSet -text $text) | Should -Be @('logger')
+        $logger = Get-LowercaseToken
+        $text = (@'
+public sealed class {0}(ILoggerFactory {1}) : {2}<{3}>({1})
+'@ -f (Get-UppercaseToken), $logger, (Get-UppercaseToken), (Get-UppercaseToken))
+        [string[]](Get-BasePassThroughLoggerParameterSet -text $text) | Should -Be @($logger)
     }
     It 'control: a one-name set matches the name, never a substring of it' {
-        $text = 'public sealed class Handler(ILoggerFactory logger) : AuthenticationHandler<Options>(logger)'
-        (Get-BasePassThroughLoggerParameterSet -text $text).Contains('log') | Should -BeFalse
+        $logger = Get-LowercaseToken
+        $text = (@'
+public sealed class {0}(ILoggerFactory {1}) : {2}<{3}>({1})
+'@ -f (Get-UppercaseToken), $logger, (Get-UppercaseToken), (Get-UppercaseToken))
+        (Get-BasePassThroughLoggerParameterSet -text $text).Contains($logger.Remove($logger.Length - 1)) | Should -BeFalse
     }
     It 'control: a base-constructor logger the class keeps' {
-        $text = "public Handler(ILoggerFactory logger)`n    : base(logger)`n{`n    _factory = logger;`n}"
+        $logger = Get-LowercaseToken
+        $text = (@'
+public {0}(ILoggerFactory {1})
+    : base({1})
+{{
+    _{2} = {1};
+}}
+'@ -f (Get-UppercaseToken), $logger, (Get-LowercaseToken))
         (Get-BasePassThroughLoggerParameterSet -text $text).Count | Should -Be 0
     }
     It 'control: a logger the base never receives' {
-        $text = "public Handler(ILoggerFactory logger, UrlEncoder encoder)`n    : base(encoder)`n{`n}"
+        $encoder = Get-LowercaseToken
+        $text = (@'
+public {0}(ILoggerFactory {1}, UrlEncoder {2})
+    : base({2})
+{{
+}}
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), $encoder)
         (Get-BasePassThroughLoggerParameterSet -text $text).Count | Should -Be 0
     }
 }

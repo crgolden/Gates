@@ -1,27 +1,67 @@
+$script:powerShellScriptExtension = '.ps1'
+$script:powerShellModuleExtension = '.psm1'
+$script:pythonModuleExtension = '.py'
+$script:csharpSourceExtension = '.cs'
+$script:typeScriptExtension = '.ts'
+$script:typeScriptExtensions = @($script:typeScriptExtension, '.tsx', '.mts', '.cts')
+$script:javaScriptExtension = '.js'
+$script:javaScriptModuleExtension = '.mjs'
+$script:cssExtension = '.css'
+$script:sqlExtension = '.sql'
+$script:yamlExtension = '.yml'
+$script:sqlLanguage = 'Sql'
+$script:scanProductionArea = 'prod'
+$script:scanUnitArea = 'test-unit'
+$script:scanIntegrationArea = 'test-integration'
+$script:scanE2EArea = 'test-e2e'
+$script:scanOtherTestArea = 'test-other'
+$script:scanConfigArea = 'test-config'
+$script:pythonTestFolders = @('test', 'tests')
+$script:e2eFolder = 'e2e'
+$script:playwrightTestFolder = 'tests'
+$script:pythonTestPrefix = 'test_'
+$script:pythonTestSuffix = '_test'
+$script:pythonFixtureModule = 'conftest'
+$script:pesterTestFolder = 'Tests'
+$script:pesterSuiteMark = '.Tests'
+$script:harnessScriptPrefix = 'Test-'
+$script:integrationFolder = 'integration'
+$script:loadTestProjectMark = '.Tests.Load'
+$script:unitTestProjectMark = '.Tests.Unit'
+$script:walkerFolder = 'synthetic-walker'
+$script:walkerEnrollmentFile = 'enroll-passkey.ts'
+$script:specMarks = @('.spec', '.test')
+$script:testRunnerConfigs = @('playwright', 'vitest')
+$script:testRunnerConfigMark = '.config'
+
+function Join-ScanAlternative([string[]]$Literals) {
+    '(?:' + (@($Literals | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
+}
+
 function Get-ScanExtensionMap {
     return @{
-        '.cs'    = 'CSharp'
-        '.ts'    = 'TypeScript'
+        ($script:csharpSourceExtension) = 'CSharp'
+        ($script:typeScriptExtension) = 'TypeScript'
         '.tsx'   = 'TypeScript'
         '.mts'   = 'TypeScript'
         '.cts'   = 'TypeScript'
-        '.js'    = 'JavaScript'
-        '.mjs'   = 'JavaScript'
+        ($script:javaScriptExtension) = 'JavaScript'
+        ($script:javaScriptModuleExtension) = 'JavaScript'
         '.cjs'   = 'JavaScript'
         '.astro' = 'Astro'
-        '.css'   = 'Css'
-        '.py'    = 'Python'
-        '.ps1'   = 'PowerShell'
-        '.psm1'  = 'PowerShell'
+        ($script:cssExtension) = 'Css'
+        ($script:pythonModuleExtension) = 'Python'
+        ($script:powerShellScriptExtension) = 'PowerShell'
+        ($script:powerShellModuleExtension) = 'PowerShell'
         '.sh'    = 'Shell'
-        '.sql'   = 'Sql'
-        '.yml'   = 'Yaml'
+        ($script:sqlExtension) = $script:sqlLanguage
+        ($script:yamlExtension) = 'Yaml'
         '.yaml'  = 'Yaml'
     }
 }
 
 function Get-MarkupScanExtension {
-    return @('.css', '.html', '.cshtml', '.razor', '.astro')
+    return @($script:cssExtension, '.html', '.cshtml', '.razor', '.astro')
 }
 
 function Get-CatalogScanExtension {
@@ -56,17 +96,20 @@ function Get-CatalogInputPattern {
     return [string[]]@(@(Get-CatalogScanExtension -Catalog $Catalog | ForEach-Object { "*$_" }) + $files)
 }
 
+$script:typeScriptTail = (Join-ScanAlternative $script:typeScriptExtensions) + '$'
+$script:pythonTail = [regex]::Escape($script:pythonModuleExtension) + '$'
+$script:powerShellTail = [regex]::Escape($script:powerShellScriptExtension) + '$'
 $script:scanAreas = @(
-    , @('\.Tests\.E2E\\|\\e2e\\', 'test-e2e')
-    , @('(^|\\)tests\\(.+\\)?[^\\]+\.spec\.(?:tsx?|mts|cts)$', 'test-e2e')
-    , @('\.Tests\.(Integration|Load)\\|^[^\\]+\\integration\\', 'test-integration')
-    , @('\.Tests\.Unit\\', 'test-unit')
-    , @('(^|\\)tests?\\.*\.py$|(^|\\)(test_\w+|\w+_test|conftest)\.py$', 'test-unit')
-    , @('\.Tests\.ps1$|(^|\\)Tests\\[^\\]+\.ps1$', 'test-unit')
-    , @('\.Tests?\\|Tests?\.cs$', 'test-other')
-    , @('\.(spec|test)\.(?:tsx?|mts|cts)$', 'test-unit')
-    , @('\\synthetic-walker\\(?!enroll-passkey\.ts$)', 'test-e2e')
-    , @('(^|\\)(playwright|vitest)\.config\.(?:tsx?|mts|cts)$', 'test-config')
+    , @(('\.Tests\.E2E\\|\\' + [regex]::Escape($script:e2eFolder) + '\\'), $script:scanE2EArea)
+    , @(('(^|\\)' + [regex]::Escape($script:playwrightTestFolder) + '\\(.+\\)?[^\\]+\.spec' + $script:typeScriptTail), $script:scanE2EArea)
+    , @(('\.Tests\.Integration\\|' + [regex]::Escape($script:loadTestProjectMark) + '\\|^[^\\]+\\' + [regex]::Escape($script:integrationFolder) + '\\'), $script:scanIntegrationArea)
+    , @(([regex]::Escape($script:unitTestProjectMark) + '\\'), $script:scanUnitArea)
+    , @(('(^|\\)' + (Join-ScanAlternative $script:pythonTestFolders) + '\\.*' + $script:pythonTail + '|(^|\\)(' + [regex]::Escape($script:pythonTestPrefix) + '\w+|\w+' + [regex]::Escape($script:pythonTestSuffix) + '|' + [regex]::Escape($script:pythonFixtureModule) + ')' + $script:pythonTail), $script:scanUnitArea)
+    , @(([regex]::Escape($script:pesterSuiteMark) + $script:powerShellTail + '|(^|\\)' + [regex]::Escape($script:pesterTestFolder) + '\\[^\\]+' + $script:powerShellTail), $script:scanUnitArea)
+    , @('\.Tests?\\|Tests?\.cs$', $script:scanOtherTestArea)
+    , @(((Join-ScanAlternative $script:specMarks) + $script:typeScriptTail), $script:scanUnitArea)
+    , @(('\\' + [regex]::Escape($script:walkerFolder) + '\\(?!' + [regex]::Escape($script:walkerEnrollmentFile) + '$)'), $script:scanE2EArea)
+    , @(('(^|\\)' + (Join-ScanAlternative $script:testRunnerConfigs) + [regex]::Escape($script:testRunnerConfigMark) + $script:typeScriptTail), $script:scanConfigArea)
 )
 
 function Get-ScanArea {
@@ -75,15 +118,18 @@ function Get-ScanArea {
     foreach ($area in $script:scanAreas) {
         if ($RelativePath -match $area[0]) { return $area[1] }
     }
-    return 'prod'
+    return $script:scanProductionArea
 }
 
 function Test-TestFileName([string]$Name, [string]$Extension, [string]$Area) {
     switch ($Extension) {
-        '.py' { return $Name -like 'test_*.py' -or $Name -like '*_test.py' -or $Name -eq 'conftest.py' }
-        '.ps1' { return $Name -like 'Test-*.ps1' -or $Name -like '*.Tests.ps1' }
-        '.cs' { return $Area -ne 'prod' }
-        default { return $Name -match '\.(spec|test)\.[cm]?[jt]sx?$' }
+        $script:pythonModuleExtension {
+            return $Name -like "$script:pythonTestPrefix*$script:pythonModuleExtension" -or $Name -like "*$script:pythonTestSuffix$script:pythonModuleExtension" -or
+                $Name -eq "$script:pythonFixtureModule$script:pythonModuleExtension"
+        }
+        $script:powerShellScriptExtension { return $Name -like "$script:harnessScriptPrefix*$script:powerShellScriptExtension" -or $Name -like "*$script:pesterSuiteMark$script:powerShellScriptExtension" }
+        $script:csharpSourceExtension { return $Area -ne $script:scanProductionArea }
+        default { return $Name -match ((Join-ScanAlternative $script:specMarks) + '\.[cm]?[jt]sx?$') }
     }
 }
 
@@ -102,7 +148,7 @@ function Select-ScanPath {
     return @($Items | Where-Object { $PathSet.Contains($_.FullName) })
 }
 
-$script:repoCSharpInputExtensions = @('.cs', '.csproj', '.editorconfig')
+$script:repoCSharpInputExtensions = @($script:csharpSourceExtension, '.csproj', '.editorconfig')
 
 function Add-RepoCSharpScanPath {
     param([AllowNull()][Collections.Generic.HashSet[string]]$PathSet, [object[]]$Items)

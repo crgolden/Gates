@@ -1,3 +1,10 @@
+$script:gateModulePrefix = 'Gate'
+$script:gateModuleSuffix = '.ps1'
+$script:gateModulePattern = '^' + [regex]::Escape($script:gateModulePrefix) + '[A-Z]\w*' + [regex]::Escape($script:gateModuleSuffix) + '$'
+$script:standInSuffix = '.Tests.ps1'
+$script:doubleParameterJoin = ','
+$script:doubleContractProblem = '{0} {1}({2}) differs from {3} {1}({4})'
+
 function Get-DefinedFunctionTable([string]$Path) {
     $tokens = $null
     $errors = $null
@@ -23,18 +30,18 @@ function Get-ContractReport([string[]]$RealFiles, [string[]]$StandInFiles) {
         foreach ($name in $defined.Keys) {
             if (-not $real.ContainsKey($name)) { continue }
             $checked++
-            $wanted = $real[$name].Parameters -join ','
-            $got = $defined[$name] -join ','
-            if ($wanted -cne $got) { $problems.Add("$(Split-Path -Leaf $file) $name($got) differs from $($real[$name].File) $name($wanted)") }
+            $wanted = $real[$name].Parameters -join $script:doubleParameterJoin
+            $got = $defined[$name] -join $script:doubleParameterJoin
+            if ($wanted -cne $got) { $problems.Add(($script:doubleContractProblem -f (Split-Path -Leaf $file), $name, $got, $real[$name].File, $wanted)) }
         }
     }
     return [pscustomobject]@{ Problems = @($problems); Checked = $checked }
 }
 
 function Select-GateModule([string[]]$Names) {
-    @($Names | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^Gate[A-Z]\w*\.ps1$' })
+    @($Names | Where-Object { [IO.Path]::GetFileName($_) -cmatch $script:gateModulePattern })
 }
 
 function Select-GateStandIn([string[]]$Names) {
-    @($Names | Where-Object { [IO.Path]::GetFileName($_) -clike '*.Tests.ps1' })
+    @($Names | Where-Object { [IO.Path]::GetFileName($_) -clike "*$script:standInSuffix" })
 }

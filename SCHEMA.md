@@ -24,9 +24,9 @@ fresh start. A path is long-path normalized once, where the root is read.
 | `gate-slot.json` | the slot's holder | `owner`, `token`, `pid`, `processStartedAt` and `acquiredAt` (ISO 8601 UTC); a claim beside the lock, never the lock itself, naming its holder only while that pid runs with that start time |
 | `mutation-slot.lock`, `mutation-slot.json` | a mutation step | the same pair, for the one mutation run an account runs at a time |
 | `probe-<session>.lock`, `probe-<session>.json` | a probe | the same pair, so one owner's probes run in turn |
-| `gate-queue.json` | `Join-GateQueue.ps1` | the ordered queue of owners waiting for the slot: per entry `sessionId` (the owner), `repo`, `joinedAt`, `pid` and `processStartedAt` (the owner's process, live only while both match), and `headSince` once it is first |
+| `gate-queue.json` | `Join-GateQueue.ps1` | the ordered queue of owners waiting for the slot: per entry `sessionId` (the owner), `repo`, `joinedAt`, `pid` and `processStartedAt` (the owner's process, live only while both match; an entry another writer left without a `pid` is judged by its `sessionId` alone, and the head's expiry still passes it over), and `headSince` once it is first |
 | `gate-handover.json` | `Write-GateQueueNext`, on every slot release and when the queue's head leaves a free slot | the last handover: `from` (the releasing owner), `to` (the owner handed the free slot), `since`, and `delivered`, false until the head's gate takes the slot or a reader records that it woke the head |
-| `records\<checkout key>\<Repo>.<MACHINE>.last.json` | the gate | the gate record: verdict, every step's row, `tree` |
+| `records\<checkout key>\<Repo>.<MACHINE>.last.json` | the gate; on the main checkout also `Write-GateLanding.ps1` | the gate record: verdict, every step's row, `tree`; or the landing record below |
 | `records\<checkout key>\<Repo>.<MACHINE>.json` | the gate | the per-step carry: fingerprints, manifest, tool versions |
 | `<Repo>\` | the gate's steps and probes | the `{output}` token's folder: logs and reports a step writes, and a probe's report (`probe-report.*`, `probe-results\`, `probe-catalog.csv`) |
 | `script-analyzer\<digest>.json` | `Invoke-GateScriptAnalyzer.ps1` | its report cache, keyed by the first 16 hex digits of the SHA-256 of the checkout's lowercased full path |
@@ -34,11 +34,34 @@ fresh start. A path is long-path normalized once, where the root is read.
 
 A lock is the only liveness signal. A `.json` beside it says who took it, and is read only while its lock is held.
 
+## The landing record
+
+`pwsh -File "<Gates>\Write-GateLanding.ps1" -RepoPath <main checkout>`, run once a change is on origin and the main
+checkout is pulled, replaces that checkout's gate record with a landing record, written through a temporary file and a
+rename. It refuses, exit 1 with a `NOT RECORDED:` line, unless the checkout is at origin's HEAD, holds a
+`gate.steps.psd1` naming its `Repo`, and `COMPUTERNAME` is set; it prints `LANDED:` and never a `GATE:` line.
+
+| Field | Content |
+|---|---|
+| `verdict` | `LANDED` |
+| `repo`, `repoPath`, `machine`, `session` | the manifest's `Repo`, the main checkout, `COMPUTERNAME`, and the owner (`GATE_OWNER_VARIABLE`) or null |
+| `head` | the landed commit, origin's HEAD |
+| `landedAt`, `startedAt`, `completedAt` | the moment it was written, ISO 8601 UTC, all three equal |
+| `landedAtMs` | the same moment in Unix milliseconds, a whole number |
+| `gatedGreen` | the proof, or null: the first checkout (`git worktree list`, main first) whose record `PASSED` with a `tree` equal to that checkout's tree id now, its HEAD the landed commit and its status clean but for the gate's own leftovers; its `completedAt`, `session`, `repoPath` and `volatile` (the record's volatile steps, so a reader can judge their age) |
+| `uncommitted` | the main checkout's uncommitted paths, the gate's leftovers left out; null when `git status` could not be read |
+| `replaced` | the record it replaced (`verdict`, `startedAt`, `completedAt`, `session`, `pid`), or null |
+| `steps` | an empty list |
+
+A gate running on a tree the landing holds reads the record before each step and stops as `GATE: SUPERSEDED`
+(`Get-GateSupersedingLanding`). The landing is written while the gated worktree still exists, since its proof is that
+worktree's record.
+
 ## Published data
 
 | Path in the Gates checkout | Content |
 |---|---|
-| `gate-settings.json` | `treeExcludedPathspecs`, the git magic pathspecs (`:(glob)...`) a record's `tree` leaves out. A reader takes a checkout's tree id as the gate does: copy the index `git rev-parse --git-path index` names, then with `GIT_INDEX_FILE` set to the copy run `git add -A -- .` with each pathspec as `:(exclude,...)` and `git write-tree`. The record is current exactly while that id equals its `tree` |
+| `gate-settings.json` | `treeExcludedPathspecs`, the git magic pathspecs (`:(glob)...`) a record's `tree` leaves out. A reader takes a checkout's tree id as the gate does: copy the index `git rev-parse --git-path index` names, then with `GIT_INDEX_FILE` set to the copy run `git add -A -- .` with each pathspec as `:(exclude,...)`, then `git rm --cached -r -q --ignore-unmatch --` with each pathspec as written, so an excluded file git already tracks leaves the tree too, and `git write-tree`. The record is current exactly while that id equals its `tree` |
 | `CommentAudit/comment-patterns.json` | the comment catalog's scope: `extensions`, a map from file extension (lowercase, with its dot) to the language it is scanned as, and `patterns`, four .NET regular expressions matched case-insensitively against one line: `suppression` (a suppression directive), `aaaBare`, `pinnedActionVersion` and `toolingDirective` (the three allowed comment shapes). A reader finds the checkout as the folder holding the file `GATE_LIBRARY` names. The `Comment patterns` step (`scripts/gate/Assert-CommentPatterns.ps1`) fails when it differs from what the catalogs scan by |
 
 ## Data the library reads

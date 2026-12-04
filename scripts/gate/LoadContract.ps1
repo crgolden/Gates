@@ -1,7 +1,11 @@
+$script:dotSourcedSuffix = '.ps1'
+$script:dotSourcedFile = [regex]::new('(?:^|[\\/])([\w.-]+' + [regex]::Escape($script:dotSourcedSuffix) + ')$')
+$script:missingCallLine = '{0}: {1}'
+
 function Get-DotSourced($Ast) {
     foreach ($command in $Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Dot' }, $true)) {
         foreach ($string in $command.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -or $n -is [Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
-            $match = [regex]::Match($string.Value, '(?:^|[\\/])([\w.-]+\.ps1)$')
+            $match = $script:dotSourcedFile.Match($string.Value)
             if ($match.Success) { $match.Groups[1].Value }
         }
     }
@@ -79,7 +83,7 @@ function Get-MissingCall($Ast, [string]$Self, [Collections.IDictionary]$Parsed, 
     while ($pending.Count) {
         $next = $pending.Dequeue()
         $name = $next.Call.GetCommandName()
-        if ($name -and $Definitions.ContainsKey($name) -and -not $bodies.ContainsKey($name)) { "$($next.Leaf): $name" }
+        if ($name -and $Definitions.ContainsKey($name) -and -not $bodies.ContainsKey($name)) { $script:missingCallLine -f $next.Leaf, $name }
         if (-not $name -or -not $bodies.ContainsKey($name) -or -not $walked.Add($name)) { continue }
         foreach ($call in @(Get-CommandCall $bodies[$name].Ast)) { $pending.Enqueue(@{ Leaf = $bodies[$name].Leaf; Call = $call }) }
     }

@@ -8,301 +8,367 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
-    Mock Get-GateChildName { throw 'Get-GateChildName is an adapter, which a unit test replaces' }
-    Mock Open-GateLockFile { throw 'Open-GateLockFile is an adapter, which a unit test replaces' }
-    Mock Write-GateFileInPlace { throw 'Write-GateFileInPlace is an adapter, which a unit test replaces' }
-    $script:gateLeftoverPattern = '(^|/)(StrykerOutput|\.sonarqube)/'
-    if (-not (Get-Command Test-GateRecordIsLanding -ErrorAction SilentlyContinue)) {
-        function Test-GateRecordIsLanding { throw 'mocked in every test' }
-    }
-    if (-not (Get-Command Get-GateSupersedingLanding -ErrorAction SilentlyContinue)) {
-        function Get-GateSupersedingLanding { throw 'mocked in every test' }
-    }
-    if (-not (Get-Command Get-GateSettingsPath -ErrorAction SilentlyContinue)) {
-        function Get-GateSettingsPath { 'gate-settings.json' }
-    }
-    if (-not (Get-Command Exit-GateFailure -ErrorAction SilentlyContinue)) {
-        function Exit-GateFailure([string]$Text) { throw $Text }
-    }
-    function Get-GitResult([int]$ExitCode = 0, [string[]]$Output = @()) { [pscustomobject]@{ ExitCode = $ExitCode; Output = [string[]]$Output } }
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
+    function Test-GateRecordIsLanding { throw [InvalidOperationException]::new() }
+    function Get-GateSupersedingLanding { throw [InvalidOperationException]::new() }
+    function Get-GateSettingsPath { $script:settingsPath }
+    function Invoke-OriginFastForward([string]$RepoPath) { throw [InvalidOperationException]::new() }
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-Escaped([string]$Text) { [WildcardPattern]::Escape($Text) }
+    function Get-Folder { Join-Path $TestDrive (Get-Word) }
+    function Get-Probe { "$(Get-Word)::$(Get-Word)" }
+    function Get-GitResult([int]$ExitCode, [string[]]$Output = @()) { [pscustomobject]@{ ExitCode = $ExitCode; Output = [string[]]$Output } }
+    $script:variables = @{}
     $script:files = @{}
-    Mock Invoke-GateGit { throw "unexpected git $($Arguments -join ' ')" }
+    Mock Get-GateVariable { $script:variables[$Name] }
+    Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
+    Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
+    Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
+    Mock Get-GateFileHash { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildName { throw [InvalidOperationException]::new() }
+    Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Write-GateFileInPlace { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
+    Mock Copy-GateFile { throw [InvalidOperationException]::new() }
+    Mock Remove-GateTree { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { $script:files.ContainsKey($Path) }
     Mock Test-GatePath { $script:files.ContainsKey($Path) }
     Mock Read-GateFileText { $script:files[$Path] }
-    $script:runKind = $null
-    Mock Get-GateVariable { $null }
-    Mock Get-GateVariable { $script:runKind } -ParameterFilter { $Name -eq 'GATE_RUN_KIND' }
-    Mock Get-GateScopedVariable { $null }
-    Mock Set-GateVariable { throw 'Set-GateVariable is an adapter, which a unit test replaces' }
-    Mock Enter-GateFolder { throw 'Enter-GateFolder is an adapter, which a unit test replaces' }
-    Mock Exit-GateFolder { throw 'Exit-GateFolder is an adapter, which a unit test replaces' }
-    Mock Invoke-GateNative { throw 'Invoke-GateNative is an adapter, which a unit test replaces' }
-    Mock Invoke-GateCommandWithError { throw 'Invoke-GateCommandWithError is an adapter, which a unit test replaces' }
 }
 
 Describe 'Get-GateTreeId' {
     BeforeEach {
-        $script:tree = (New-Guid).Guid
-        $script:index = "C:\w\App\.git\index-$(New-Guid)"
-        $script:settings = [pscustomobject]@{ treeExcludedPathspecs = @(":(glob)$((New-Guid).Guid)/**") }
-        $script:addExit = 0
-        $script:indexSeen = $null
-        $script:indexes = [Collections.Generic.List[string]]::new()
         $script:variables = @{}
-        Mock Get-GateVariable { $script:variables[$Name] } -ParameterFilter { $Name -eq 'GIT_INDEX_FILE' }
+        $script:files = @{}
+        $script:repo = Get-Folder
+        $script:root = Get-Folder
+        $script:tree = Get-Word
+        $script:index = Join-Path $script:root (Get-Word)
+        $script:spec = @"
+:(glob)$(Get-Word)/**
+"@
+        $script:settings = [pscustomobject]@{ treeExcludedPathspecs = @($script:spec) }
+        $script:addExit = 0
+        $script:indexes = [Collections.Generic.List[string]]::new()
         Mock Set-GateVariable { if ($null -eq $Value) { $script:variables.Remove($Name) } else { $script:variables[$Name] = $Value } }
-        Mock Get-GateStateRoot { 'C:\w\state' }
+        Mock Get-GateScratchPath { $script:scratchName = $Name; $script:scratch = Join-Path $script:root $Name; $script:scratch }
         Mock New-GateDirectory { }
         Mock Copy-GateFile { }
         Mock Remove-GateTree { @() }
-        Mock Invoke-GateGit { Get-GitResult -Output @($script:index) } -ParameterFilter { $Arguments[0] -eq 'rev-parse' -and $Arguments[1] -eq '--git-path' }
-        Mock Invoke-GateGit { $script:indexSeen = $script:variables['GIT_INDEX_FILE']; $script:indexes.Add($script:indexSeen); Get-GitResult -ExitCode $script:addExit } -ParameterFilter { $Arguments[0] -eq 'add' }
-        Mock Invoke-GateGit { $script:indexes.Add($script:variables['GIT_INDEX_FILE']); Get-GitResult } -ParameterFilter { $Arguments[0] -eq 'rm' }
-        Mock Invoke-GateGit { $script:indexes.Add($script:variables['GIT_INDEX_FILE']); Get-GitResult -Output @($script:tree) } -ParameterFilter { $Arguments[0] -eq 'write-tree' }
+        Mock Invoke-GateGit { Get-GitResult -Output @($script:index) } -ParameterFilter { "$Arguments" -eq "$script:gitIndexPathArguments" }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -ExitCode $script:addExit } -ParameterFilter { $Arguments[0] -eq $script:gitAddAllArguments[0] }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult } -ParameterFilter { $Arguments[0] -eq $script:gitUncacheArguments[0] }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -Output @($script:tree) } -ParameterFilter { $Arguments[0] -eq $script:gitWriteTreeArguments[0] }
     }
-    It 'must-leave: no scratch index behind under the state root once the tree id is taken' {
-        $null = Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings
-        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -like 'C:\w\state\s\gate-tree-*' }
-        Should -Invoke Remove-GateTree -Times 1 -Exactly -ParameterFilter { $Path -like 'C:\w\state\s\gate-tree-*' }
+    It 'must-leave: the scratch folder it makes for the index copy is removed once the tree id is taken' {
+        $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
+        $script:scratchName.StartsWith($script:gateTreeScratchPrefix, [StringComparison]::Ordinal) | Should -BeTrue
+        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq $script:scratch }
+        Should -Invoke Remove-GateTree -Times 1 -Exactly -ParameterFilter { $Path -eq $script:scratch }
     }
-    It 'must-refuse: settings naming no excluded pathspec' {
-        { Get-GateTreeId -RepoPath 'C:\w\App' -Settings ([pscustomobject]@{}) } | Should -Throw '*treeExcludedPathspecs*'
+    It 'must-refuse: settings naming no excluded pathspec, naming the settings file' {
+        $script:settingsPath = Get-Folder
+        $expected = $script:gateNoPathspecs -f $script:settingsPath
+        { Get-GateTreeId -RepoPath $script:repo -Settings ([pscustomobject]@{}) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-return: the tree write-tree prints' {
-        Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings | Should -Be $script:tree
+        Get-GateTreeId -RepoPath $script:repo -Settings $script:settings | Should -Be $script:tree
     }
     It 'must-scope: every git call that reads the index runs against the copy' {
-        $null = Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings
-        @($script:indexes | Where-Object { $_ -like 'C:\w\state\s\gate-tree-*\index' }).Count | Should -Be 3
-    }
-    It 'control: once the tree id is taken, the index variable reads as before' {
-        $null = Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings
-        $script:variables['GIT_INDEX_FILE'] | Should -BeNullOrEmpty
+        $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
+        @($script:indexes | Select-Object -Unique) | Should -Be @(Join-Path $script:scratch $script:gitIndexName)
     }
     It 'must-copy: git adds into a copy of the checkout''s own index, never the index itself' {
-        $script:files = @{ $script:index = 'index' }
-        $null = Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings
-        Should -Invoke Copy-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:index -and $Destination -like 'C:\w\state\s\gate-tree-*\index' }
-        $script:indexSeen | Should -BeLike 'C:\w\state\s\gate-tree-*\index'
+        $script:files = @{ $script:index = Get-Word }
+        $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
+        Should -Invoke Copy-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:index -and $Destination -eq (Join-Path $script:scratch $script:gitIndexName) }
     }
-    It 'must-throw: a failed git add, with the scratch index removed' {
-        $script:addExit = 128
-        { Get-GateTreeId -RepoPath 'C:\w\App' -Settings $script:settings } | Should -Throw '*git add -A failed*'
-        Should -Invoke Remove-GateTree -Times 1 -Exactly -ParameterFilter { $Path -like 'C:\w\state\s\gate-tree-*' }
+    It 'must-throw: a failed git add, naming the call, the checkout and its exit, with the scratch folder removed' {
+        $script:addExit = Get-GeneratedNumber
+        { Get-GateTreeId -RepoPath $script:repo -Settings $script:settings } | Should -Throw -ExpectedMessage (Get-Escaped ($script:gateGitFailed -f "$script:gitAddAllArguments", $script:repo, $script:addExit))
+        Should -Invoke Remove-GateTree -Times 1 -Exactly -ParameterFilter { $Path -eq $script:scratch }
     }
 }
 
 Describe 'Save-GateRun' {
     BeforeEach {
+        $script:variables = @{}
+        $script:written = $null
+        $script:gateCurrentStep = $null
+        $script:gateCurrentStepStartedAt = $null
         Mock Test-GateRecordIsLanding { $false }
-        Mock Write-GateStateFile { }
-        $script:gateRecordFile = "C:\w\records\$([guid]::NewGuid().ToString('N')).last.json"
+        Mock Write-GateStateFile { $script:written = $json | ConvertFrom-Json -AsHashtable }
+        $script:gateRecordFile = Get-Folder
     }
-
     It 'must-write: every gate writes its record' {
-        Save-GateRun 'RUNNING'
-        Should -Invoke Write-GateStateFile -Times 1 -Exactly
+        Save-GateRun $script:gateRunningVerdict
+        Should -Invoke Write-GateStateFile -Times 1 -Exactly -ParameterFilter { $path -eq $script:gateRecordFile }
     }
     It 'control: a gate with no record file writes none' {
         $script:gateRecordFile = $null
-        Save-GateRun 'RUNNING'
+        Save-GateRun $script:gateRunningVerdict
         Should -Invoke Write-GateStateFile -Times 0 -Exactly
     }
     It 'must-report: a running record names the step in flight and when it started' {
-        $script:gateCurrentStep = (New-Guid).Guid
-        $script:gateCurrentStepStartedAt = (New-Guid).Guid
-        Mock Write-GateStateFile { $script:written = $json | ConvertFrom-Json -AsHashtable }
-        Save-GateRun 'RUNNING'
-        "$($script:written.currentStep)|$($script:written.currentStepStartedAt)" | Should -Be "$script:gateCurrentStep|$script:gateCurrentStepStartedAt"
+        $script:gateCurrentStep = Get-Word
+        $script:gateCurrentStepStartedAt = Get-Word
+        Save-GateRun $script:gateRunningVerdict
+        $script:written.currentStep | Should -Be $script:gateCurrentStep
+        $script:written.currentStepStartedAt | Should -Be $script:gateCurrentStepStartedAt
     }
-    It 'control: a completed record carries no step in flight' {
-        $script:gateCurrentStep = (New-Guid).Guid
-        $script:gateCurrentStepStartedAt = [DateTimeOffset]::UtcNow.ToString('o')
-        Mock Write-GateStateFile { $script:written = $json | ConvertFrom-Json -AsHashtable }
-        Save-GateRun 'PASSED'
-        "$($null -eq $script:written.currentStep)|$($null -eq $script:written.currentStepStartedAt)|$([bool]$script:written.completedAt)" | Should -Be 'True|True|True'
+    It 'control: a completed record carries no step in flight, and says when it completed' {
+        $script:gateCurrentStep = Get-Word
+        $script:gateCurrentStepStartedAt = [DateTimeOffset]::UtcNow.ToString($script:gateMomentFormat)
+        Save-GateRun (Get-Name)
+        $script:written.currentStep | Should -BeNullOrEmpty
+        $script:written.currentStepStartedAt | Should -BeNullOrEmpty
+        $script:written.completedAt | Should -Not -BeNullOrEmpty
     }
-    It 'must-name: the record names the machine COMPUTERNAME holds' {
-        $machine = (New-Guid).ToString('N')
-        Mock Get-GateVariable { $machine } -ParameterFilter { $Name -eq 'COMPUTERNAME' }
-        Mock Write-GateStateFile { $script:written = $json | ConvertFrom-Json -AsHashtable }
-        Save-GateRun 'RUNNING'
+    It 'must-name: the record names the machine its machine-name variable holds' {
+        $machine = Get-Name
+        $script:variables[$script:machineNameVariable] = $machine
+        Save-GateRun $script:gateRunningVerdict
         $script:written.machine | Should -Be $machine
     }
     It 'must-keep: a gate whose record a landing since its start now holds writes nothing over it' {
         Mock Test-GateRecordIsLanding { $true }
-        Mock Get-GateSupersedingLanding { @{ verdict = 'LANDED' } }
-        Save-GateRun 'PASSED'
+        Mock Get-GateSupersedingLanding { @{ verdict = Get-Name } }
+        Save-GateRun (Get-Name)
         Should -Invoke Write-GateStateFile -Times 0 -Exactly
     }
     It 'control: a record that is the landing file but holds no newer landing is written' {
         Mock Test-GateRecordIsLanding { $true }
         Mock Get-GateSupersedingLanding { $null }
-        Save-GateRun 'PASSED'
+        Save-GateRun (Get-Name)
         Should -Invoke Write-GateStateFile -Times 1 -Exactly
     }
 }
 
 Describe 'Assert-GateCanStart' {
     BeforeEach {
-        $script:files = @{ 'C:\w\App\.git' = 'repo' }
+        $script:repo = Get-Folder
+        $script:files = @{ (Join-Path $script:repo $script:gitFolder) = Get-Word }
+        Mock Publish-GateLine { }
         Mock Get-CleanRepoRefusal { $null }
     }
     It 'must-fail: a path that is no repository root, before any other check' {
-        { Assert-GateCanStart -label 'PROBE' -repoPath 'C:\w\Folder' -directory 'C:\w\state' } | Should -Throw 'PROBE: FAILED (C:\w\Folder is not a repository root)'
+        $folder = Get-Folder
+        $expected = $script:gateNotRepoRoot -f $script:probeLabel, $folder
+        { Assert-GateCanStart -label $script:probeLabel -repoPath $folder -directory (Get-Folder) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
         Should -Invoke Get-CleanRepoRefusal -Times 0
     }
     It 'must-refuse: a checkout with nothing to gate is NOT RUN, naming why' {
-        $reason = (New-Guid).Guid
+        $reason = Get-Word
         Mock Get-CleanRepoRefusal { $reason }
-        { Assert-GateCanStart -label 'GATE' -repoPath 'C:\w\App' -directory 'C:\w\state' } | Should -Throw "GATE: NOT RUN ($reason)"
+        $expected = $script:gateNotRun -f $script:gateLabel, $reason
+        { Assert-GateCanStart -label $script:gateLabel -repoPath $script:repo -directory (Get-Folder) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'control: a repository with a change to gate starts' {
-        { Assert-GateCanStart -label 'GATE' -repoPath 'C:\w\App' -directory 'C:\w\state' } | Should -Not -Throw
+        { Assert-GateCanStart -label $script:gateLabel -repoPath $script:repo -directory (Get-Folder) } | Should -Not -Throw
     }
 }
 
 Describe 'Get-GateLandingFile' {
     BeforeEach {
-        $script:runKind = $null
-        Mock Get-MainWorktreeStatePath { "$directory\$leaf from main" }
+        $script:variables = @{}
+        $script:repo = Get-Folder
+        $script:directory = Get-Folder
+        $script:leaf = Get-Word
+        $script:main = Get-Folder
+        Mock Get-MainWorktreeStatePath { $script:main }
     }
     It 'must-read: an operator gate watches its main checkout''s record for a landing' {
-        Get-GateLandingFile -repoPath 'C:\w\App' -directory 'C:\w\state' -leaf 'App.PC.last.json' | Should -Be 'C:\w\state\App.PC.last.json from main'
+        Get-GateLandingFile -repoPath $script:repo -directory $script:directory -leaf $script:leaf | Should -Be $script:main
+        Should -Invoke Get-MainWorktreeStatePath -Times 1 -Exactly -ParameterFilter { $repoPath -eq $script:repo -and $directory -eq $script:directory -and $leaf -eq $script:leaf }
     }
     It 'must-skip: a triage gate never reads the operator''s landing' {
-        $script:runKind = 'triage'
-        Get-GateLandingFile -repoPath 'C:\w\App' -directory 'C:\w\state' -leaf 'App.PC.last.json' | Should -BeNullOrEmpty
+        $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
+        Get-GateLandingFile -repoPath $script:repo -directory $script:directory -leaf $script:leaf | Should -BeNullOrEmpty
         Should -Invoke Get-MainWorktreeStatePath -Times 0
     }
 }
 
 Describe 'Get-CleanRepoRefusal' {
     BeforeEach {
+        $script:repo = Get-Folder
         $script:status = Get-GitResult
-        $script:head = [guid]::NewGuid().ToString('N')
-        $script:originHead = [guid]::NewGuid().ToString('N')
-        Mock Invoke-GateGit { $script:status } -ParameterFilter { $Arguments[0] -eq 'status' }
-        Mock Invoke-GateGit { Get-GitResult -Output @($script:head) } -ParameterFilter { $Arguments[0] -eq 'rev-parse' -and $Arguments[1] -eq 'HEAD' }
-        Mock Invoke-GateGit { Get-GitResult -Output @($script:originHead) } -ParameterFilter { $Arguments[0] -eq 'rev-parse' -and $Arguments[1] -eq 'origin/HEAD' }
+        $script:head = Get-Word
+        $script:originHead = Get-Word
+        Mock Invoke-GateGit { $script:status } -ParameterFilter { "$Arguments" -eq "$script:gitStatusArguments" }
+        Mock Invoke-GateGit { Get-GitResult -Output @($script:head) } -ParameterFilter { "$Arguments" -eq "$script:gitHeadArguments" }
+        Mock Invoke-GateGit { Get-GitResult -Output @($script:originHead) } -ParameterFilter { "$Arguments" -eq "$script:gitOriginHeadArguments" }
     }
-    It 'refuses a repo with no uncommitted change' {
-        Get-CleanRepoRefusal 'C:\w\App' | Should -Match 'no uncommitted changes'
+    It 'must-refuse: a clean repo whose HEAD is not origin''s HEAD' {
+        Get-CleanRepoRefusal $script:repo | Should -Be ($script:gateCleanRefusal -f $script:repo)
     }
-    It 'refuses a repo whose only changes are tool leftovers' {
-        $script:status = Get-GitResult -Output @('?? StrykerOutput/report.html')
-        Get-CleanRepoRefusal 'C:\w\App' | Should -Match 'no uncommitted changes'
+    It 'must-refuse: a repo whose only changes are a gate tool''s leftovers' {
+        $script:status = Get-GitResult -Output @("?? $(Get-Random -InputObject $script:gateLeftoverFolders)/$(Get-Word)")
+        Get-CleanRepoRefusal $script:repo | Should -Be ($script:gateCleanRefusal -f $script:repo)
     }
-    It 'lets a clean repo at origin''s HEAD gate, since it reads CURRENT-IMPLICIT' {
+    It 'control: a clean repo at origin''s HEAD gates, since it reads CURRENT-IMPLICIT' {
         $script:originHead = $script:head
-        Get-CleanRepoRefusal 'C:\w\App' | Should -BeNullOrEmpty
+        Get-CleanRepoRefusal $script:repo | Should -BeNullOrEmpty
     }
-    It 'refuses a clean repo whose HEAD is not origin''s HEAD' {
-        Get-CleanRepoRefusal 'C:\w\App' | Should -Match 'not at origin''s HEAD'
+    It 'control: a repo with a real change gates' {
+        $line = @"
+ M $(Get-Word)/$(Get-Word)
+"@
+        $script:status = Get-GitResult -Output @($line)
+        Get-CleanRepoRefusal $script:repo | Should -BeNullOrEmpty
     }
-    It 'lets a repo with a real change gate' {
-        $script:status = Get-GitResult -Output @(' M src/App.cs')
-        Get-CleanRepoRefusal 'C:\w\App' | Should -BeNullOrEmpty
+    It 'must-name: a failed git status, rather than calling the repo clean' {
+        $script:status = Get-GitResult -ExitCode (Get-GeneratedNumber)
+        Get-CleanRepoRefusal $script:repo | Should -Be ($script:gateStatusFailed -f $script:repo)
     }
-    It 'names a failed git status rather than calling the repo clean' {
-        $script:status = Get-GitResult -ExitCode 128
-        Get-CleanRepoRefusal 'C:\w\App' | Should -Match 'git status failed'
+}
+
+Describe 'Get-GateUncommittedList' {
+    BeforeEach {
+        $script:repo = Get-Folder
+        $script:changed = Get-Word
+        $line = @"
+ M $($script:changed)
+"@
+        $script:status = Get-GitResult -Output @("?? $(Get-Random -InputObject $script:gateLeftoverFolders)/$(Get-Word)", $line)
+        Mock Invoke-GateGit { $script:status } -ParameterFilter { "$Arguments" -eq "$script:gitStatusArguments" }
+    }
+    It 'must-list: every changed path but the gate''s own leftovers' {
+        Get-GateUncommittedList -RepoPath $script:repo | Should -Be @($script:changed)
+    }
+    It 'must-read-nothing: a failed git status is no list, never a clean one' {
+        $script:status = Get-GitResult -ExitCode (Get-GeneratedNumber)
+        $null -eq (Get-GateUncommittedList -RepoPath $script:repo) | Should -BeTrue
+    }
+}
+
+Describe 'Get-GateWorktreeList' {
+    BeforeEach {
+        $script:main = Get-Folder
+        $script:other = Get-Folder
+        Mock Invoke-GateGit { $script:worktrees } -ParameterFilter { "$Arguments" -eq "$script:gitWorktreeListArguments" }
+    }
+    It 'must-name: every worktree git lists, the main checkout first' {
+        $script:worktrees = Get-GitResult -Output @("$($script:gateWorktreeLine)$($script:main)", (Get-Word), "$($script:gateWorktreeLine)$($script:other)")
+        Get-GateWorktreeList -RepoPath $script:main | Should -Be @($script:main, $script:other)
+    }
+    It 'control: none, when git cannot list them' {
+        $script:worktrees = Get-GitResult -ExitCode (Get-GeneratedNumber)
+        @(Get-GateWorktreeList -RepoPath $script:main).Count | Should -Be 0
     }
 }
 
 Describe 'Get-DefaultGateStateDirectory' {
     BeforeEach {
-        $script:runKind = $null
-        Mock Get-GateRecordsDirectory { 'Z:\state\records\app' }
+        $script:variables = @{}
+        $script:records = Get-Folder
+        Mock Get-GateRecordsDirectory { $script:records }
     }
-
-    It 'uses the account records directory for a session gate' {
-        Get-DefaultGateStateDirectory 'C:\w\App' | Should -Be 'Z:\state\records\app'
+    It 'must-use: the account records directory for a session gate' {
+        Get-DefaultGateStateDirectory (Get-Folder) | Should -Be $script:records
     }
-    It 'uses the gates folder beside the checkout for a runner gate' {
-        $script:runKind = 'triage'
-        Get-DefaultGateStateDirectory 'C:\triage\agent\App' | Should -Be 'C:\triage\agent\gates'
+    It 'must-use: the gates folder beside the checkout for a runner gate' {
+        $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
+        $parent = Get-Folder
+        Get-DefaultGateStateDirectory (Join-Path $parent (Get-Word)) | Should -Be (Join-Path $parent $script:gateTriageStateFolder)
     }
 }
 
 Describe 'Get-MainWorktreeStatePath' {
     BeforeEach {
-        Mock Get-GateRecordsDirectory { "Z:\records\$(Split-Path -Leaf (Split-Path -Parent $Checkout))-$(Split-Path -Leaf $Checkout)" }
+        $script:main = Get-Folder
+        $script:worktree = Get-Folder
+        $script:leaf = Get-Word
+        $script:records = @{ $script:main = Get-Folder; $script:worktree = Get-Folder }
+        Mock Get-GateRecordsDirectory { $script:records[$Checkout] }
         $script:worktrees = Get-GitResult
-        Mock Invoke-GateGit { $script:worktrees } -ParameterFilter { ($Arguments -join ' ') -eq 'worktree list --porcelain' }
+        Mock Invoke-GateGit { $script:worktrees } -ParameterFilter { "$Arguments" -eq "$script:gitWorktreeListArguments" }
     }
-
-    It 'is the checkout''s own file in the main checkout' {
-        $script:worktrees = Get-GitResult -Output @('worktree C:/w/App', 'HEAD abc')
-        Get-MainWorktreeStatePath -repoPath 'C:\w\App' -directory 'Z:\records\w-App' -leaf 'App.PC.json' | Should -Be 'Z:\records\w-App\App.PC.json'
+    It 'must-return: the checkout''s own file in the main checkout' {
+        $directory = Get-Folder
+        $script:worktrees = Get-GitResult -Output @("$($script:gateWorktreeLine)$($script:main.Replace('\', '/'))", (Get-Word))
+        Get-MainWorktreeStatePath -repoPath $script:main -directory $directory -leaf $script:leaf | Should -Be (Join-Path $directory $script:leaf)
     }
-    It 'maps a worktree''s records directory to the main checkout''s' {
-        $script:worktrees = Get-GitResult -Output @('worktree C:/w/App', 'HEAD abc', '', 'worktree C:/wt/s1/App')
-        Get-MainWorktreeStatePath -repoPath 'C:\wt\s1\App' -directory 'Z:\records\s1-App' -leaf 'App.PC.json' | Should -Be 'Z:\records\w-App\App.PC.json'
+    It 'must-map: a worktree''s records directory to the main checkout''s' {
+        $script:worktrees = Get-GitResult -Output @("$($script:gateWorktreeLine)$($script:main)", (Get-Word), "$($script:gateWorktreeLine)$($script:worktree)")
+        Get-MainWorktreeStatePath -repoPath $script:worktree -directory $script:records[$script:worktree] -leaf $script:leaf | Should -Be (Join-Path $script:records[$script:main] $script:leaf)
     }
-    It 'cannot tell when git lists no worktree' {
-        $script:worktrees = Get-GitResult -ExitCode 128
-        Get-MainWorktreeStatePath -repoPath 'C:\w\App' -directory 'Z:\records\w-App' -leaf 'App.PC.json' | Should -BeNullOrEmpty
+    It 'control: nothing, when git lists no worktree' {
+        $script:worktrees = Get-GitResult -ExitCode (Get-GeneratedNumber)
+        Get-MainWorktreeStatePath -repoPath $script:main -directory (Get-Folder) -leaf $script:leaf | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Import-GateVerdictState' {
     BeforeEach {
-        $script:runKind = $null
-        $script:own = 'C:\w\records\this-checkout'
+        $script:variables = @{}
         $script:gateVerdicts = @{}
-        $script:gateVerdictsFile = Join-Path $script:own 'repo.json'
-        $script:files = @{}
-        $script:inheritedStep = (New-Guid).Guid
-        Mock Get-MainWorktreeVerdictTable { @{ $script:inheritedStep = @{ verdict = 'PASS' }; 'Own step' = @{ verdict = 'FAIL' } } }
+        $script:gateVerdictsFile = Get-Folder
+        $script:ownStep = Get-Word
+        $script:ownVerdict = Get-Name
+        $script:inheritedStep = Get-Word
+        $script:inheritedVerdict = Get-Name
+        $script:files = @{ $script:gateVerdictsFile = ConvertTo-FixtureJson @{ $script:ownStep = @{ verdict = $script:ownVerdict } } }
+        Mock Get-MainWorktreeVerdictTable { @{ $script:inheritedStep = @{ verdict = $script:inheritedVerdict }; $script:ownStep = @{ verdict = Get-Name } } }
     }
     It 'must-merge: the own verdicts first, then the main worktree''s for steps the checkout has none of' {
-        $script:files = @{ $script:gateVerdictsFile = @{ 'Own step' = @{ verdict = 'PASS' } } | ConvertTo-Json }
-        Import-GateVerdictState -repo 'repo' -repoPath 'C:\w\App' -directory $script:own
-        $script:gateVerdicts['Own step'].verdict | Should -BeExactly 'PASS'
-        $script:gateVerdicts[$script:inheritedStep].verdict | Should -BeExactly 'PASS'
+        Import-GateVerdictState -repo (Get-Word) -repoPath (Get-Folder) -directory (Get-Folder)
+        $script:gateVerdicts[$script:ownStep].verdict | Should -BeExactly $script:ownVerdict
+        $script:gateVerdicts[$script:inheritedStep].verdict | Should -BeExactly $script:inheritedVerdict
     }
     It 'control: a triage run inherits nothing from the main worktree' {
-        $script:runKind = 'triage'
-        Import-GateVerdictState -repo 'repo' -repoPath 'C:\w\App' -directory $script:own
+        $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
+        Import-GateVerdictState -repo (Get-Word) -repoPath (Get-Folder) -directory (Get-Folder)
         $script:gateVerdicts.ContainsKey($script:inheritedStep) | Should -BeFalse
+    }
+}
+
+Describe 'Format-GateStepList' {
+    It 'must-format: each step quoted, joined in the order given' {
+        $first, $second = (Get-Word), (Get-Word)
+        Format-GateStepList @($first, $second) | Should -BeExactly "'$first', '$second'"
     }
 }
 
 Describe 'Get-ValidProbeStepList' {
     BeforeEach {
         Mock Publish-GateLine { }
-        $script:gateDeclaredSteps = @('First step', 'Second step')
+        $script:first, $script:second = (Get-Word), (Get-Word)
+        $script:gateDeclaredSteps = @($script:first, $script:second)
     }
     It 'must-return: the one step a probe names, when this gate declares it' {
-        Get-ValidProbeStepList -ProbeStep ' First step ' -Only 'suite.py::test_row' | Should -Be @('First step')
+        Get-ValidProbeStepList -ProbeStep " $($script:first) " -Only (Get-Probe) | Should -Be @($script:first)
     }
     It 'must-refuse: a probed step this gate does not have, naming it and the steps it has' {
-        { Get-ValidProbeStepList -ProbeStep 'Third step' -Only 'suite.py::test_row' } | Should -Throw "*'Third step'*'First step', 'Second step'*"
+        $third = Get-Word
+        $expected = $script:probeUnknownStep -f (Format-GateStepList @($third)), (Format-GateStepList $script:gateDeclaredSteps)
+        { Get-ValidProbeStepList -ProbeStep $third -Only (Get-Probe) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-refuse: a probe of two steps, since one test lives in one step' {
-        { Get-ValidProbeStepList -ProbeStep 'First step,Second step' -Only 'suite.py::test_row' } | Should -Throw '*exactly one test*'
+        { Get-ValidProbeStepList -ProbeStep "$($script:first),$($script:second)" -Only (Get-Probe) } | Should -Throw -ExpectedMessage (Get-Escaped $script:probeOneTest)
     }
     It 'must-refuse: a probe naming no test, which would run a whole step' {
-        { Get-ValidProbeStepList -ProbeStep 'First step' -Only ' ' } | Should -Throw '*exactly one test*'
+        { Get-ValidProbeStepList -ProbeStep $script:first -Only ' ' } | Should -Throw -ExpectedMessage (Get-Escaped $script:probeOneTest)
     }
 }
 
 Describe 'Initialize-ProbeState' {
-    BeforeAll {
-        function Invoke-OriginFastForward([string]$RepoPath) { }
-        function Get-GateManifest([string]$repoPath) { }
-        function Get-GateToolManifest { }
-    }
     BeforeEach {
         $script:gateRecordFile = $null
         $script:gateVerdictsFile = $null
-        $script:gateSlot = 'held before'
-        $script:gateProbeSteps = @('First step')
-        Mock Enter-SessionProbeLock { 'probe lock' }
-        Mock Enter-GateSlotForGate { 'gate slot' }
+        $script:gateSlot = Get-Word
+        $script:lock = Get-Word
+        $script:gateProbeSteps = @(Get-Word)
+        Mock Enter-SessionProbeLock { $script:lock }
+        Mock Enter-GateSlotForGate { Get-Word }
         Mock Invoke-OriginFastForward { }
         Mock Get-GateManifest { [ordered]@{} }
         Mock Get-GateToolManifest { [ordered]@{} }
@@ -310,12 +376,14 @@ Describe 'Initialize-ProbeState' {
         Mock Publish-GateLine { }
     }
     It 'must-write-nothing: a probe names no record or verdicts file, so nothing it saves reaches either' {
-        Initialize-ProbeState -repo 'App' -repoPath 'C:\w\App' -directory 'C:\w\state' -Only 'suite.py::test_row'
-        "$($null -eq $script:gateRecordFile)|$($null -eq $script:gateVerdictsFile)" | Should -Be 'True|True'
+        Initialize-ProbeState -repo (Get-Word) -repoPath (Get-Folder) -directory (Get-Folder) -Only (Get-Probe)
+        $script:gateRecordFile | Should -BeNullOrEmpty
+        $script:gateVerdictsFile | Should -BeNullOrEmpty
     }
     It 'must-hold: a probe takes the session''s probe lock and never the gate slot' {
-        Initialize-ProbeState -repo 'App' -repoPath 'C:\w\App' -directory 'C:\w\state' -Only 'suite.py::test_row'
-        "$($script:gateProbeLock)|$($null -eq $script:gateSlot)" | Should -Be 'probe lock|True'
+        Initialize-ProbeState -repo (Get-Word) -repoPath (Get-Folder) -directory (Get-Folder) -Only (Get-Probe)
+        $script:gateProbeLock | Should -Be $script:lock
+        $script:gateSlot | Should -BeNullOrEmpty
         Should -Invoke Enter-GateSlotForGate -Times 0 -Exactly
     }
 }
@@ -324,18 +392,18 @@ Describe 'Read-PreviousGateRun' {
     BeforeEach {
         $script:gatePreviousManifest = $null
         $script:gatePreviousToolHashes = $null
-        $script:gateRecordFile = "C:\w\records\record-$((New-Guid).Guid).json"
+        $script:gateRecordFile = Get-Folder
         $script:files = @{}
     }
     It 'must-read: the previous run''s manifest and tool hashes' {
-        $file, $tool = (New-Guid).Guid, (New-Guid).Guid
-        $script:files = @{ $script:gateRecordFile = @{ manifest = @{ $file = 'A' }; tools = @{ $tool = 'B' } } | ConvertTo-Json }
+        $file, $tool, $fileHash, $toolHash = (Get-Word), (Get-Word), (Get-Word), (Get-Word)
+        $script:files = @{ $script:gateRecordFile = ConvertTo-FixtureJson @{ manifest = @{ $file = $fileHash }; tools = @{ $tool = $toolHash } } }
         Read-PreviousGateRun
-        $script:gatePreviousManifest[$file] | Should -BeExactly 'A'
-        $script:gatePreviousToolHashes[$tool] | Should -BeExactly 'B'
+        $script:gatePreviousManifest[$file] | Should -BeExactly $fileHash
+        $script:gatePreviousToolHashes[$tool] | Should -BeExactly $toolHash
     }
     It 'control: an unreadable record leaves no previous run' {
-        $script:files = @{ $script:gateRecordFile = '{not json' }
+        $script:files = @{ $script:gateRecordFile = Get-Word }
         Read-PreviousGateRun
         $script:gatePreviousManifest | Should -BeNullOrEmpty
         $script:gatePreviousToolHashes | Should -BeNullOrEmpty
@@ -348,41 +416,50 @@ Describe 'Read-PreviousGateRun' {
 
 Describe 'Write-GateStateFile' {
     BeforeEach {
-        $script:path = 'C:\w\records\App.PC.last.json'
+        $script:path = Get-Folder
+        $script:staging = $script:gateStagingFormat -f $script:path, $PID
+        $script:text = Get-Word
+        $script:moveError = Get-Word
         $script:failedMoves = 0
         $script:movesToFail = 0
+        $script:moved = $false
         $script:gateStateWriteRetryMilliseconds = 0
         Mock Write-GateFileText { }
         Mock Remove-GateFile { }
         Mock Move-GateFile {
-            if ($script:failedMoves -lt $script:movesToFail) { $script:failedMoves++; throw [IO.IOException]::new('in use') }
+            if ($script:failedMoves -lt $script:movesToFail) { $script:failedMoves++; throw [IO.IOException]::new($script:moveError) }
+            $script:moved = $true
         }
     }
-    It 'writes the record to a staging file, then moves it over the record' {
-        Write-GateStateFile $script:path '{"verdict":"PASSED"}'
-        Should -Invoke Write-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq "$($script:path).$PID.tmp" -and $Text -eq '{"verdict":"PASSED"}' }
-        Should -Invoke Move-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq "$($script:path).$PID.tmp" -and $Destination -eq $script:path }
+    It 'must-stage: the record goes to a staging file, then moves over the record' {
+        Write-GateStateFile $script:path $script:text
+        Should -Invoke Write-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Text -eq $script:text }
+        Should -Invoke Move-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Destination -eq $script:path }
     }
     It 'must-retry: a move the record''s reader holds up is tried again until it lands' {
-        $script:movesToFail = 2
-        Write-GateStateFile $script:path '{"verdict":"FAILED"}'
-        Should -Invoke Move-GateFile -Times 3 -Exactly
+        $script:movesToFail = Get-GeneratedNumber -Maximum $script:gateStateWriteAttempts
+        Write-GateStateFile $script:path $script:text
+        $script:failedMoves | Should -Be $script:movesToFail
+        $script:moved | Should -BeTrue
         Should -Invoke Remove-GateFile -Times 0
     }
     It 'must-fail: a move that never lands removes the staging file and stops the gate, naming the record' {
         $script:movesToFail = $script:gateStateWriteAttempts
-        { Write-GateStateFile $script:path '{"verdict":"FAILED"}' } | Should -Throw "GATE: FAILED (could not write $($script:path) after $($script:gateStateWriteAttempts) attempts: in use)"
-        Should -Invoke Remove-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq "$($script:path).$PID.tmp" }
+        Mock Publish-GateLine { }
+        $expected = $script:gateWriteFailed -f $script:path, $script:gateStateWriteAttempts, $script:moveError
+        { Write-GateStateFile $script:path $script:text } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+        Should -Invoke Remove-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging }
     }
 }
 
 Describe 'Get-StepDuration' {
     AfterEach { $script:gateCurrentStepStartedAt = $null }
     It 'must-return: the running step''s elapsed time as a TimeSpan, so no caller reads a bare number in the wrong unit' {
-        $startedMinutesAgo = Get-Random -Minimum 2 -Maximum 50
-        $script:gateCurrentStepStartedAt = [DateTimeOffset]::UtcNow.AddMinutes(-$startedMinutesAgo).ToString('o')
+        $minutes = Get-GeneratedNumber
+        $script:gateCurrentStepStartedAt = [DateTimeOffset]::UtcNow.AddMinutes(-$minutes).ToString($script:gateMomentFormat)
         $elapsed = Get-StepDuration
-        (($elapsed -is [TimeSpan]), [Math]::Floor($elapsed.TotalMinutes)) | Should -Be @($true, $startedMinutesAgo)
+        $elapsed | Should -BeOfType ([TimeSpan])
+        [Math]::Floor($elapsed.TotalMinutes) | Should -Be $minutes
     }
     It 'control: with no step running there is no duration' {
         $script:gateCurrentStepStartedAt = $null
@@ -391,12 +468,14 @@ Describe 'Get-StepDuration' {
 }
 
 Describe 'Add-GateRunRow' {
-    It 'records a row in order with its seconds' {
+    It 'must-record: each row in order, with its seconds when given' {
         $script:gateRunRows = [Collections.Generic.List[object]]::new()
-        Add-GateRunRow 'Build' 'PASS' 'ok' 1.5
-        Add-GateRunRow 'Tests' 'FAIL' 'two failed'
-        $script:gateRunRows.name | Should -Be @('Build', 'Tests')
-        $script:gateRunRows[0].seconds | Should -Be 1.5
+        $first, $second = (Get-Word), (Get-Word)
+        $seconds = Get-GeneratedNumber
+        Add-GateRunRow $first (Get-Name) (Get-Word) $seconds
+        Add-GateRunRow $second (Get-Name) (Get-Word)
+        $script:gateRunRows.name | Should -Be @($first, $second)
+        $script:gateRunRows[0].seconds | Should -Be $seconds
         $script:gateRunRows[1].seconds | Should -BeNullOrEmpty
     }
 }

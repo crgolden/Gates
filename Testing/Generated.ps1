@@ -1,6 +1,17 @@
 $script:generatedTokenLength = 8
 $script:smallestGeneratedNumber = 2
 $script:largestGeneratedNumber = 100000
+$script:fixtureJsonDepth = 100
+$script:hexTokenBytes = 16
+$script:hexDigitsPerByte = 2
+
+function Get-HexToken([int]$Length = $script:hexTokenBytes * $script:hexDigitsPerByte) {
+    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes([int][Math]::Ceiling($Length / $script:hexDigitsPerByte))).Substring(0, $Length)
+}
+
+function ConvertTo-FixtureJson([Parameter(ValueFromPipeline)]$InputObject) {
+    process { ConvertTo-Json -InputObject $InputObject -Depth $script:fixtureJsonDepth }
+}
 
 function Get-LowercaseToken([int]$Length = $script:generatedTokenLength) {
     -join (1..$Length | ForEach-Object { [char](Get-Random -Minimum ([int][char]'a') -Maximum ([int][char]'z' + 1)) })

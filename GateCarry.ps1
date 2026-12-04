@@ -3,13 +3,32 @@ $script:gateFingerprint = $null
 $script:gateManifest = $null
 $script:gateToolHashes = $null
 $script:gateUsedModules = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-$script:gateLeftoverPattern = '(^|/)(StrykerOutput|\.sonarqube)/'
+$script:gateLeftoverFolders = @('StrykerOutput', '.sonarqube')
+$script:gateLeftoverPattern = '(^|/)(' + (@($script:gateLeftoverFolders | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')/'
 $script:gateLibraryRoot = $PSScriptRoot
 $script:gateLibraryPrefix = 'library/'
 $script:gateCarryDecisions = [ordered]@{}
 $script:gatePreviousManifest = $null
 $script:gatePreviousToolHashes = $null
 $script:gateCarryChangedInputsShown = 20
+$script:gateCarriedDecision = 'carried'
+$script:verdictModulesKey = 'modules'
+$script:verdictAtKey = 'at'
+$script:decisionChangedInputsKey = 'changedInputs'
+$script:gateOwedDecision = 'owed'
+$script:gateInputAdded = 'added'
+$script:gateInputRemoved = 'removed'
+$script:gateInputChanged = 'changed'
+$script:gateChangedInputFormat = '{0} ({1})'
+$script:gateVolatileReason = 'volatile: it runs every time'
+$script:gateNoPassReason = 'no PASS recorded for it'
+$script:gateOwnVerdictReasonFormat = 'its own last verdict was {0}'
+$script:gateUnnamedModulesReason = 'its PASS was recorded before verdicts named their modules'
+$script:gateInputsChangedReason = 'its inputs changed since its PASS'
+$script:gateCarriesFormat = 'carries the PASS of {0}'
+$script:gateMoreInputsFormat = ' and {0} more'
+$script:gateChangedInputsJoin = ', '
+$script:gateReasonInputsFormat = '{0}: {1}{2}'
 
 function Test-VerdictCarry([string]$name, $verdict) {
     $modules = Get-RecordedModuleList -verdict $verdict
@@ -27,7 +46,7 @@ function Get-ChangedStepInput([string]$name, [AllowNull()][string[]]$modules, $b
     $changes = @(Get-ChangedManifestInput -patterns (Get-StepInputPattern -Name $name) -manifest $baseline.manifest)
     if ($null -ne $baseline.tools) {
         $changes += @(Get-StepToolFile -Name $name -modules $modules | Where-Object { $script:gateToolHashes[$_] -ne $baseline.tools[$_] } |
-                ForEach-Object { "$script:gateLibraryPrefix$_ (changed)" })
+                ForEach-Object { $script:gateChangedInputFormat -f "$script:gateLibraryPrefix$_", $script:gateInputChanged })
     }
     return $changes
 }
@@ -39,7 +58,8 @@ function Get-ChangedManifestInput([string[]]$patterns, $manifest) {
         $now = $script:gateManifest[$file]
         $before = $manifest[$file]
         if ($now -ne $before -and (Test-StepInputMatch -file $file -patterns $patterns)) {
-            "$file ($(if ($null -eq $before) { 'added' } elseif ($null -eq $now) { 'removed' } else { 'changed' }))"
+            $kind = if ($null -eq $before) { $script:gateInputAdded } elseif ($null -eq $now) { $script:gateInputRemoved } else { $script:gateInputChanged }
+            $script:gateChangedInputFormat -f $file, $kind
         }
     }
 }
@@ -55,32 +75,32 @@ function Get-OwnStepPass([string]$name) {
 }
 
 function Get-StepCarryDecision([string]$name) {
-    if (Test-VolatileStep $name) { return [ordered]@{ decision = 'owed'; reason = 'volatile: it runs every time' } }
+    if (Test-VolatileStep $name) { return [ordered]@{ decision = $script:gateOwedDecision; reason = $script:gateVolatileReason } }
     $carried = Get-CarriedVerdict $name
-    if ($carried) { return [ordered]@{ decision = 'carried'; passedAt = $carried.at } }
+    if ($carried) { return [ordered]@{ decision = $script:gateCarriedDecision; passedAt = $carried.at } }
     $own = $script:gateVerdicts[$name]
     $pass = Get-OwnStepPass -Name $name
-    $decision = [ordered]@{ decision = 'owed'; reason = (Get-OwedReason -own $own -pass $pass) }
+    $decision = [ordered]@{ decision = $script:gateOwedDecision; reason = (Get-OwedReason -own $own -pass $pass) }
     if ($null -eq $pass) { return $decision }
     $changed = @(Get-ChangedStepInput -Name $name -modules (Get-RecordedModuleList -verdict $pass))
-    if ($changed.Count) { $decision['changedInputs'] = $changed }
+    if ($changed.Count) { $decision[$script:decisionChangedInputsKey] = $changed }
     return $decision
 }
 
 function Get-OwedReason($own, $pass) {
-    if (-not $own) { return 'no PASS recorded for it' }
-    if ($own.verdict -ne 'PASS') { return "its own last verdict was $($own.verdict)" }
-    if ($null -eq $pass) { return 'its PASS was recorded before verdicts named their modules' }
-    return 'its inputs changed since its PASS'
+    if (-not $own) { return $script:gateNoPassReason }
+    if ($own.verdict -ne 'PASS') { return $script:gateOwnVerdictReasonFormat -f $own.verdict }
+    if ($null -eq $pass) { return $script:gateUnnamedModulesReason }
+    return $script:gateInputsChangedReason
 }
 
 function Format-CarryDecision($decision) {
-    if ($decision.decision -ceq 'carried') { return "carries the PASS of $($decision.passedAt)" }
-    $changed = @($decision['changedInputs'] | Where-Object { $_ })
+    if ($decision.decision -ceq $script:gateCarriedDecision) { return $script:gateCarriesFormat -f $decision.passedAt }
+    $changed = @($decision[$script:decisionChangedInputsKey] | Where-Object { $_ })
     if (-not $changed.Count) { return $decision.reason }
     $shown = @($changed | Select-Object -First $script:gateCarryChangedInputsShown)
-    $more = if ($changed.Count -gt $shown.Count) { " and $($changed.Count - $shown.Count) more" } else { '' }
-    return "$($decision.reason): $($shown -join ', ')$more"
+    $more = if ($changed.Count -gt $shown.Count) { $script:gateMoreInputsFormat -f ($changed.Count - $shown.Count) } else { [string]::Empty }
+    return $script:gateReasonInputsFormat -f $decision.reason, ($shown -join $script:gateChangedInputsJoin), $more
 }
 
 function Use-GateModule([string]$module) {
@@ -88,11 +108,16 @@ function Use-GateModule([string]$module) {
 }
 
 function Get-RecordedModuleList($verdict) {
-    if ($verdict -is [Collections.IDictionary] -and $verdict.Contains('modules')) { return , [string[]]@($verdict['modules']) }
+    if ($verdict -is [Collections.IDictionary] -and $verdict.Contains($script:verdictModulesKey)) { return , [string[]]@($verdict[$script:verdictModulesKey]) }
     return $null
 }
 
-$script:gateAdapterPattern = 'IO\.ps1$'
+$script:gateAdapterSuffix = 'IO.ps1'
+$script:gateAdapterPattern = [regex]::Escape($script:gateAdapterSuffix) + '$'
+$script:gateModuleFilter = 'Gate*.ps1'
+$script:gateMarkdownExtension = '.md'
+$script:gateWorkflowFolder = '.github/'
+$script:gateRevokedFormat = 'INPUTS CHANGED DURING THE GATE: {0} step verdict(s) whose inputs moved will not be carried'
 
 function Get-StepToolFile([string]$name, [AllowNull()][string[]]$modules, [AllowNull()][Collections.IDictionary]$tools = $script:gateToolHashes) {
     $files = @()
@@ -145,7 +170,7 @@ function Get-StepNameArgument($Call) {
     $elements = @($Call.CommandElements)
     for ($index = 1; $index -lt $elements.Count; $index++) {
         $element = $elements[$index]
-        if ($element -isnot [Management.Automation.Language.CommandParameterAst] -or $element.ParameterName -ne 'Name') { continue }
+        if ($element -isnot [Management.Automation.Language.CommandParameterAst] -or $element.ParameterName -ne $script:gateStepNameParameter) { continue }
         if ($element.Argument) { return $element.Argument }
         if ($index + 1 -lt $elements.Count) { return $elements[$index + 1] }
         return $null
@@ -155,7 +180,7 @@ function Get-StepNameArgument($Call) {
 
 function Get-GateStepCall($Ast) {
     $assignments = Get-GateScriptAssignment -Ast $Ast
-    $calls = $Ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Invoke-GateStep' }, $true)
+    $calls = $Ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq $script:gateStepCommand }, $true)
     foreach ($call in $calls) {
         $name = Resolve-GateStepName -Ast (Get-StepNameArgument -Call $call) -Assignments $assignments
         if ($name) { [pscustomobject]@{ Name = $name; Start = $call.Extent.StartOffset; Text = $call.Extent.Text } }
@@ -192,23 +217,27 @@ function Get-ManifestEntryHash([string]$Name, [string]$File, [string]$Hash) {
 }
 
 $script:gateScriptName = 'gate.ps1'
+$script:gateStepCommand = 'Invoke-GateStep'
+$script:gateStepNameParameter = 'Name'
+$script:gateDeadInputFormat = "'{0}' input '{1}' matches no file the gate fingerprints"
+$script:gateDeadInputJoin = "', '"
 
 function Get-StepFingerprint([string]$name, $manifest = $script:gateManifest, $tools = $script:gateToolHashes, [AllowNull()][string[]]$modules = $null) {
     $patterns = @(Get-StepInputPattern -Name $name)
     $declared = Get-LongestStepPrefix -Name $name -candidates @($script:gateStepInputs.Keys)
     $unmatched = [Collections.Generic.List[string]]::new()
-    foreach ($pattern in $patterns) { if ($declared -and $pattern -ne '*') { $unmatched.Add($pattern) } }
+    foreach ($pattern in $patterns) { if ($declared -and $pattern -ne $script:gateEveryInput) { $unmatched.Add($pattern) } }
     $builder = [Text.StringBuilder]::new()
     foreach ($file in $manifest.Keys) {
         for ($index = $unmatched.Count - 1; $index -ge 0; $index--) {
-            if ($file -like $unmatched[$index].TrimStart('!')) { $unmatched.RemoveAt($index) }
+            if ($file -like $unmatched[$index].TrimStart($script:gateInputExcludeMark)) { $unmatched.RemoveAt($index) }
         }
         if (Test-StepInputMatch -file $file -patterns $patterns) {
             [void]$builder.Append($file).Append(':').Append((Get-ManifestEntryHash -Name $name -File $file -Hash $manifest[$file])).Append("`n")
         }
     }
     if ($unmatched.Count -gt 0) {
-        Stop-GateRun 'Step inputs declared' ("'{0}' input '{1}' matches no file the gate fingerprints" -f $name, ($unmatched -join "', '"))
+        Stop-GateRun $script:gateStepInputsStep ($script:gateDeadInputFormat -f $name, ($unmatched -join $script:gateDeadInputJoin))
     }
     foreach ($file in Get-StepToolFile -Name $name -modules $modules -tools $tools) {
         [void]$builder.Append($script:gateLibraryPrefix).Append($file).Append(':').Append($tools[$file]).Append("`n")
@@ -219,7 +248,7 @@ function Get-StepFingerprint([string]$name, $manifest = $script:gateManifest, $t
 
 function Get-GateManifest([string]$repoPath) {
     $files = [string[]]@(Get-GateRepoFile -RepoPath $repoPath |
-        Where-Object { $_ -notmatch '(?i)\.md$' -and $_ -notmatch '^\.github/' -and $_ -notmatch $script:gateLeftoverPattern })
+        Where-Object { -not $_.EndsWith($script:gateMarkdownExtension, [StringComparison]::OrdinalIgnoreCase) -and -not $_.StartsWith($script:gateWorkflowFolder, [StringComparison]::OrdinalIgnoreCase) -and $_ -notmatch $script:gateLeftoverPattern })
     [Array]::Sort($files, [StringComparer]::Ordinal)
     $manifest = [ordered]@{}
     foreach ($file in $files) {
@@ -231,7 +260,7 @@ function Get-GateManifest([string]$repoPath) {
 
 function Get-GateToolManifest {
     $names = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($file in Get-GateChildFile -Path $script:gateLibraryRoot -Filter 'Gate*.ps1') { [void]$names.Add([IO.Path]::GetFileName($file)) }
+    foreach ($file in Get-GateChildFile -Path $script:gateLibraryRoot -Filter $script:gateModuleFilter) { [void]$names.Add([IO.Path]::GetFileName($file)) }
     foreach ($files in @($script:gateCatalogToolFiles.Values)) { foreach ($file in $files) { [void]$names.Add($file) } }
     $hashes = [ordered]@{}
     foreach ($file in $names) {
@@ -254,7 +283,7 @@ function Get-GateFingerprint([string]$repoPath, $manifest = $null, $tools = $nul
 function Save-StepVerdict([string]$name, [string]$verdict) {
     if (-not $script:gateVerdictsFile) { return }
     $modules = [string[]]@($script:gateUsedModules)
-    $script:gateVerdicts[$name] = @{ verdict = $verdict; fingerprint = (Get-StepFingerprint -Name $name -modules $modules); modules = $modules; at = (Get-Date).ToString('o') }
+    $script:gateVerdicts[$name] = @{ verdict = $verdict; fingerprint = (Get-StepFingerprint -Name $name -modules $modules); $script:verdictModulesKey = $modules; $script:verdictAtKey = (Get-Date).ToString($script:gateMomentFormat) }
     Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth 4)
 }
 
@@ -285,6 +314,6 @@ function Revoke-StepVerdict {
         if ($PSCmdlet.ShouldProcess($script:gateVerdictsFile, 'Write step verdicts')) {
             Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth 4)
         }
-        Publish-GateLine -Text "INPUTS CHANGED DURING THE GATE: $revoked step verdict(s) whose inputs moved will not be carried"
+        Publish-GateLine -Text ($script:gateRevokedFormat -f $revoked)
     }
 }

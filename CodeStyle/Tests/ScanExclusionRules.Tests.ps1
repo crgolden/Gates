@@ -7,7 +7,7 @@ BeforeAll {
     }
 
     $script:root = Join-FixturePath @("$(Get-UppercaseToken -Length 1):", (Get-LowercaseToken))
-    $script:file = "$(Get-LowercaseToken).cs"
+    $script:file = Get-LowercaseToken
 }
 
 Describe 'Test-ExcludedScanPath' {
@@ -15,7 +15,7 @@ Describe 'Test-ExcludedScanPath' {
         Test-ExcludedScanPath -Path (Join-FixturePath @($script:root, $script:excludedFolderNames[0], $script:file)) | Should -BeTrue
     }
     It 'excludes a file under a virtual environment folder' {
-        Test-ExcludedScanPath -Path (Join-FixturePath @($script:root, ".venv$(Get-LowercaseToken)", $script:file)) | Should -BeTrue
+        Test-ExcludedScanPath -Path (Join-FixturePath @($script:root, ".$script:virtualEnvironmentPrefix$(Get-LowercaseToken)", $script:file)) | Should -BeTrue
     }
     It 'excludes a file under an excluded path fragment' {
         Test-ExcludedScanPath -Path "$script:root$($script:excludedPathFragments[0])$script:file" | Should -BeTrue
@@ -31,7 +31,7 @@ Describe 'Test-ExcludedScanPath' {
         Test-ExcludedScanPath -Path (Join-FixturePath @($script:root, $dotted.Substring(1), $script:file)) | Should -BeFalse
     }
     It 'control: keeps a file whose name holds an excluded suffix before its end' {
-        $name = "$(Get-LowercaseToken)$($script:excludedFileSuffixes[0])$(Get-LowercaseToken).cs"
+        $name = "$(Get-LowercaseToken)$($script:excludedFileSuffixes[0])$(Get-LowercaseToken)"
         Test-ExcludedScanPath -Path (Join-FixturePath @($script:root, $name)) | Should -BeFalse
     }
 }

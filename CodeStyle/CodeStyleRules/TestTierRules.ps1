@@ -1,13 +1,28 @@
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+
+$script:unitTestStartsProcessCategory = 'unit-test-starts-a-process'
+$script:moveToIntegrationDisposition = 'move-to-integration'
+$script:integrationStartsNoProcessCategory = 'integration-test-starts-no-process'
+$script:moveToUnitDisposition = 'move-to-unit'
+$script:gateProcessMark = '# GATE-PROCESS:'
+$script:gateProcessSeparator = '|'
+$script:pythonAdapterSuffix = '_io'
+$script:powerShellAdapterSuffix = 'IO'
 $script:processLaunch = @{
-    '.py'  = '\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\s*\(|^\s*from\s+subprocess\s+import\b.*\b(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b|\bos\.(?:system|popen|startfile|exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\basyncio\.create_subprocess_(?:exec|shell)\s*\('
-    '.ps1' = '\bStart-Process\b|\[(?:System\.)?Diagnostics\.Process\]::Start\b|\[(?:System\.)?Net\.Sockets\.TcpListener\]::new\b|(?:^|[=({;|]|&&)\s*(?:&\s*)?(?:git|pwsh|powershell|python3?|py|pytest|node|npm|npx|dotnet|claude|gh|az|cmd|wsl|schtasks|icacls|taskkill|robocopy)(?:\.exe)?(?=\s|\)|$)(?!\s*=)'
-    '.ts'  = '\bchild_process\b|(?<![.\w$])(?:spawn|spawnSync|execSync|execFile|execFileSync|fork|execa)\s*\('
-    '.cs'  = '\bProcess\.Start\s*\(|\bnew\s+ProcessStartInfo\b'
+    ($script:pythonModuleExtension)     = '\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\s*\(|^\s*from\s+subprocess\s+import\b.*\b(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b|\bos\.(?:system|popen|startfile|exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\basyncio\.create_subprocess_(?:exec|shell)\s*\('
+    ($script:powerShellScriptExtension) = '\bStart-Process\b|\[(?:System\.)?Diagnostics\.Process\]::Start\b|\[(?:System\.)?Net\.Sockets\.TcpListener\]::new\b|(?:^|[=({;|]|&&)\s*(?:&\s*)?(?:git|pwsh|powershell|python3?|py|pytest|node|npm|npx|dotnet|claude|gh|az|cmd|wsl|schtasks|icacls|taskkill|robocopy)(?:\.exe)?(?=\s|\)|$)(?!\s*=)'
+    ($script:typeScriptExtension)       = '\bchild_process\b|(?<![.\w$])(?:spawn|spawnSync|execSync|execFile|execFileSync|fork|execa)\s*\('
+    ($script:csharpSourceExtension)     = '\bProcess\.Start\s*\(|\bnew\s+ProcessStartInfo\b'
 }
-$script:processLaunch['.tsx'] = $script:processLaunch['.ts']
-$script:processLaunch['.js'] = $script:processLaunch['.ts']
-$script:processLaunch['.mjs'] = $script:processLaunch['.ts']
-$script:processLaunchExe = '(?:^|[=({;|]|&&)\s*&\s*["''][^"'']+\.exe["'']'
+$script:processLaunch['.tsx'] = $script:processLaunch[$script:typeScriptExtension]
+$script:processLaunch['.js'] = $script:processLaunch[$script:typeScriptExtension]
+$script:processLaunch['.mjs'] = $script:processLaunch[$script:typeScriptExtension]
+$script:tieredExtensions = @($script:pythonModuleExtension, $script:powerShellScriptExtension)
+$script:gateProcessPattern = '^' + [regex]::Escape($script:gateProcessMark) + '\s*([^' + [regex]::Escape($script:gateProcessSeparator) + ']+)'
+$script:pythonAdapterTestPattern = '^' + [regex]::Escape($script:pythonTestPrefix) + '(\w+' + [regex]::Escape($script:pythonAdapterSuffix) + ')' + [regex]::Escape($script:pythonModuleExtension) + '$'
+$script:powerShellAdapterSuitePattern = '^(\w+' + [regex]::Escape($script:powerShellAdapterSuffix) + ')' + [regex]::Escape("$script:pesterSuiteMark$script:powerShellScriptExtension") + '$'
+$script:windowsExecutableExtension = '.exe'
+$script:processLaunchExe = '(?:^|[=({;|]|&&)\s*&\s*["''][^"'']+' + [regex]::Escape($script:windowsExecutableExtension) + '["'']'
 $script:tripleQuote = '"""|' + "'''"
 
 function Test-ProcessLaunchExtension([string]$Extension) {
@@ -19,8 +34,8 @@ function ConvertTo-TestTierFinding($Finding, [string]$Category, [string]$Disposi
 }
 
 function Get-IntegrationTierFinding([string]$Extension, [string]$Name, [string[]]$Lines, [object[]]$Launches) {
-    if ($Extension -cnotin '.py', '.ps1') { return }
-    if ($Extension -eq '.py' -and @($Lines | Where-Object { $_ -match '^\s*(?:async\s+)?def\s+test_' }).Count) {
+    if ($Extension -cnotin $script:tieredExtensions) { return }
+    if ($Extension -eq $script:pythonModuleExtension -and @($Lines | Where-Object { $_ -match ('^\s*(?:async\s+)?def\s+' + [regex]::Escape($script:pythonTestPrefix)) }).Count) {
         $adapter = Get-TestedAdapterName -FileName $Name -Lines $Lines
         return @(Get-PythonTestsStartingNoProcess -Lines $Lines -LaunchLines @($Launches | ForEach-Object Line) -Adapter $adapter)
     }
@@ -30,32 +45,32 @@ function Get-IntegrationTierFinding([string]$Extension, [string]$Name, [string[]
 
 function Get-TestTierFinding([string]$Extension, [string]$Name, [string]$Area, [string[]]$Lines) {
     $launches = @(Get-ProcessLaunchLine -Extension $Extension -Lines $Lines)
-    if ($Area -ne 'test-integration') {
-        foreach ($launch in $launches) { ConvertTo-TestTierFinding -Finding $launch -Category 'unit-test-starts-a-process' -Disposition 'move-to-integration' }
+    if ($Area -ne $script:scanIntegrationArea) {
+        foreach ($launch in $launches) { ConvertTo-TestTierFinding -Finding $launch -Category $script:unitTestStartsProcessCategory -Disposition $script:moveToIntegrationDisposition }
         return
     }
     foreach ($finding in @(Get-IntegrationTierFinding -Extension $Extension -Name $Name -Lines $Lines -Launches $launches)) {
-        ConvertTo-TestTierFinding -Finding $finding -Category 'integration-test-starts-no-process' -Disposition 'move-to-unit'
+        ConvertTo-TestTierFinding -Finding $finding -Category $script:integrationStartsNoProcessCategory -Disposition $script:moveToUnitDisposition
     }
 }
 
 function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
     $launch = $script:processLaunch[$Extension]
     if (-not $launch) { return }
-    $comment = if ($Extension -in '.py', '.ps1') { '^\s*#' } else { '^\s*//' }
+    $comment = if ($Extension -in $script:tieredExtensions) { '^\s*#' } else { '^\s*//' }
     foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $line = $Lines[$i]
         if ($line -match $comment -or $line -match '^\s*["'']' -or $line -match '^\s*Mock\b' -or $line -match '\bShould\s+-Invoke\b') { continue }
-        $code = if ($Extension -in '.py', '.ps1') { $line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' } else { $line }
-        if ($code -match $launch -or ($Extension -eq '.ps1' -and $line -match $script:processLaunchExe)) {
+        $code = if ($Extension -in $script:tieredExtensions) { $line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' } else { $line }
+        if ($code -match $launch -or ($Extension -eq $script:powerShellScriptExtension -and $line -match $script:processLaunchExe)) {
             [pscustomobject]@{ Line = $i + 1; Raw = $line }
         }
     }
 }
 
 function Get-LaunchScanLineIndex([string]$Extension, [string[]]$Lines) {
-    if ($Extension -eq '.ps1') { return Get-PowerShellCodeLineIndex -Lines $Lines }
-    if ($Extension -eq '.py') { return Get-PythonCodeLineIndex -Lines $Lines }
+    if ($Extension -eq $script:powerShellScriptExtension) { return Get-PowerShellCodeLineIndex -Lines $Lines }
+    if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonCodeLineIndex -Lines $Lines }
     for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
 }
 
@@ -83,7 +98,7 @@ function Get-PythonCodeLineIndex([string[]]$Lines) {
 }
 
 function Get-DeclaredProcessName([string[]]$Lines) {
-    @($Lines | ForEach-Object { if ($_ -match '^# GATE-PROCESS:\s*([^|]+)') { $Matches[1].Trim() -split '[\s,]+' } } |
+    @($Lines | ForEach-Object { if ($_ -match $script:gateProcessPattern) { $Matches[1].Trim() -split '[\s,]+' } } |
         Where-Object { $_ })
 }
 
@@ -93,15 +108,15 @@ function Test-DeclaredProcess([string[]]$Lines) {
 }
 
 function Get-TestedAdapterName([string]$FileName, [string[]]$Lines) {
-    if ($FileName -notmatch '^test_(\w+_io)\.py$') { return }
+    if ($FileName -notmatch $script:pythonAdapterTestPattern) { return }
     $adapter = $Matches[1]
     $imports = '^\s*(?:import\s+' + $adapter + '\b|from\s+' + $adapter + '\s+import\b)'
     if (@($Lines | Where-Object { $_ -match $imports }).Count) { $adapter }
 }
 
 function Test-PowerShellAdapterSuite([string]$FileName, [string[]]$Lines) {
-    if ($FileName -notmatch '^(\w+IO)\.Tests\.ps1$') { return $false }
-    $load = '^\s*\.\s.*[''"\\/]' + [regex]::Escape($Matches[1]) + '\.ps1[''"]'
+    if ($FileName -notmatch $script:powerShellAdapterSuitePattern) { return $false }
+    $load = '^\s*\.\s.*[''"\\/]' + [regex]::Escape("$($Matches[1])$script:powerShellScriptExtension") + '[''"]'
     [bool]@($Lines | Where-Object { $_ -match $load }).Count
 }
 
@@ -124,7 +139,7 @@ function Get-PythonTestsStartingNoProcess([string[]]$Lines, [int[]]$LaunchLines,
             if ($named.Count) { $function.Launches = $true; $changed = $true }
         }
     } while ($changed)
-    $functions | Where-Object { $_.Name -like 'test_*' -and -not $_.Launches -and $callsAdapter -notcontains $_.Name } |
+    $functions | Where-Object { $_.Name.StartsWith($script:pythonTestPrefix, [StringComparison]::Ordinal) -and -not $_.Launches -and $callsAdapter -notcontains $_.Name } |
         ForEach-Object { [pscustomobject]@{ Line = $_.Start + 1; Raw = $Lines[$_.Start] } }
 }
 

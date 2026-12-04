@@ -3,18 +3,19 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
 }
 
 Describe 'Register-GateStep' {
     BeforeEach { $script:gateDeclaredSteps = @() }
 
     It 'must-block: a step registered twice fails, naming it' {
-        $step = [guid]::NewGuid().ToString('N')
+        $step = Get-LowercaseToken
         Register-GateStep @($step)
-        { Register-GateStep @($step) } | Should -Throw "*'$step' is already registered*"
+        { Register-GateStep @($step) } | Should -Throw ($script:gateStepRegisteredTwice -f $step)
     }
     It 'control: distinct steps from the pipeline register in order' {
-        $first, $second = [guid]::NewGuid().ToString('N'), [guid]::NewGuid().ToString('N')
+        $first, $second = (Get-LowercaseToken), (Get-LowercaseToken)
         $first, $second | Register-GateStep
         $script:gateDeclaredSteps | Should -Be @($first, $second)
     }
@@ -23,40 +24,46 @@ Describe 'Register-GateStep' {
 Describe 'Get-StepInputPattern' {
     BeforeEach {
         $script:gateStepInputs = @{}
-        $script:folderGlob = "$([guid]::NewGuid().ToString('N'))/*"
-        $script:carryFile = "$([guid]::NewGuid().ToString('N'))/$([guid]::NewGuid().ToString('N')).ps1"
+        $script:folderGlob = "$(Get-LowercaseToken)/*"
+        $script:carryFile = "$(Get-LowercaseToken)/$(Get-LowercaseToken)"
+        $script:shortStep = Get-UppercaseToken
+        $script:longStep = "$script:shortStep $(Get-LowercaseToken)"
     }
 
     It 'takes the patterns of the longest registered prefix' {
-        Register-StepInput 'Gate' @($script:folderGlob); Register-StepInput 'Gate carry' @($script:carryFile)
-        Get-StepInputPattern -Name 'Gate carry harness' | Should -Be @($script:carryFile)
+        Register-StepInput $script:shortStep @($script:folderGlob); Register-StepInput $script:longStep @($script:carryFile)
+        Get-StepInputPattern -Name "$script:longStep $(Get-LowercaseToken)" | Should -Be @($script:carryFile)
     }
     It 'falls back to the shorter prefix' {
-        Register-StepInput 'Gate' @($script:folderGlob); Register-StepInput 'Gate carry' @($script:carryFile)
-        Get-StepInputPattern -Name 'Gate run harness' | Should -Be @($script:folderGlob)
+        Register-StepInput $script:shortStep @($script:folderGlob); Register-StepInput $script:longStep @($script:carryFile)
+        Get-StepInputPattern -Name "$script:shortStep $(Get-LowercaseToken)" | Should -Be @($script:folderGlob)
     }
     It 'owes every file for a step with no declared inputs' {
-        Get-StepInputPattern -Name 'Unknown step' | Should -Be @('*')
+        Get-StepInputPattern -Name (Get-UppercaseToken) | Should -Be @('*')
     }
     It 'matches a prefix only from the start of the name' {
-        Register-StepInput 'carry' @('x')
-        Get-StepInputPattern -Name 'Gate carry harness' | Should -Be @('*')
+        $inner = Get-LowercaseToken
+        Register-StepInput $inner @($script:carryFile)
+        Get-StepInputPattern -Name "$script:shortStep $inner $(Get-LowercaseToken)" | Should -Be @('*')
     }
 }
 
 Describe 'Test-VolatileStep and Test-ProbedStep' {
+    BeforeEach {
+        $script:prefix = Get-UppercaseToken
+    }
     It 'reads a step under a registered volatile prefix as volatile' {
-        Register-VolatileStep -Name @('E2E')
-        Test-VolatileStep 'E2E tests' | Should -BeTrue
-        Test-VolatileStep 'Unit tests' | Should -BeFalse
+        Register-VolatileStep -Name @($script:prefix)
+        Test-VolatileStep "$script:prefix $(Get-LowercaseToken)" | Should -BeTrue
+        Test-VolatileStep (Get-LowercaseToken) | Should -BeFalse
     }
     It 'reads a probed step by prefix' {
-        $script:gateProbeSteps = @('Gate Pester')
-        Test-ProbedStep 'Gate Pester unit tests' | Should -BeTrue
-        Test-ProbedStep 'Gate run harness' | Should -BeFalse
+        $script:gateProbeSteps = @($script:prefix)
+        Test-ProbedStep "$script:prefix $(Get-LowercaseToken)" | Should -BeTrue
+        Test-ProbedStep (Get-LowercaseToken) | Should -BeFalse
     }
     It 'reads no step as probed outside a probe' {
         $script:gateProbeSteps = $null
-        Test-ProbedStep 'Gate Pester unit tests' | Should -BeFalse
+        Test-ProbedStep "$script:prefix $(Get-LowercaseToken)" | Should -BeFalse
     }
 }

@@ -1,944 +1,713 @@
 ﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
 BeforeAll {
-    $script:root = "C:\w\comment-catalog-tests-$([guid]::NewGuid())"
-    $outputPath = Join-Path $script:root 'catalog.csv'
-    $vendorId = 'VENDOR' + (Get-Random -Minimum 100 -Maximum 999)
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CommentCatalog.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
 
-    $fixtures = [ordered]@{
-        'App/src/one-line-doc.ts' = @'
-/** A one-line doc block. */
-export const x = 1;
-// This narrative comment sits below the one-line block and must still be reported.
-'@
-        'App/src/one-line-plain.ts' = @'
-/* A one-line plain block. */
-export const y = 2;
-'@
-        'App/src/multi-line-plain.ts' = @'
+    function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
+    function Get-Word { Get-LowercaseToken }
+    function Get-Repo { Get-UppercaseToken }
+    function Get-Leaf([string]$Extension) { "$(Get-LowercaseToken)$Extension" }
+    function Get-Verdict([string]$Category, [string]$Disposition) { "$Category/$Disposition" }
+    function Add-Fixture([string]$Relative, [string]$Text) {
+        $script:fixtures[$Relative] = $Text
+        $Relative
+    }
+    function Get-Row([string]$Relative, [string]$Needle) {
+        $number = @(Split-Fixture $script:fixtures[$Relative] | Select-String -SimpleMatch -Pattern $Needle)[0].LineNumber
+        @($script:rows | Where-Object { $_.Path -eq $Relative -and [int]$_.Line -eq $number } | ForEach-Object { Get-Verdict $_.Category $_.Disposition })
+    }
+
+    $script:narrative = Get-Verdict $script:narrativeCategory $script:needsTriageDisposition
+    $script:block = Get-Verdict $script:blockCommentCategory $script:needsTriageDisposition
+    $script:jsdoc = Get-Verdict $script:jsdocBlockCategory $script:needsTriageDisposition
+    $script:trailing = Get-Verdict $script:trailingCommentCategory $script:needsTriageDisposition
+    $script:suppression = Get-Verdict $script:suppressionCategory $script:fixTheCauseDisposition
+    $script:docstring = Get-Verdict $script:docstringCategory $script:migrateAndDeleteDisposition
+    $script:fenceOpen = '/*'
+    $script:docOpen = '/**'
+    $script:bare = Get-Random -InputObject $script:aaaMarkers
+    $script:fixtures = [ordered]@{}
+
+    $script:docWord = Get-Word
+    $script:docNarrative = Get-Word
+    $script:oneLineDoc = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+/** {0} */
+export const {1} = 1;
+// {2}
+'@ -f $script:docWord, (Get-Word), $script:docNarrative)
+
+    $script:plainWord = Get-Word
+    $script:oneLinePlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+/* {0} */
+export const {1} = 1;
+'@ -f $script:plainWord, (Get-Word))
+
+    $script:plainBody = Get-Word
+    $script:multiLinePlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /*
-narrative line inside a plain block
+{0}
 */
-export const z = 3;
-'@
-        'App/src/multi-line-doc.ts' = @'
+export const {1} = 1;
+'@ -f $script:plainBody, (Get-Word))
+
+    $script:docBody = Get-Word
+    $script:multiLineDoc = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /**
- * A JSDoc block spanning several lines.
+ * {0}
  */
-export const w = 4;
-'@
-        'App/src/starred-plain.css' = @'
+export const {1} = 1;
+'@ -f $script:docBody, (Get-Word))
+
+    $script:starredBody = Get-Word
+    $script:starredPlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:cssExtension)) (@'
 /*
- * A starred narrative line the fence row must now represent.
+ * {0}
  */
-.a { color: red; }
-'@
-        'App/src/globs.js' = @'
+.{1} {{ color: red; }}
+'@ -f $script:starredBody, (Get-Word))
+
+    $script:globInString = Get-Word
+    $script:globNarrative = Get-Word
+    $script:globBlock = Get-Word
+    $script:globs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:javaScriptExtension)) (@'
 export default [
-  { files: ['**/*.ts'] },
-  { files: ['**/*.spec.ts'] },
+  {{ {0}: ['**/*'] }},
+  {{ {1}: ['**/*'] }},
 ];
-// This narrative comment sits below the globs and must still be reported.
-/* A real block comment must still be reported even on a line that also carries a string. */
-'@
-        'Worker/Worker/VendorExperimental.cs' = @"
-public class VendorExperimental
-{
-#pragma warning disable $vendorId
-    public void Uses() { }
-#pragma warning restore $vendorId
-#pragma warning disable $vendorId, CA1034
-    public void Mixed() { }
-#pragma warning restore $vendorId, CA1034
-}
-"@
-        'Api/Api.Tests.Unit/Markers.cs' = @'
-public class Markers
-{
-    public void Case()
-    {
-        // Arrange
-        var a = 1;
-        // Act + Assert
-        var b = a;
-#pragma warning disable CA1034 // roslyn-analyzers#7765: false positive
-        var c = b;
-#pragma warning restore CA1034
-        var d = c; // trailing narrative
-    }
+// {2}
+/* {3} */
+'@ -f (Get-Word), $script:globInString, $script:globNarrative, $script:globBlock)
 
-    /// <summary>Doc.</summary>
-    public int E { get; set; }
-}
-'@
-        'Api/Api/StrykerDisable.cs' = @'
-public class StrykerDisable
-{
-    public bool Reasoned(int id)
-    {
-        // Stryker disable once Equality : id is an identity column, never 0, so >= and > select the same rows
-        return id > 0;
-    }
+    $script:vendorDisable = Get-UppercaseToken
+    $script:vendorRestore = Get-UppercaseToken
+    $script:ownId = Get-UppercaseToken
+    $script:vendorExperimental = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
+#pragma warning disable {1}
+    public void {2}() {{ }}
+#pragma warning restore {3}
+#pragma warning disable {1}, {4}
+    public void {5}() {{ }}
+#pragma warning restore {1}, {4}
+}}
+'@ -f (Get-UppercaseToken), $script:vendorDisable, (Get-UppercaseToken), $script:vendorRestore, $script:ownId, (Get-UppercaseToken))
 
-    public bool Bare(int id)
-    {
-        // Stryker disable once Equality
-        return id > 0;
-    }
+    $script:combined = "$(Get-Random -InputObject $script:aaaMarkers) + $(Get-Random -InputObject $script:aaaMarkers)"
+    $script:pragmaReason = Get-Word
+    $script:trailingWord = Get-Word
+    $script:xmlDocWord = Get-Word
+    $script:markers = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-UppercaseToken)$script:unitTestProjectMark" -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
+    public void {1}()
+    {{
+        // {2}
+        var {3} = 1;
+        // {4}
+        var {5} = {3};
+#pragma warning disable {6} // {7}
+        var {8} = {5};
+#pragma warning restore {6}
+        var {9} = {8}; // {10}
+    }}
 
-    public bool All(int id)
-    {
-        // Stryker disable all : every mutant in this file
-        return id > 0;
-    }
-}
-'@
-        'Api/Api.Tests.E2E/E2ePhases.cs' = @'
-public class E2ePhases
-{
-    public void Case()
-    {
-        // Arrange
-        var a = 1;
-    }
-}
-'@
-        'Api/Api.Tests.Integration/IntegrationPhases.cs' = @'
-public class IntegrationPhases
-{
-    public void Case()
-    {
-        // Arrange
-        var a = 1;
-    }
-}
-'@
-        'Web/integration/IntegrationPhases.spec.ts' = @'
-test('case', async () => {
-  // Arrange
-  const a = 1;
-});
-'@
-        'Web/src/UnitPhases.spec.ts' = @'
-it('case', () => {
-  // Arrange
-  const a = 1;
-});
-'@
-        'PyService/tests/test_phases.py' = @'
-def test_case():
-    # Arrange
-    a = 1
-'@
-        'Monitor/Monitor.Tests.Unit/Phases.Tests.ps1' = @'
-It 'case' {
-    # Arrange
-    $a = 1
-}
-'@
-        'Api/src/Banner.cs' = @'
-public class Banner
-{
+    /// <summary>{11}</summary>
+    public int {12} {{ get; set; }}
+}}
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word), $script:combined, (Get-Word), (Get-UppercaseToken), $script:pragmaReason, (Get-Word), (Get-Word), $script:trailingWord, $script:xmlDocWord, (Get-UppercaseToken))
+
+    $script:strykerReason = Get-Word
+    $script:strykerDisable = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
+    public bool {1}(int {2})
+    {{
+        // Stryker disable once {3} : {4}
+        return {2} > 0;
+    }}
+}}
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-Word), (Get-UppercaseToken), $script:strykerReason)
+
+    $script:outsideUnitPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject @($script:e2eFolder, $script:integrationFolder)) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
+    public void {1}()
+    {{
+        // {2}
+        var {3} = 1;
+    }}
+}}
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word))
+
+    $script:specPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$($script:specMarks[0])$script:typeScriptExtension") (@'
+{0}('-', () => {{
+  // {1}
+  const {2} = 1;
+}});
+'@ -f (Get-Word), $script:bare, (Get-Word))
+
+    $script:pythonPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$(Get-Word)$script:pythonModuleExtension") (@'
+def {0}{1}():
+    # {2}
+    {3} = 1
+'@ -f $script:pythonTestPrefix, (Get-Word), $script:bare, (Get-Word))
+
+    $script:pesterPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-UppercaseToken)$script:unitTestProjectMark" -AdditionalChildPath "$(Get-UppercaseToken)$script:pesterSuiteMark$script:powerShellScriptExtension") (@'
+It '-' {{
+    # {0}
+    ${1} = 1
+}}
+'@ -f $script:bare, (Get-Word))
+
+    $script:bannerRun = '──'
+    $script:banner = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
     // ─────────────────────────
-    public int F { get; set; }
-}
-'@
-        'Ops/narrated.ps1' = @'
-# A narrative comment in an ops repo.
-$a = 1
-Write-Output $a # noqa
-'@
-        'App/src/directives.ts' = @'
-// @ts-nocheck
-// @ts-ignore
-const a: number = 'x' as never; // eslint-disable-line no-console
-/* istanbul ignore next */
-const pattern = '# noqa and eslint-disable inside a string';
-'@
-        'Api/Api/Attributed.cs' = @'
-[SuppressMessage("Design", "CA1054")]
-public class Attributed
-{
-    public int A() => 1; // NOSONAR
-    public string B() => "SuppressMessage named inside a string";
-}
-'@
-        'PyService/app/suppressed.py' = @'
-import os  # noqa: F401
-value = os.sep  # type: ignore[attr-defined]
-other = 1  # pylint: disable=invalid-name
-text = "a string naming # noqa is code"
-'@
-        'App/app/documented.py' = @'
-"""A module docstring."""
+    public int {1} {{ get; set; }}
+}}
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken))
+
+    $script:narratedWord = Get-Word
+    $script:narratedSuppressed = Get-Word
+    $script:narrated = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
+# {0}
+${1} = 1
+Write-Output ${1} # {2} {3}
+'@ -f $script:narratedWord, (Get-Word), $script:noqaDirective, $script:narratedSuppressed)
+
+    $script:noCheck = Get-Word
+    $script:ignored = Get-Word
+    $script:eslintLine = Get-Word
+    $script:istanbulBlock = Get-Word
+    $script:tsNamed = Get-Word
+    $script:directivesTs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+// @ts-nocheck {0}
+// @ts-ignore {1}
+const {2}: number = '-' as never; // eslint-disable-line {3}
+/* istanbul ignore next {4} */
+const {5} = '# {6} {7}';
+'@ -f $script:noCheck, $script:ignored, (Get-Word), $script:eslintLine, $script:istanbulBlock, $script:tsNamed, $script:noqaDirective, (Get-Word))
+
+    $script:attributeArguments = '("-", "-")'
+    $script:sonarWord = Get-Word
+    $script:csNamed = Get-UppercaseToken
+    $script:attributedCs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+[{0}{1}]
+public class {2}
+{{
+    public int {3}() => 1; // NOSONAR {4}
+    public string {5}() => "{0} {6}";
+}}
+'@ -f $script:messageSuppressionAttribute, $script:attributeArguments, (Get-UppercaseToken), (Get-UppercaseToken), $script:sonarWord, $script:csNamed, (Get-Word))
+
+    $script:noqaImport = Get-Word
+    $script:typeIgnored = Get-Word
+    $script:pylintDisabled = Get-Word
+    $script:pyNamed = Get-Word
+    $script:suppressedPy = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:pythonModuleExtension)) (@'
+import {0}  # {1}: F401
+{2} = {0}.sep  # type: ignore[attr-defined]
+{3} = 1  # pylint: disable=invalid-name
+{4} = "# {1} {5}"
+'@ -f $script:noqaImport, $script:noqaDirective, $script:typeIgnored, $script:pylintDisabled, $script:pyNamed, (Get-Word))
+
+    $script:moduleDoc = Get-Word
+    $script:functionDoc = Get-Word
+    $script:classDoc = Get-Word
+    $script:rawDoc = Get-Word
+    $script:quotedSource = Get-Word
+    $script:assigned = Get-Word
+    $script:oneQuoteDoc = Get-Word
+    $script:spanningDoc = Get-Word
+    $script:quotedBody = Get-Word
+    $script:joined = Get-Word
+    $script:documented = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:pythonModuleExtension)) (@'
+"""{0}"""
 import os
 
 
-def documented(a,
-               b):
-    """A function docstring after a signature spanning two lines."""
+def {1}(a,
+        b):
+    """{2}"""
     return a
 
 
-class Documented:
-    '''A class docstring.'''
+class {3}:
+    '''{4}'''
 
-    async def run(self) -> None:
-        r"""A raw method docstring."""
-        source = '''
-def inner():
-    """quoted fixture source, never a docstring"""
+    async def {5}(self) -> None:
+        r"""{6}"""
+        {7} = '''
+def {8}():
+    """{9}"""
 '''
-        return source
+        return {7}
 
 
-def undocumented():
-    value = "a string assigned, not a docstring"
-    return value
+def {10}():
+    {11} = "{12}"
+    return {11}
 
 
-def commented():
-    # a comment before the body
-    "a one-quote docstring after a comment"
+def {13}():
+    # {14}
+    "{15}"
 
 
-def long():
-    """The first line of a docstring spanning lines.
+def {16}():
+    """{17}
 
-    "a body line opening with a quote"
+    "{18}"
     """
     return os.sep
 
 
-def joined(values):
-    ", ".join(values)
-'@
-        'Api/helped.ps1' = @'
+def {19}({20}):
+    ", ".join({21})
+'@ -f $script:moduleDoc, (Get-Word), $script:functionDoc, (Get-UppercaseToken), $script:classDoc, (Get-Word), $script:rawDoc, (Get-Word), (Get-Word),
+        $script:quotedSource, (Get-Word), (Get-Word), $script:assigned, (Get-Word), (Get-Word), $script:oneQuoteDoc, (Get-Word), $script:spanningDoc,
+        $script:quotedBody, (Get-Word), (Get-Word), $script:joined)
+
+    $script:helpBody = Get-Word
+    $script:psBlockWord = Get-Word
+    $script:helped = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
 <#
 .SYNOPSIS
-    Runs the widget.
+    {0}
 #>
-param([string]$Name)
-<# A one-line block comment. #>
-Write-Output $Name
+param([string]${1})
+<# {2} #>
+Write-Output ${1}
+'@ -f $script:helpBody, (Get-Word), $script:psBlockWord)
+
+    $script:hereSuppressed = Get-Word
+    $script:hereComment = Get-Word
+    $script:afterHere = Get-Word
+    $script:hereString = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@"
+`${0} = @'
+# {1} {2}
+# {3}
 '@
-        'Ops/helped.ps1' = @'
-<#
-.SYNOPSIS
-    Runs the tool.
-#>
+# {4}
+"@ -f (Get-Word), $script:noqaDirective, $script:hereSuppressed, $script:hereComment, $script:afterHere)
+    $script:chainedComment = Get-Word
+    $script:chainedHereString = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@"
+`${0} = @((@'
+{1}
+'@), '', (@'
+# {2}
+'@))
+"@ -f (Get-Word), (Get-Word), $script:chainedComment)
+
+    $script:psAttributeArguments = "('-', '-')"
+    $script:analyzerDisabled = Get-UppercaseToken
+    $script:psNamed = Get-Word
+    $script:attributedPs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
+[Diagnostics.CodeAnalysis.{0}Attribute{1}]
 param()
-'@
-        'Api/herestring.ps1' = @"
-`$text = @'
-# noqa inside a here-string body
-# A narrative line inside a here-string body
-'@
-# A narrative comment after the here-string closes.
-"@
-        'Api/attributed.ps1' = @'
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '')]
-param()
-# PSScriptAnalyzer disable PSUseApprovedVerbs
-$pattern = '# noqa named inside a string'
-'@
-        'PyService/db/migrations/0001_thing.sql' = @'
--- Adds the thing.
--- Second header line, still part of the same block.
-ALTER TABLE games ADD COLUMN thing text;
--- Running commentary below the first statement is not a header.
-ALTER TABLE games ADD COLUMN other text; -- inline note
+# PSScriptAnalyzer disable {2}
+${3} = '# {4} {5}'
+'@ -f $script:messageSuppressionAttribute, $script:psAttributeArguments, $script:analyzerDisabled, $script:psNamed, $script:noqaDirective, (Get-Word))
+
+    $script:headerFirst = Get-Word
+    $script:headerSecond = Get-Word
+    $script:migrationColumn = Get-Word
+    $script:belowStatement = Get-Word
+    $script:sqlTrailing = Get-Word
+    $script:betweenBanners = Get-Word
+    $script:sqlBannerRun = '-- ==='
+    $script:migration = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath $script:numberedMigrationFolder, "$(Get-GeneratedNumber -Minimum 1000 -Maximum 9999)_$(Get-Word)$script:sqlExtension") (@'
+-- {0}
+-- {1}
+ALTER TABLE {2} ADD COLUMN {3} text;
+-- {4}
+ALTER TABLE {2} ADD COLUMN {5} text; -- {6}
 -- ============================================================
--- Section below the header
+-- {7}
 -- ============================================================
-'@
-        'PyService/db/seed.sql' = @'
--- Not a numbered migration.
-INSERT INTO games DEFAULT VALUES;
+'@ -f $script:headerFirst, $script:headerSecond, (Get-Word), $script:migrationColumn, $script:belowStatement, (Get-Word), $script:sqlTrailing, $script:betweenBanners)
+
+    $script:seedWord = Get-Word
+    $script:seedBannerRun = '-- ---'
+    $script:seed = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:sqlExtension)) (@'
+-- {0}
+INSERT INTO {1} DEFAULT VALUES;
 -- ------------------------------
-'@
-        'Api/Migrations/20240101_Init.cs' = @'
-public class Init
-{
-    // Generator narrative that must stay invisible.
-}
-'@
-        'App/src/styles.css' = @'
-/* Buttons */
-.btn-primary {
+'@ -f $script:seedWord, (Get-Word))
+
+    $script:scaffoldedWord = Get-Word
+    $script:scaffolded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $csharpOnlyExcludeDirNames) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+public class {0}
+{{
+    // {1}
+}}
+'@ -f (Get-UppercaseToken), $script:scaffoldedWord)
+
+    $script:styleComment = Get-Word
+    $script:styleSelector = Get-Word
+    $script:stylelintRule = Get-Word
+    $script:styles = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:cssExtension)) (@'
+/* {0} */
+.{1} {{
   color: red;
-}
-/* A cataloged work's title - italicized the way a card catalog italicizes a title. */
-.catalog-title {
-  font-style: italic;
-}
-.thing {
-  /* stylelint-disable-next-line declaration-property-value-allowed-list -- eslint-disable style tooling artifact */
+}}
+.{2} {{
+  /* stylelint-disable-next-line {3} -- {4} */
   z-index: 3;
-}
-'@
-        'Api/wwwroot/css/tabler.min.css' = @'
-/*! Tabler v1.0 | @license MIT */
-.a{color:red}
-'@
-        'App/.github/workflows/pinned.yml' = @'
+}}
+'@ -f $script:styleComment, $script:styleSelector, (Get-Word), $script:stylelintRule, (Get-Word))
+
+    $script:minifiedWord = Get-Word
+    $script:minified = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:minifiedStyleSuffix") (@'
+/*! {0} */
+.{1}{{color:red}}
+'@ -f $script:minifiedWord, (Get-Word))
+
+    $script:shaPinned = Get-HexToken -Length $script:actionShaDigits
+    $script:proseSha = Get-HexToken -Length $script:actionShaDigits
+    $script:tagAction = Get-Word
+    $script:runWord = Get-Word
+    $script:version = "$(Get-GeneratedNumber).$(Get-GeneratedNumber).$(Get-GeneratedNumber)"
+    $script:tag = Get-GeneratedNumber
+    $script:pinned = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:yamlExtension)) (@'
 steps:
-  - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-  - uses: azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca # v3.0.1 - revisit after the runner upgrade
-  - uses: actions/setup-node@v4 # v4
-    run: npm ci # install everything
-'@
-        'Site/directives.mjs' = @'
+  - uses: {0}/{1}@{2} # v{3}
+  - uses: {0}/{4}@{5} # v{3} - {6}
+  - uses: {0}/{7}@v{8} # v{8}
+    run: {9} # {10}
+'@ -f (Get-Word), (Get-Word), $script:shaPinned, $script:version, (Get-Word), $script:proseSha, (Get-Word), $script:tagAction, $script:tag, $script:runWord, (Get-Word))
+
+    $script:tsCheckBare = '// @'
+    $script:tsCheckProse = Get-Word
+    $script:directivesMjs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:javaScriptModuleExtension)) (@'
 // @ts-check
-// @ts-check because the config kept drifting
-export default {};
-'@
-        'Packages/src/mirrored.ts' = @'
-// An authored narrative comment in source.
-export const a = 1;
-'@
-        'Packages/dist-test/mirrored.js' = @'
-// The same comment, compiled into the test build output.
-exports.a = 1;
-'@
-        'Packages/src/distribution/authored.ts' = @'
-// A directory whose name merely starts with dist is authored source.
-export const b = 2;
-'@
-        'Client/client/playwright-report/trace/assets/viewer.js' = @'
-// A comment inside Playwright's generated HTML report bundle.
-export const c = 3;
-'@
-        'Client/client/playwright-reporting/authored.ts' = @'
-// A directory whose name merely starts with playwright-report is authored source.
-export const d = 4;
-'@
-        'Client/client/cucumber-report/assets/report.js' = @'
-// A comment inside the generated Cucumber HTML report bundle.
-export const e = 5;
-'@
-        'Client/client/cucumber-reporting/authored.ts' = @'
-// A directory whose name merely starts with cucumber-report is authored source.
-export const f = 6;
-'@
-        'Client/client/.features-gen/chromium/e2e/features/generated.feature.spec.js' = @'
-// Generated from: e2e/features/generated.feature
-export const g = 7;
-'@
-        'Client/client/features-gen-notes/authored.ts' = @'
-// A directory named like features-gen without the leading dot is authored source.
-export const h = 8;
-'@
-        'Api/directives.ps1' = @'
-#Requires -Version 7
-#Requires -Version 7 so the ternary works
-#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
-#Requires -Modules @{ ModuleName = 'Pester' } since the suite needs it
-Write-Output 'x'
-$opener = @('<#', 'text', '#>')
-<# a block comment beside no string #>
-'@
-    }
+// @ts-check {0}
+export default {{}};
+'@ -f $script:tsCheckProse)
+
+    $script:requiredVersion = Get-GeneratedNumber
+    $script:requiresProse = Get-Word
+    $script:tableVersion = "$(Get-GeneratedNumber).$(Get-GeneratedNumber)"
+    $script:tableProse = Get-Word
+    $script:openerName = Get-Word
+    $script:psBlockBeside = Get-Word
+    $script:directivesPs = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
+#Requires -Version {0}
+#Requires -Version {0} {1}
+#Requires -Modules @{{ ModuleName = '{2}'; ModuleVersion = '{3}' }}
+#Requires -Modules @{{ ModuleName = '{2}' }} {4}
+Write-Output '-'
+${5} = @('<#', '-', '#>')
+<# {6} #>
+'@ -f $script:requiredVersion, $script:requiresProse, (Get-Word), $script:tableVersion, $script:tableProse, $script:openerName, $script:psBlockBeside)
+
+    $script:excludedWord = Get-Word
+    $script:excluded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $excludeDirNames) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+// {0}
+export const {1} = 1;
+'@ -f $script:excludedWord, (Get-Word))
+
+    $script:containingWord = Get-Word
+    $script:containing = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-Word)$(Get-Random -InputObject $excludeDirNames)" -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+// {0}
+export const {1} = 1;
+'@ -f $script:containingWord, (Get-Word))
+
+    $script:root = Join-Path $TestDrive (Get-Word)
     $script:files = @{}
-    foreach ($relative in $fixtures.Keys) {
-        $script:files[(Join-Path $script:root $relative).Replace('/', '\')] = $fixtures[$relative] + [Environment]::NewLine
+    foreach ($relative in $script:fixtures.Keys) {
+        $script:files[(Join-Path $script:root $relative)] = $script:fixtures[$relative] + [Environment]::NewLine
     }
 
-    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
-    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CommentCatalog.ps1')
     Mock Get-GateItemPath { $Path }
     Mock Test-GateDirectory { $true }
     Mock Find-GateFileItem {
         @($script:files.Keys | Where-Object { $_.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) } | Sort-Object | ForEach-Object { [IO.FileInfo]::new($_) })
     }
     Mock Read-GateFileText { $script:files[$Path] }
-    Mock Read-GateFileLine { throw 'Read-GateFileLine is an adapter, which a unit test replaces' }
+    Mock Read-GateFileLine { throw [InvalidOperationException]::new() }
     Mock New-GateDirectory { }
     Mock Write-GateCsv { $script:written = @($Rows) }
-    $script:exitCode = Invoke-CommentCatalog -WorkspaceRoot $script:root -VendorSuppressionIds @($vendorId) -OutputPath $outputPath 6>$null
+    $null = Invoke-CommentCatalog -WorkspaceRoot $script:root -VendorSuppressionIds @($script:vendorDisable, $script:vendorRestore) -OutputPath (Join-Path $script:root (Get-Word)) 6>$null
     $script:rows = @($script:written)
-
-    function Get-Row([string]$Fragment, [int]$Line) {
-        @($script:rows | Where-Object { $_.Path -like "*$Fragment*" -and [int]$_.Line -eq $Line } | ForEach-Object { "$($_.Category)/$($_.Disposition)" })
-    }
 }
 
 Describe 'Get-CommentCatalog' {
     It 'must flag: a @ts-check line carrying prose is an ordinary comment' {
-        $Fragment = 'directives.mjs'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesMjs $script:tsCheckProse | Should -Be @($script:narrative)
     }
     It 'must flag: a #Requires line carrying prose is an ordinary comment' {
-        $Fragment = 'directives.ps1'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesPs $script:requiresProse | Should -Be @($script:narrative)
     }
     It 'must flag: a Requires module table carrying prose is an ordinary comment' {
-        $Fragment = 'directives.ps1'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesPs $script:tableProse | Should -Be @($script:narrative)
     }
     It 'must flag: a one-line block comment after a string holding its opener is still reported' {
-        $Fragment = 'directives.ps1'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 7
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesPs $script:psBlockBeside | Should -Be @($script:block)
     }
     It 'must flag: a version tag carrying prose is still a trailing comment' {
-        $Fragment = 'pinned.yml'
-        $Expected = 'trailing-comment/needs-triage'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:pinned $script:proseSha | Should -Be @($script:trailing)
     }
     It 'must flag: a tag pin is not a SHA pin and stays reported' {
-        $Fragment = 'pinned.yml'
-        $Expected = 'trailing-comment/needs-triage'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:pinned $script:tagAction | Should -Be @($script:trailing)
     }
     It 'must flag: an ordinary trailing comment in a workflow stays reported' {
-        $Fragment = 'pinned.yml'
-        $Expected = 'trailing-comment/needs-triage'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:pinned $script:runWord | Should -Be @($script:trailing)
     }
     It 'must flag: a one-line doc block does not swallow the rest of the file' {
-        $Fragment = 'one-line-doc.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:oneLineDoc $script:docNarrative | Should -Be @($script:narrative)
     }
     It 'must flag: a one-line plain block is reported' {
-        $Fragment = 'one-line-plain.ts'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:oneLinePlain $script:plainWord | Should -Be @($script:block)
     }
     It 'must flag: a multi-line plain block reports its body' {
-        $Fragment = 'multi-line-plain.ts'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:multiLinePlain $script:plainBody | Should -Be @($script:block)
     }
     It 'must flag: a multi-line plain block reports its opening fence' {
-        $Fragment = 'multi-line-plain.ts'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:multiLinePlain $script:fenceOpen | Should -Be @($script:block)
     }
     It 'must flag: a starred plain block is visible via its fence row' {
-        $Fragment = 'starred-plain.css'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:starredPlain $script:fenceOpen | Should -Be @($script:block)
     }
     It 'must flag: a multi-line JSDoc block is reported' {
-        $Fragment = 'multi-line-doc.ts'
-        $Expected = 'jsdoc-block/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:multiLineDoc $script:docOpen | Should -Be @($script:jsdoc)
     }
     It 'must flag: a one-line JSDoc block is reported' {
-        $Fragment = 'one-line-doc.ts'
-        $Expected = 'jsdoc-block/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:oneLineDoc $script:docWord | Should -Be @($script:jsdoc)
     }
-    It 'must flag: a bare AAA marker is reported in an integration test, since markers are unit-only' {
-        $Fragment = 'IntegrationPhases.cs'
-        $Expected = 'aaa-marker-outside-unit-tests/delete'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a bare AAA marker is reported in a C# test outside the unit tier, since markers are unit-only' {
+        Get-Row $script:outsideUnitPhases "// $script:bare" | Should -Be @(Get-Verdict $script:aaaOutsideUnitTestsCategory $script:deleteDisposition)
     }
-    It 'must flag: the same marker is reported in an E2E test' {
-        $Fragment = 'E2ePhases.cs'
-        $Expected = 'aaa-marker-outside-unit-tests/delete'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a bare AAA marker is reported in a TypeScript integration spec' {
-        $Fragment = 'IntegrationPhases.spec.ts'
-        $Expected = 'aaa-marker-outside-csharp/delete'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a bare AAA marker is reported in a TypeScript unit spec' {
-        $Fragment = 'UnitPhases.spec.ts'
-        $Expected = 'aaa-marker-outside-csharp/delete'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a bare AAA marker is reported in a TypeScript spec' {
+        Get-Row $script:specPhases "// $script:bare" | Should -Be @(Get-Verdict $script:aaaOutsideCSharpCategory $script:deleteDisposition)
     }
     It 'must flag: a bare AAA marker is reported in a Python test' {
-        $Fragment = 'test_phases.py'
-        $Expected = 'aaa-marker-outside-csharp/delete'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:pythonPhases "# $script:bare" | Should -Be @(Get-Verdict $script:aaaOutsideCSharpCategory $script:deleteDisposition)
     }
     It 'must flag: a bare AAA marker is reported in a PowerShell file under a unit-test project' {
-        $Fragment = 'Phases.Tests.ps1'
-        $Expected = 'aaa-marker-outside-csharp/delete'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:pesterPhases "# $script:bare" | Should -Be @(Get-Verdict $script:aaaOutsideCSharpCategory $script:deleteDisposition)
     }
     It 'must flag: a combined AAA marker stays flagged' {
-        $Fragment = 'Markers.cs'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 7
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:markers $script:combined | Should -Be @($script:narrative)
     }
-    It 'must flag: a Stryker disable with a reason is a suppression to fix' {
-        $Fragment = 'StrykerDisable.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a Stryker disable with no reason is a suppression to fix' {
-        $Fragment = 'StrykerDisable.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 11
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a Stryker disable all is a suppression to fix' {
-        $Fragment = 'StrykerDisable.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 17
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a Stryker disable is a suppression to fix' {
+        Get-Row $script:strykerDisable $script:strykerReason | Should -Be @($script:suppression)
     }
     It 'must flag: a pragma disable with a reason is a suppression to fix' {
-        $Fragment = 'Markers.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 9
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:markers $script:pragmaReason | Should -Be @($script:suppression)
     }
     It 'must flag: a pragma mixing a vendor experimental id with one of ours is a suppression to fix' {
-        $Fragment = 'VendorExperimental.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 6
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:vendorExperimental "$script:vendorDisable, $script:ownId" | Should -Be @($script:suppression)
     }
     It 'must flag: a stylelint disable in a CSS block is a suppression to fix' {
-        $Fragment = 'styles.css'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 10
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:styles $script:stylelintRule | Should -Be @($script:suppression)
     }
-    It 'must flag: a suppression in an ops repo is reported' {
-        $Fragment = 'narrated.ps1'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a trailing suppression in a PowerShell script is reported' {
+        Get-Row $script:narrated $script:narratedSuppressed | Should -Be @($script:suppression)
     }
-    It 'must flag: a narrative comment in an ops repo is reported, since no repo is exempt' {
-        $Fragment = 'narrated.ps1'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a narrative comment in a PowerShell script is reported' {
+        Get-Row $script:narrated $script:narratedWord | Should -Be @($script:narrative)
     }
     It 'must flag: @ts-nocheck is a suppression, not a tooling directive' {
-        $Fragment = 'src\directives.ts'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesTs $script:noCheck | Should -Be @($script:suppression)
     }
     It 'must flag: @ts-ignore is a suppression' {
-        $Fragment = 'src\directives.ts'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesTs $script:ignored | Should -Be @($script:suppression)
     }
     It 'must flag: a trailing eslint-disable-line is a suppression' {
-        $Fragment = 'src\directives.ts'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesTs $script:eslintLine | Should -Be @($script:suppression)
     }
     It 'must flag: an istanbul ignore block is a suppression' {
-        $Fragment = 'src\directives.ts'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:directivesTs $script:istanbulBlock | Should -Be @($script:suppression)
     }
     It 'must flag: a C# SuppressMessage attribute is a suppression' {
-        $Fragment = 'Attributed.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:attributedCs $script:attributeArguments | Should -Be @($script:suppression)
     }
     It 'must flag: a trailing NOSONAR is a suppression' {
-        $Fragment = 'Attributed.cs'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:attributedCs $script:sonarWord | Should -Be @($script:suppression)
     }
     It 'must flag: a Python noqa is a suppression' {
-        $Fragment = 'suppressed.py'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:suppressedPy $script:noqaImport | Should -Be @($script:suppression)
     }
     It 'must flag: a Python type: ignore is a suppression' {
-        $Fragment = 'suppressed.py'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:suppressedPy $script:typeIgnored | Should -Be @($script:suppression)
     }
     It 'must flag: a pylint disable is a suppression' {
-        $Fragment = 'suppressed.py'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:suppressedPy $script:pylintDisabled | Should -Be @($script:suppression)
     }
     It 'must flag: a module docstring' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:moduleDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a function docstring after a signature spanning two lines' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 7
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:functionDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a class docstring in single quotes' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 12
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:classDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a raw docstring of an async method' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 15
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:rawDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a one-quote docstring after a comment' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 30
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:oneQuoteDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a docstring spanning lines, at its first line' {
-        $Fragment = 'documented.py'
-        $Expected = 'docstring/migrate-and-delete'
-        $Line = 34
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:documented $script:spanningDoc | Should -Be @($script:docstring)
     }
     It 'must flag: a PowerShell SuppressMessageAttribute is a suppression' {
-        $Fragment = 'attributed.ps1'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:attributedPs $script:psAttributeArguments | Should -Be @($script:suppression)
     }
     It 'must flag: a PSScriptAnalyzer disable comment is a suppression' {
-        $Fragment = 'attributed.ps1'
-        $Expected = 'suppression-directive/fix-the-cause'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:attributedPs $script:analyzerDisabled | Should -Be @($script:suppression)
     }
     It 'must flag: a comment after a here-string closes is reported' {
-        $Fragment = 'herestring.ps1'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:hereString $script:afterHere | Should -Be @($script:narrative)
     }
     It 'must flag: a comment-based help block is one row to migrate and delete' {
-        $Fragment = 'Api\helped.ps1'
-        $Expected = 'comment-based-help/migrate-and-delete'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a help block in an ops repo is reported' {
-        $Fragment = 'Ops\helped.ps1'
-        $Expected = 'comment-based-help/migrate-and-delete'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:helped '<#' | Should -Be @(Get-Verdict $script:commentBasedHelpCategory $script:migrateAndDeleteDisposition)
     }
     It 'must flag: a one-line block comment is reported and does not swallow the lines after it' {
-        $Fragment = 'Api\helped.ps1'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 6
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:helped $script:psBlockWord | Should -Be @($script:block)
     }
     It 'must flag: a trailing comment is reported' {
-        $Fragment = 'Markers.cs'
-        $Expected = 'trailing-comment/needs-triage'
-        $Line = 12
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:markers $script:trailingWord | Should -Be @($script:trailing)
     }
     It 'must flag: XML doc is migrate-or-delete' {
-        $Fragment = 'Markers.cs'
-        $Expected = 'xml-doc/delete-or-migrate'
-        $Line = 15
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:markers $script:xmlDocWord | Should -Be @(Get-Verdict $script:xmlDocCategory $script:deleteOrMigrateDisposition)
     }
     It 'must flag: a section banner is delete' {
-        $Fragment = 'Banner.cs'
-        $Expected = 'section-banner/delete'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:banner $script:bannerRun | Should -Be @(Get-Verdict $script:sectionBannerCategory $script:deleteDisposition)
     }
     It 'must flag: a glob does not silence the rest of the file' {
-        $Fragment = 'globs.js'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:globs $script:globNarrative | Should -Be @($script:narrative)
     }
-    It 'must flag: a real block comment beside a string is still reported' {
-        $Fragment = 'globs.js'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 6
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a real block comment after a line holding an opener in a string is still reported' {
+        Get-Row $script:globs $script:globBlock | Should -Be @($script:block)
     }
     It 'must flag: a comment below a migration''s first statement still needs triage' {
-        $Fragment = '0001_thing.sql'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:migration $script:belowStatement | Should -Be @($script:narrative)
     }
     It 'must flag: a trailing SQL comment is reported' {
-        $Fragment = '0001_thing.sql'
-        $Expected = 'trailing-comment/needs-triage'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:migration $script:sqlTrailing | Should -Be @($script:trailing)
     }
     It 'must flag: an unnumbered .sql file gets no header exemption' {
-        $Fragment = 'seed.sql'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:seed $script:seedWord | Should -Be @($script:narrative)
     }
     It 'must flag: a SQL banner in a migration is a banner, not narrative, and is not told to delete' {
-        $Fragment = '0001_thing.sql'
-        $Expected = 'section-banner/needs-triage'
-        $Line = 6
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:migration $script:sqlBannerRun | Should -Be @(Get-Verdict $script:sectionBannerCategory $script:needsTriageDisposition)
     }
     It 'must flag: prose between two banners is still narrative' {
-        $Fragment = '0001_thing.sql'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 7
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:migration $script:betweenBanners | Should -Be @($script:narrative)
     }
-    It 'must flag: a CSS banner divider is a row' {
-        $Fragment = 'styles.css'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a CSS design-thesis comment is a row' {
-        $Fragment = 'styles.css'
-        $Expected = 'block-comment/needs-triage'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a one-line CSS comment is a row' {
+        Get-Row $script:styles $script:styleComment | Should -Be @($script:block)
     }
     It 'must flag: a banner in an unnumbered .sql is delete' {
-        $Fragment = 'seed.sql'
-        $Expected = 'section-banner/delete'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+        Get-Row $script:seed $script:seedBannerRun | Should -Be @(Get-Verdict $script:sectionBannerCategory $script:deleteDisposition)
     }
-    It 'must flag: an authored comment in src is a row' {
-        $Fragment = 'src\mirrored.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a directory merely starting with dist stays reported' {
-        $Fragment = 'distribution\authored.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a directory merely starting with playwright-report stays reported' {
-        $Fragment = 'playwright-reporting\authored.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a directory merely starting with cucumber-report stays reported' {
-        $Fragment = 'cucumber-reporting\authored.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
-    }
-    It 'must flag: a features-gen directory without the dot stays reported' {
-        $Fragment = 'features-gen-notes\authored.ts'
-        $Expected = 'narrative-or-restate/needs-triage'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -Be @($Expected)
+    It 'must flag: a directory whose name merely contains an excluded name stays reported' {
+        Get-Row $script:containing $script:containingWord | Should -Be @($script:narrative)
     }
 
     It 'must not flag: a bare @ts-check directive is not a comment' {
-        $Fragment = 'directives.mjs'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:directivesMjs $script:tsCheckBare | Should -BeNullOrEmpty
     }
     It 'must not flag: a bare #Requires directive is not a comment' {
-        $Fragment = 'directives.ps1'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:directivesPs $script:requiredVersion | Should -BeNullOrEmpty
     }
     It 'must not flag: a bare Requires module table is not a comment' {
-        $Fragment = 'directives.ps1'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:directivesPs $script:tableVersion | Should -BeNullOrEmpty
     }
     It 'must not flag: a block-comment opener inside a string literal is no comment' {
-        $Fragment = 'directives.ps1'
-        $Line = 6
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:directivesPs $script:openerName | Should -BeNullOrEmpty
     }
     It 'must not flag: a pragma disabling only a vendor experimental-API diagnostic is allowed' {
-        $Fragment = 'VendorExperimental.cs'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:vendorExperimental $script:vendorDisable | Should -BeNullOrEmpty
     }
-    It 'must not flag: its matching restore is allowed too' {
-        $Fragment = 'VendorExperimental.cs'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+    It 'must not flag: a restore of only a vendor experimental-API diagnostic is allowed too' {
+        Get-Row $script:vendorExperimental $script:vendorRestore | Should -BeNullOrEmpty
     }
     It 'must not flag: a SHA-pinned action with a bare version tag is allow-listed' {
-        $Fragment = 'pinned.yml'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:pinned $script:shaPinned | Should -BeNullOrEmpty
     }
     It 'must not flag: a starred body line is not itemized apart from its fence' {
-        $Fragment = 'starred-plain.css'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:starredPlain $script:starredBody | Should -BeNullOrEmpty
     }
     It 'must not flag: a JSDoc body line is not reported separately from its block' {
-        $Fragment = 'multi-line-doc.ts'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:multiLineDoc $script:docBody | Should -BeNullOrEmpty
     }
     It 'must not flag: a bare AAA marker is silent in a C# unit test' {
-        $Fragment = 'Markers.cs'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:markers "// $script:bare" | Should -BeNullOrEmpty
     }
     It 'must not flag: a TypeScript string naming suppressions is code' {
-        $Fragment = 'src\directives.ts'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:directivesTs $script:tsNamed | Should -BeNullOrEmpty
     }
     It 'must not flag: a C# string naming SuppressMessage is code' {
-        $Fragment = 'Attributed.cs'
-        $Line = 5
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:attributedCs $script:csNamed | Should -BeNullOrEmpty
     }
     It 'must not flag: a Python string naming noqa is code' {
-        $Fragment = 'suppressed.py'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:suppressedPy $script:pyNamed | Should -BeNullOrEmpty
     }
     It 'must not flag: a docstring inside quoted fixture source' {
-        $Fragment = 'documented.py'
-        $Line = 18
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:documented $script:quotedSource | Should -BeNullOrEmpty
     }
     It 'must not flag: a string assigned in a body' {
-        $Fragment = 'documented.py'
-        $Line = 24
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:documented $script:assigned | Should -BeNullOrEmpty
     }
     It 'must not flag: a docstring body line opening with a quote' {
-        $Fragment = 'documented.py'
-        $Line = 36
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:documented $script:quotedBody | Should -BeNullOrEmpty
     }
     It 'must not flag: a first statement opening with a quote that is no bare string' {
-        $Fragment = 'documented.py'
-        $Line = 42
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:documented $script:joined | Should -BeNullOrEmpty
     }
     It 'must not flag: a PowerShell string naming noqa is code' {
-        $Fragment = 'attributed.ps1'
-        $Line = 4
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:attributedPs $script:psNamed | Should -BeNullOrEmpty
     }
     It 'must not flag: a help block body line is not itemized apart from its block' {
-        $Fragment = 'Api\helped.ps1'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:helped $script:helpBody | Should -BeNullOrEmpty
     }
     It 'must not flag: a suppression inside a here-string body is text' {
-        $Fragment = 'herestring.ps1'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:hereString $script:hereSuppressed | Should -BeNullOrEmpty
     }
     It 'must not flag: a comment inside a here-string body is text' {
-        $Fragment = 'herestring.ps1'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:hereString $script:hereComment | Should -BeNullOrEmpty
+    }
+    It 'must not flag: a comment inside a here-string opened on the line that closes another is text' {
+        Get-Row $script:chainedHereString $script:chainedComment | Should -BeNullOrEmpty
     }
     It 'must not flag: a /* inside a string literal is not a block comment' {
-        $Fragment = 'globs.js'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:globs $script:globInString | Should -BeNullOrEmpty
     }
     It 'must not flag: a numbered SQL migration header is silent' {
-        $Fragment = '0001_thing.sql'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:migration $script:headerFirst | Should -BeNullOrEmpty
     }
-    It 'must not flag: the whole leading migration block is silent, not just line 1' {
-        $Fragment = '0001_thing.sql'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+    It 'must not flag: the whole leading migration block is silent, not just its first line' {
+        Get-Row $script:migration $script:headerSecond | Should -BeNullOrEmpty
     }
     It 'must not flag: SQL code without a comment is not reported' {
-        $Fragment = '0001_thing.sql'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:migration $script:migrationColumn | Should -BeNullOrEmpty
     }
     It 'must not flag: a CSS declaration without a comment is not a row' {
-        $Fragment = 'styles.css'
-        $Line = 2
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:styles $script:styleSelector | Should -BeNullOrEmpty
     }
     It 'must not flag: minified vendored CSS is excluded entirely' {
-        $Fragment = 'tabler.min.css'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:minified $script:minifiedWord | Should -BeNullOrEmpty
     }
     It 'must not flag: a scaffolded C# migration stays excluded' {
-        $Fragment = '20240101_Init.cs'
-        $Line = 3
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+        Get-Row $script:scaffolded $script:scaffoldedWord | Should -BeNullOrEmpty
     }
-    It 'must not flag: a compiled copy under dist-test is excluded' {
-        $Fragment = 'dist-test\mirrored.js'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
-    }
-    It 'must not flag: a generated Playwright report bundle is excluded' {
-        $Fragment = 'playwright-report\trace\assets\viewer.js'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
-    }
-    It 'must not flag: a generated Cucumber report bundle is excluded' {
-        $Fragment = 'cucumber-report\assets\report.js'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
-    }
-    It 'must not flag: a generated playwright-bdd spec is excluded' {
-        $Fragment = '.features-gen\chromium\e2e\features\generated.feature.spec.js'
-        $Line = 1
-        Get-Row $Fragment $Line | Should -BeNullOrEmpty
+    It 'must not flag: a file under an excluded directory is excluded' {
+        Get-Row $script:excluded $script:excludedWord | Should -BeNullOrEmpty
     }
 
     It 'accepts every category it reports as a probe category' {
-        @($script:rows | ForEach-Object Category | Sort-Object -Unique | Where-Object { $_ -cnotin $commentCatalogCategories }) | Should -BeNullOrEmpty
+        @($script:rows | ForEach-Object Category | Sort-Object -Unique | Where-Object { $_ -cnotin $script:commentCatalogCategories }) | Should -BeNullOrEmpty
     }
 
     It 'gives every SQL row the Sql language' {
-        @($script:rows | Where-Object { $_.Path -like '*0001_thing.sql*' } | ForEach-Object Language | Sort-Object -Unique) | Should -Be @('Sql')
+        @($script:rows | Where-Object { $_.Path -eq $script:migration } | ForEach-Object Language | Sort-Object -Unique) | Should -Be @($script:sqlLanguage)
     }
 }

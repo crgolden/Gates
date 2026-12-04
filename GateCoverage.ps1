@@ -1,5 +1,14 @@
+$script:coberturaSuffix = '.cobertura.xml'
+$script:sonarCoverageOpen = '<coverage version="1">'
+$script:sonarFileOpen = '  <file path="{0}">'
+$script:sonarLineToCover = '    <lineToCover lineNumber="{0}" covered="{1}"/>'
+$script:sonarFileClose = '  </file>'
+$script:sonarCoverageClose = '</coverage>'
+$script:sonarCovered = 'true'
+$script:sonarUncovered = 'false'
+
 function Get-CoberturaPath([string]$Report) {
-    "$Report.cobertura.xml"
+    "$Report$script:coberturaSuffix"
 }
 
 function Get-CoverageRelativePath([string]$Name, [string]$Source, [string]$Root) {
@@ -28,15 +37,16 @@ function ConvertTo-CoverageLineMap([string]$Cobertura, [string]$RepoRoot) {
 
 function Format-SonarGenericCoverage($Files) {
     $builder = [Text.StringBuilder]::new()
-    [void]$builder.AppendLine('<coverage version="1">')
+    [void]$builder.AppendLine($script:sonarCoverageOpen)
     foreach ($file in $Files.Keys) {
-        [void]$builder.AppendLine(('  <file path="{0}">' -f [Security.SecurityElement]::Escape($file)))
+        [void]$builder.AppendLine(($script:sonarFileOpen -f [Security.SecurityElement]::Escape($file)))
         foreach ($entry in $Files[$file].GetEnumerator()) {
-            [void]$builder.AppendLine(('    <lineToCover lineNumber="{0}" covered="{1}"/>' -f $entry.Key, $entry.Value.ToString().ToLowerInvariant()))
+            $covered = if ($entry.Value) { $script:sonarCovered } else { $script:sonarUncovered }
+            [void]$builder.AppendLine(($script:sonarLineToCover -f $entry.Key, $covered))
         }
-        [void]$builder.AppendLine('  </file>')
+        [void]$builder.AppendLine($script:sonarFileClose)
     }
-    [void]$builder.Append('</coverage>')
+    [void]$builder.Append($script:sonarCoverageClose)
     return $builder.ToString()
 }
 

@@ -3,27 +3,28 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'ScriptAnalyzerReport.ps1')
-    function Get-RandomWord {
-        [guid]::NewGuid().ToString('N')
-    }
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Get-Report {
         Get-ScriptAnalyzerReport -Path $script:root -Settings $script:settings -Version $script:version -CachePath $script:cache
     }
-    $script:version = '{0}.{1}.{2}' -f (Get-Random -Minimum 1 -Maximum 9), (Get-Random -Minimum 0 -Maximum 9), (Get-Random -Minimum 0 -Maximum 9)
+    function Get-CleanSummary {
+        $script:analyzerSummaryLine -f 0, $script:version, 1, 0
+    }
+    $script:version = '{0}.{1}.{2}' -f (Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)
 }
 
 Describe 'Get-ScriptAnalyzerReport' {
     BeforeEach {
         Mock Import-Module { }
-        $script:root = "C:\w\$(Get-RandomWord)"
-        $script:name = "$(Get-RandomWord).ps1"
+        $script:root = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:name = "$(Get-LowercaseToken)$($script:AnalyzedExtensions[0])"
         $script:file = Join-Path $script:root $script:name
-        $script:settings = "C:\w\$(Get-RandomWord).psd1"
-        $script:cache = "C:\w\cache\$(Get-RandomWord).json"
-        $script:files = @{ $script:file = Get-RandomWord; $script:settings = Get-RandomWord }
-        $script:line = Get-Random -Minimum 1 -Maximum 500
-        $script:rule = Get-RandomWord
-        $script:message = Get-RandomWord
+        $script:settings = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:cache = Join-Path (Join-Path $TestDrive (Get-LowercaseToken)) (Get-LowercaseToken)
+        $script:files = @{ $script:file = Get-LowercaseToken; $script:settings = Get-LowercaseToken }
+        $script:line = Get-GeneratedNumber
+        $script:rule = Get-LowercaseToken
+        $script:message = Get-LowercaseToken
         $script:finding = [pscustomobject]@{ Line = $script:line; RuleName = $script:rule; Message = $script:message }
         Mock Get-GateItemPath { $Path }
         Mock Get-GateTreeFile { @($script:files.Keys | Where-Object { $_.StartsWith("$Root\", [StringComparison]::Ordinal) }) }
@@ -38,13 +39,13 @@ Describe 'Get-ScriptAnalyzerReport' {
         Mock Invoke-ScriptAnalyzer { $script:finding }
         $report = Get-Report
         $report.ExitCode | Should -Be 1
-        $report.Lines[0] | Should -Be "$($script:name):$($script:line) $($script:rule) $($script:message)"
+        $report.Lines[0] | Should -Be ($script:analyzerFindingLine -f $script:name, $script:line, $script:rule, $script:message)
     }
     It 'control: no finding gives exit code 0 and the count line only' {
         Mock Invoke-ScriptAnalyzer { }
         $report = Get-Report
         $report.ExitCode | Should -Be 0
-        $report.Lines | Should -Be @("0 finding(s) from PSScriptAnalyzer $script:version; analyzed 1 file(s), carried 0 on unchanged content")
+        $report.Lines | Should -Be @(Get-CleanSummary)
     }
     It 'must-carry: a file whose content is unchanged is not analyzed again' {
         Mock Invoke-ScriptAnalyzer { }
@@ -56,7 +57,7 @@ Describe 'Get-ScriptAnalyzerReport' {
         Mock Invoke-ScriptAnalyzer { $script:finding }
         $null = Get-Report
         $report = Get-Report
-        $report.ExitCode, $report.Lines[0] | Should -Be @(1, "$($script:name):$($script:line) $($script:rule) $($script:message)")
+        $report.ExitCode, $report.Lines[0] | Should -Be @(1, ($script:analyzerFindingLine -f $script:name, $script:line, $script:rule, $script:message))
     }
     It 'must-save: the cache lands at its path through a staging file beside it' {
         Mock Invoke-ScriptAnalyzer { }
@@ -66,26 +67,24 @@ Describe 'Get-ScriptAnalyzerReport' {
     It 'must-rerun: a file whose content changed is analyzed again' {
         Mock Invoke-ScriptAnalyzer { }
         $null = Get-Report
-        $script:files[$script:file] = Get-RandomWord
-        $null = Get-Report
-        Should -Invoke Invoke-ScriptAnalyzer -Times 2 -Exactly
+        $script:files[$script:file] = Get-LowercaseToken
+        (Get-Report).Lines[-1] | Should -Be (Get-CleanSummary)
     }
     It 'must-rerun: a changed settings file analyzes every file again' {
         Mock Invoke-ScriptAnalyzer { }
         $null = Get-Report
-        $script:files[$script:settings] = Get-RandomWord
-        $null = Get-Report
-        Should -Invoke Invoke-ScriptAnalyzer -Times 2 -Exactly
+        $script:files[$script:settings] = Get-LowercaseToken
+        (Get-Report).Lines[-1] | Should -Be (Get-CleanSummary)
     }
     It 'control: a cache that is not JSON is read as empty, so every file is analyzed' {
         Mock Invoke-ScriptAnalyzer { }
-        $script:files[$script:cache] = "{$(Get-RandomWord)"
-        (Get-Report).Lines[-1] | Should -Be "0 finding(s) from PSScriptAnalyzer $script:version; analyzed 1 file(s), carried 0 on unchanged content"
+        $script:files[$script:cache] = "{$(Get-LowercaseToken)"
+        (Get-Report).Lines[-1] | Should -Be (Get-CleanSummary)
     }
     It 'control: a file of another extension is never analyzed' {
         Mock Invoke-ScriptAnalyzer { }
-        $other = Join-Path $script:root "$(Get-RandomWord).txt"
-        $script:files[$other] = Get-RandomWord
+        $other = Join-Path $script:root "$(Get-LowercaseToken).$(Get-LowercaseToken)"
+        $script:files[$other] = Get-LowercaseToken
         $null = Get-Report
         Should -Invoke Invoke-ScriptAnalyzer -Times 0 -Exactly -ParameterFilter { $Path -eq $other }
     }

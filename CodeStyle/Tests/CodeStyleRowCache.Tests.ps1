@@ -3,75 +3,84 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RowCache.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     $script:files = @{}
     Mock Read-GateFileText {
-        if (-not $script:files.ContainsKey($Path)) { throw [IO.FileNotFoundException]::new("Could not find file '$Path'.") }
+        if (-not $script:files.ContainsKey($Path)) { throw [IO.FileNotFoundException]::new() }
         $script:files[$Path]
     }
     Mock Write-GateFileText { $script:files[$Path] = $Text }
     Mock New-GateDirectory { }
-    function Get-RandomWord { [guid]::NewGuid().ToString('N') }
+    function Get-CachePath { Join-Path $TestDrive (Get-LowercaseToken) }
     function Get-ChangedCacheKey([hashtable]$Change = @{}) {
-        $parts = @{ CodeDigest = 'code'; Rule = @(2, 1); Area = 'prod'; RelPath = 'Repo\a.cs'; TextDigest = 'text'; RepoDigest = 'repo' }
+        $parts = $script:parts.Clone()
         foreach ($name in $Change.Keys) { $parts[$name] = $Change[$name] }
         Get-RowCacheKey @parts
     }
 }
 
 Describe 'the code-style catalog row cache' {
+    BeforeEach {
+        $script:parts = @{
+            CodeDigest = Get-LowercaseToken
+            Rule       = @((Get-GeneratedNumber), (Get-GeneratedNumber))
+            Area       = Get-LowercaseToken
+            RelPath    = Get-LowercaseToken
+            TextDigest = Get-LowercaseToken
+            RepoDigest = Get-LowercaseToken
+        }
+    }
     It 'must-hit: a cache saved then read gives back each key''s rows' {
-        $path = "C:\w\$(Get-RandomWord).json"
-        $row = [pscustomobject]@{ Repo = 'Repo'; Path = 'Repo\a.cs'; Line = 3; Area = 'prod'; Rule = 2; Category = Get-RandomWord; Disposition = 'fix'; Snippet = '' }
-        Save-RowCache -Path $path -Cache @{ key = @($row) }
+        $path = Get-CachePath
+        $key = Get-LowercaseToken
+        $row = [pscustomobject]@{ Repo = Get-UppercaseToken; Path = Get-LowercaseToken; Line = Get-GeneratedNumber; Area = Get-LowercaseToken
+            Rule = Get-GeneratedNumber; Category = Get-LowercaseToken; Disposition = Get-LowercaseToken; Snippet = Get-LowercaseToken }
+        Save-RowCache -Path $path -Cache @{ $key = @($row) }
         $read = Read-RowCache -Path $path
-        ($read['key'][0].Category, $read['key'][0].Line) | Should -Be @($row.Category, 3)
+        ($read[$key][0].Category, $read[$key][0].Line) | Should -Be @($row.Category, $row.Line)
     }
     It 'control: a missing cache reads as empty, so every file is scanned' {
-        (Read-RowCache -Path "C:\w\$(Get-RandomWord).json").Count | Should -Be 0
+        (Read-RowCache -Path (Get-CachePath)).Count | Should -Be 0
     }
     It 'control: an unreadable cache reads as empty' {
-        $path = "C:\w\$(Get-RandomWord).json"
-        $script:files[$path] = Get-RandomWord
+        $path = Get-CachePath
+        $script:files[$path] = Get-LowercaseToken
         (Read-RowCache -Path $path).Count | Should -Be 0
     }
     It 'control: a cache that cannot be written is left unwritten, and the scan goes on' {
-        Mock Write-GateFileText { throw [UnauthorizedAccessException]::new('denied') }
-        { Save-RowCache -Path "C:\w\$(Get-RandomWord).json" -Cache @{ key = @() } } | Should -Not -Throw
+        Mock Write-GateFileText { throw [UnauthorizedAccessException]::new() }
+        { Save-RowCache -Path (Get-CachePath) -Cache @{ (Get-LowercaseToken) = @() } } | Should -Not -Throw
     }
     It 'must-miss: a change to the catalog code gives another key' {
-        $Change = @{ CodeDigest = 'other' }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ CodeDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the rule set gives another key' {
-        $Change = @{ Rule = @(1) }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ Rule = @($script:parts.Rule[0]) } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the area gives another key' {
-        $Change = @{ Area = 'test-unit' }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ Area = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the path gives another key' {
-        $Change = @{ RelPath = 'Repo\b.cs' }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ RelPath = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the file''s text gives another key' {
-        $Change = @{ TextDigest = 'other' }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ TextDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to any file of the repo gives another key' {
-        $Change = @{ RepoDigest = 'other' }
-        Get-ChangedCacheKey -Change $Change | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ RepoDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'control: the same rules in another order give the same key' {
-        Get-ChangedCacheKey -Change @{ Rule = @(1, 2) } | Should -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ Rule = @($script:parts.Rule[1], $script:parts.Rule[0]) } | Should -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: an edit to any file of the repo changes its digest' {
-        Get-RepoScanDigest -Entries @{ 'Repo\a.cs' = '10:1' } | Should -Not -Be (Get-RepoScanDigest -Entries @{ 'Repo\a.cs' = '10:2' })
+        $relPath = Get-LowercaseToken
+        Get-RepoScanDigest -Entries @{ $relPath = Get-LowercaseToken } | Should -Not -Be (Get-RepoScanDigest -Entries @{ $relPath = Get-LowercaseToken })
     }
     It 'must-miss: an edit to any catalog code file changes the code digest' {
-        $script:files['C:\w\a.ps1'] = Get-RandomWord
-        $before = Get-CatalogCodeDigest -Path @('C:\w\a.ps1')
-        $script:files['C:\w\a.ps1'] = Get-RandomWord
-        Get-CatalogCodeDigest -Path @('C:\w\a.ps1') | Should -Not -Be $before
+        $path = Get-CachePath
+        $script:files[$path] = Get-LowercaseToken
+        $before = Get-CatalogCodeDigest -Path @($path)
+        $script:files[$path] = Get-LowercaseToken
+        Get-CatalogCodeDigest -Path @($path) | Should -Not -Be $before
     }
 }

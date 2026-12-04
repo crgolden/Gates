@@ -10,174 +10,227 @@ BeforeAll {
     . (Join-Path $gates 'GateSettings.ps1')
     . (Join-Path $gates 'GateRun.ps1')
     . (Join-Path $gates 'GateCatalog.ps1')
-    Mock Get-GateChildFile { throw 'Get-GateChildFile is an adapter, which a unit test replaces' }
-    Mock Get-GateFileHash { throw 'Get-GateFileHash is an adapter, which a unit test replaces' }
-    Mock Get-GateRepoFile { throw 'Get-GateRepoFile is an adapter, which a unit test replaces' }
-    Mock New-GateDirectory { throw 'New-GateDirectory is an adapter, which a unit test replaces' }
-    Mock Read-GateCsv { throw 'Read-GateCsv is an adapter, which a unit test replaces' }
-    Mock Remove-GateFile { throw 'Remove-GateFile is an adapter, which a unit test replaces' }
-    Mock Write-GateFileLine { throw 'Write-GateFileLine is an adapter, which a unit test replaces' }
+    . (Join-Path $gates 'Testing\Generated.ps1')
+    Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
+    Mock Get-GateFileHash { throw [InvalidOperationException]::new() }
+    Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
+    Mock Read-GateCsv { throw [InvalidOperationException]::new() }
+    Mock Remove-GateFile { throw [InvalidOperationException]::new() }
+    Mock Write-GateFileLine { throw [InvalidOperationException]::new() }
 
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-SourceFile([string]$Folder = (Get-Name)) { "$Folder/$(Get-Word)$($script:csharpSourceExtension)" }
+    function Get-FolderPattern([string]$Folder) { "$Folder/$($script:gateEveryInput)" }
+    function Get-Exclusion([string]$Folder) { "$($script:gateInputExcludeMark)$(Get-FolderPattern -Folder $Folder)" }
+    function Get-DeadInputMessage([string]$Step, [string[]]$Patterns) {
+        [Management.Automation.WildcardPattern]::Escape(($script:gateDeadInputFormat -f $Step, ($Patterns -join $script:gateDeadInputJoin)))
+    }
     function Get-GateScriptFingerprint([string]$Name, [string]$Text) {
         $script:gateScriptText = $Text
-        $manifest = [ordered]@{ 'App/Widget.cs' = 'a'; 'gate.ps1' = $Text }
+        $manifest = [ordered]@{ $script:scriptSource = $script:scriptSourceHash; $script:gateScriptName = $Text }
         Get-StepFingerprint -Name $Name -manifest $manifest -tools @{}
     }
 }
 
 Describe 'Test-StepInputMatch' {
+    BeforeAll {
+        $script:testFolder = Get-Name
+        $script:source = Get-SourceFile
+        $script:test = Get-SourceFile -Folder $script:testFolder
+    }
     It 'includes a file a pattern matches' {
-        Test-StepInputMatch -file 'App/Widget.cs' -patterns @('*') | Should -BeTrue
+        Test-StepInputMatch -file $script:source -patterns @($script:gateEveryInput) | Should -BeTrue
     }
     It 'leaves out a file an exclusion matches' {
-        Test-StepInputMatch -file 'App.Tests.Unit/WidgetTests.cs' -patterns @('*', '!App.Tests.Unit/*') | Should -BeFalse
+        Test-StepInputMatch -file $script:test -patterns @($script:gateEveryInput, (Get-Exclusion -Folder $script:testFolder)) | Should -BeFalse
     }
     It 'leaves it out whatever order the exclusion is declared in' {
-        Test-StepInputMatch -file 'App.Tests.Unit/WidgetTests.cs' -patterns @('!App.Tests.Unit/*', '*') | Should -BeFalse
+        Test-StepInputMatch -file $script:test -patterns @((Get-Exclusion -Folder $script:testFolder), $script:gateEveryInput) | Should -BeFalse
     }
     It 'control: keeps a file no exclusion matches' {
-        Test-StepInputMatch -file 'App/Widget.cs' -patterns @('*', '!App.Tests.Unit/*') | Should -BeTrue
+        Test-StepInputMatch -file $script:source -patterns @($script:gateEveryInput, (Get-Exclusion -Folder $script:testFolder)) | Should -BeTrue
     }
     It 'includes nothing from exclusions alone' {
-        Test-StepInputMatch -file 'App/Widget.cs' -patterns @('!App.Tests.Unit/*') | Should -BeFalse
+        Test-StepInputMatch -file $script:source -patterns @(Get-Exclusion -Folder $script:testFolder) | Should -BeFalse
     }
 }
 
 Describe 'The catalogs'' inputs' {
-    It 'must-skip: a markdown edit owes neither catalog, since neither scans markdown' {
-        $markdown = "$([guid]::NewGuid().ToString('N'))/$([guid]::NewGuid().ToString('N')).md"
+    It 'must-skip: an extension neither catalog scans owes neither catalog' {
+        $file = "$(Get-Name)/$(Get-Word).$(Get-Word)"
         foreach ($catalog in $script:gateCatalogSteps) {
-            Test-StepInputMatch -file $markdown -patterns (Get-StepInputPattern -Name $catalog) | Should -BeFalse
+            Test-StepInputMatch -file $file -patterns (Get-StepInputPattern -Name $catalog) | Should -BeFalse -Because $catalog
         }
     }
     It 'control: a code edit owes both catalogs' {
-        $code = "$([guid]::NewGuid().ToString('N'))/$([guid]::NewGuid().ToString('N')).py"
+        $code = "$(Get-Name)/$(Get-Word)$($script:pythonModuleExtension)"
         foreach ($catalog in $script:gateCatalogSteps) {
-            Test-StepInputMatch -file $code -patterns (Get-StepInputPattern -Name $catalog) | Should -BeTrue
+            Test-StepInputMatch -file $code -patterns (Get-StepInputPattern -Name $catalog) | Should -BeTrue -Because $catalog
         }
     }
     It 'must-agree: a file owes a catalog exactly when that catalog''s own file selection scans it' {
-        $names = @('a.cs', 'b.py', 'c.ps1', 'd.razor', 'e.css', 'f.astro', 'g.md', 'h.txt', 'i.json', 'j.yml', 'k.sql')
+        $extensions = @($script:gateCatalogSteps | ForEach-Object { Get-CatalogScanExtension -Catalog $_ }) + ".$(Get-Word)"
+        $folder = Get-Name
         foreach ($catalog in $script:gateCatalogSteps) {
-            foreach ($name in $names) {
-                $file = [IO.FileInfo]::new((Join-Path $TestDrive $name))
-                $scanned = Test-CatalogScanFile -File $file -Catalog $catalog
-                Test-StepInputMatch -file "src/$name" -patterns (Get-StepInputPattern -Name $catalog) | Should -Be $scanned -Because "$catalog and $name"
+            foreach ($extension in @($extensions | Sort-Object -Unique)) {
+                $name = "$(Get-Word)$extension"
+                $scanned = Test-CatalogScanFile -File ([IO.FileInfo]::new((Join-Path $TestDrive $name))) -Catalog $catalog
+                Test-StepInputMatch -file "$folder/$name" -patterns (Get-StepInputPattern -Name $catalog) | Should -Be $scanned -Because "$catalog $name"
             }
         }
     }
     It 'must-owe: a project file owes the code-style catalog, whose rule 2 reads every .csproj' {
-        Test-StepInputMatch -file 'App/App.csproj' -patterns (Get-StepInputPattern -Name 'Code-style catalog') | Should -BeTrue
+        $project = "$(Get-Name)/$(Get-Name)$((Get-ProjectFileFilter).TrimStart($script:gateEveryInput))"
+        Test-StepInputMatch -file $project -patterns (Get-StepInputPattern -Name $script:gateCodeStyleCatalogStep) | Should -BeTrue
     }
     It 'must-owe: every file a catalog dot-sources or reads is one of its tool files, rule files included' {
-        $tools = "C:\w\$([guid]::NewGuid().ToString('N'))"
-        $rule = "Rule$([guid]::NewGuid().ToString('N')).ps1"
-        $data = "data-$([guid]::NewGuid().ToString('N')).json"
-        $catalog = Join-Path $tools 'Catalog\Get-Catalog.ps1'
+        $tools = Join-Path $TestDrive (Get-Word)
+        $catalogFolder = Get-Name
+        $ruleFolder = Get-Name
+        $rule = "$(Get-Name)$($script:powerShellScriptExtension)"
+        $data = "$(Get-Word).$(Get-Word)"
+        $catalog = Join-Path (Join-Path $tools $catalogFolder) "$(Get-Name)$($script:powerShellScriptExtension)"
         $script:toolTexts = @{
-            $catalog = ". `"`$PSScriptRoot\Rules\$rule`"`n`$ids = Get-Content -LiteralPath (Join-Path `$PSScriptRoot '$data') -Raw"
-            (Join-Path $tools "Catalog\Rules\$rule") = '$x = 1'
-            (Join-Path $tools "Catalog\$data") = '{}'
+            $catalog = @"
+. "$($script:scriptRootVariable)\$ruleFolder\$rule"
+`$$(Get-Word) = Get-Content -LiteralPath ($($script:joinPathCommand) $($script:scriptRootVariable) '$data') -Raw
+"@
+            (Join-Path (Join-Path (Join-Path $tools $catalogFolder) $ruleFolder) $rule) = "`$$(Get-Word) = $(Get-GeneratedNumber)"
+            (Join-Path (Join-Path $tools $catalogFolder) $data) = Get-Word
         }
         Mock Read-GateFileText { $script:toolTexts[$Path] }
         Mock Test-GateFile { $script:toolTexts.ContainsKey($Path) }
         $files = Get-ScriptLibraryFile -script $catalog -libraryRoot $tools
-        $files | Should -Contain "Catalog/Rules/$rule"
-        $files | Should -Contain "Catalog/$data"
+        $files | Should -Contain "$catalogFolder/$ruleFolder/$rule"
+        $files | Should -Contain "$catalogFolder/$data"
     }
 }
 
 Describe 'Get-StepFingerprint with an exclusion' {
     BeforeEach {
-        $script:gateStepInputs = @{ 'E2E tests' = @('*', '!App.Tests.Unit/*') }
+        $script:step = Get-Name
+        $script:testFolder = Get-Name
+        $script:sourceFile = Get-SourceFile
+        $script:testFile = Get-SourceFile -Folder $script:testFolder
+        $script:sourceHash = Get-Word
+        $script:testHash = Get-Word
+        $script:gateStepInputs = @{ $script:step = @($script:gateEveryInput, (Get-Exclusion -Folder $script:testFolder)) }
         $script:gateCatalogToolFiles = @{}
-        $before = [ordered]@{ 'App/Widget.cs' = 'a'; 'App.Tests.Unit/WidgetTests.cs' = 'b' }
-        $script:fingerprint = Get-StepFingerprint -Name 'E2E tests' -manifest $before -tools @{}
+        $before = [ordered]@{ $script:sourceFile = $script:sourceHash; $script:testFile = $script:testHash }
+        $script:fingerprint = Get-StepFingerprint -Name $script:step -manifest $before -tools @{}
     }
 
     It 'stays the same when only an excluded file changes' {
-        $after = [ordered]@{ 'App/Widget.cs' = 'a'; 'App.Tests.Unit/WidgetTests.cs' = 'changed' }
-        Get-StepFingerprint -Name 'E2E tests' -manifest $after -tools @{} | Should -Be $script:fingerprint
+        $after = [ordered]@{ $script:sourceFile = $script:sourceHash; $script:testFile = (Get-Word) }
+        Get-StepFingerprint -Name $script:step -manifest $after -tools @{} | Should -Be $script:fingerprint
     }
     It 'control: changes when an included file changes' {
-        $after = [ordered]@{ 'App/Widget.cs' = 'changed'; 'App.Tests.Unit/WidgetTests.cs' = 'b' }
-        Get-StepFingerprint -Name 'E2E tests' -manifest $after -tools @{} | Should -Not -Be $script:fingerprint
+        $after = [ordered]@{ $script:sourceFile = (Get-Word); $script:testFile = $script:testHash }
+        Get-StepFingerprint -Name $script:step -manifest $after -tools @{} | Should -Not -Be $script:fingerprint
     }
 }
 
 Describe 'Get-StepFingerprint of gate.ps1, step by step' {
     BeforeEach {
-        $script:gateRepoPath = 'C:\w\App'
+        $script:gateRepoPath = Join-Path $TestDrive (Get-Name)
+        $script:scriptSource = Get-SourceFile
+        $script:scriptSourceHash = Get-Word
         $script:gateStepBlockHashes = @{}
         Mock Test-GateFile { $true }
         Mock Read-GateFileText { $script:gateScriptText }
         $script:gateCatalogToolFiles = @{}
-        $script:gateStepInputs = @{ 'Unit tests' = @('*'); 'End Sonar' = @('*') }
-        $script:prelude = "`$unit = 'Unit tests'`n"
-        $script:unitBlock = "Invoke-GateStep -Name `$unit -Body { dotnet test }`n"
-        $script:sonarBlock = "Invoke-GateStep -Name 'End Sonar' -Needs @(`$unit) -Body { dotnet-sonarscanner end }`n"
+        $script:unitStep = Get-Name
+        $script:sonarStep = Get-Name
+        $script:gateStepInputs = @{ $script:unitStep = @($script:gateEveryInput); $script:sonarStep = @($script:gateEveryInput) }
+        $variable = Get-Word
+        $needs = Get-Name
+        $script:prelude = @"
+`$$variable = '$($script:unitStep)'
+
+"@
+        $script:unitBlock = @"
+$($script:gateStepCommand) -$($script:gateStepNameParameter) `$$variable -Body { $(Get-Word) $(Get-Word) }
+
+"@
+        $script:sonarBlock = @"
+$($script:gateStepCommand) -$($script:gateStepNameParameter) '$($script:sonarStep)' -$needs @(`$$variable) -Body { $(Get-Word) $(Get-Word) }
+
+"@
+        $script:sonarEdited = $script:sonarBlock.Replace("@(`$$variable)", '@()')
     }
     AfterEach { $script:gateRepoPath = $null }
 
     It 'must-resolve: a step named by a variable the script assigns and a step named by a literal are both found' {
-        $ast = [Management.Automation.Language.Parser]::ParseInput($prelude + $unitBlock + $sonarBlock, [ref]$null, [ref]$null)
-        @(Get-GateStepCall -Ast $ast | ForEach-Object Name) | Should -Be @('Unit tests', 'End Sonar')
+        $ast = [Management.Automation.Language.Parser]::ParseInput($script:prelude + $script:unitBlock + $script:sonarBlock, [ref]$null, [ref]$null)
+        @(Get-GateStepCall -Ast $ast | ForEach-Object Name) | Should -Be @($script:unitStep, $script:sonarStep)
     }
     It 'must-swap: gate.ps1''s hash in a step''s fingerprint is that step''s own block hash, not the file''s' {
-        $script:gateScriptText = $prelude + $unitBlock + $sonarBlock
-        $fileHash = [guid]::NewGuid().ToString('N')
-        Get-ManifestEntryHash -Name 'Unit tests' -File 'gate.ps1' -Hash $fileHash | Should -Not -Be $fileHash
+        $script:gateScriptText = $script:prelude + $script:unitBlock + $script:sonarBlock
+        $fileHash = Get-Word
+        Get-ManifestEntryHash -Name $script:unitStep -File $script:gateScriptName -Hash $fileHash | Should -Not -Be $fileHash
     }
     It 'must-carry: an edit inside only Sonar''s block leaves the unit tier''s fingerprint unchanged' {
-        $before = Get-GateScriptFingerprint -Name 'Unit tests' -Text ($prelude + $unitBlock + $sonarBlock)
-        $after = Get-GateScriptFingerprint -Name 'Unit tests' -Text ($prelude + $unitBlock + $sonarBlock.Replace('@($unit)', '@()'))
+        $before = Get-GateScriptFingerprint -Name $script:unitStep -Text ($script:prelude + $script:unitBlock + $script:sonarBlock)
+        $after = Get-GateScriptFingerprint -Name $script:unitStep -Text ($script:prelude + $script:unitBlock + $script:sonarEdited)
         $after | Should -Be $before
     }
     It 'control: the same edit changes Sonar''s own fingerprint' {
-        $before = Get-GateScriptFingerprint -Name 'End Sonar' -Text ($prelude + $unitBlock + $sonarBlock)
-        $after = Get-GateScriptFingerprint -Name 'End Sonar' -Text ($prelude + $unitBlock + $sonarBlock.Replace('@($unit)', '@()'))
+        $before = Get-GateScriptFingerprint -Name $script:sonarStep -Text ($script:prelude + $script:unitBlock + $script:sonarBlock)
+        $after = Get-GateScriptFingerprint -Name $script:sonarStep -Text ($script:prelude + $script:unitBlock + $script:sonarEdited)
         $after | Should -Not -Be $before
     }
     It 'must-owe: an edit outside every step block changes every step''s fingerprint' {
-        $before = Get-GateScriptFingerprint -Name 'Unit tests' -Text ($prelude + $unitBlock + $sonarBlock)
-        $after = Get-GateScriptFingerprint -Name 'Unit tests' -Text ($prelude + "`$timeout = 5`n" + $unitBlock + $sonarBlock)
+        $before = Get-GateScriptFingerprint -Name $script:unitStep -Text ($script:prelude + $script:unitBlock + $script:sonarBlock)
+        $after = Get-GateScriptFingerprint -Name $script:unitStep -Text ($script:prelude + "`$$(Get-Word) = $(Get-GeneratedNumber)" + [Environment]::NewLine + $script:unitBlock + $script:sonarBlock)
         $after | Should -Not -Be $before
     }
     It 'must-owe: a step whose name cannot be resolved keeps the whole file in its fingerprint' {
-        $script:gateStepInputs['Unresolved'] = @('*')
-        $odd = "Invoke-GateStep -Name `"step `$(Get-Date)`" -Body { }`n"
-        $before = Get-GateScriptFingerprint -Name 'Unresolved' -Text ($prelude + $unitBlock + $odd + $sonarBlock)
-        $after = Get-GateScriptFingerprint -Name 'Unresolved' -Text ($prelude + $unitBlock + $odd + $sonarBlock.Replace('@($unit)', '@()'))
+        $unresolved = Get-Name
+        $script:gateStepInputs[$unresolved] = @($script:gateEveryInput)
+        $odd = @"
+$($script:gateStepCommand) -$($script:gateStepNameParameter) "$unresolved `$($(Get-Name))" -Body { }
+
+"@
+        $before = Get-GateScriptFingerprint -Name $unresolved -Text ($script:prelude + $script:unitBlock + $odd + $script:sonarBlock)
+        $after = Get-GateScriptFingerprint -Name $unresolved -Text ($script:prelude + $script:unitBlock + $odd + $script:sonarEdited)
         $after | Should -Not -Be $before
     }
 }
 
 Describe 'Get-StepFingerprint with a dead pattern' {
     BeforeEach {
-        Mock Stop-GateRun { throw "STOP $Detail" }
+        Mock Stop-GateRun { throw $Detail }
         $script:gateCatalogToolFiles = @{}
-        $script:manifest = [ordered]@{ 'App/Widget.cs' = 'a'; 'App.Tests.Unit/WidgetTests.cs' = 'b' }
+        $script:step = Get-Name
+        $script:sourceFolder = Get-Name
+        $script:testFolder = Get-Name
+        $script:manifest = [ordered]@{ (Get-SourceFile -Folder $script:sourceFolder) = (Get-Word); (Get-SourceFile -Folder $script:testFolder) = (Get-Word) }
     }
+    AfterEach { $script:gateStepInputs = @{} }
 
     It 'accepts an exclusion that matches a fingerprinted file' {
-        $script:gateStepInputs = @{ 'E2E tests' = @('*', '!App.Tests.Unit/*') }
-        { Get-StepFingerprint -Name 'E2E tests' -manifest $manifest -tools @{} } | Should -Not -Throw
+        $script:gateStepInputs = @{ $script:step = @($script:gateEveryInput, (Get-Exclusion -Folder $script:testFolder)) }
+        { Get-StepFingerprint -Name $script:step -manifest $script:manifest -tools @{} } | Should -Not -Throw
     }
     It 'stops the gate on an exclusion that matches no file, as on any dead pattern' {
-        $script:gateStepInputs = @{ 'E2E tests' = @('*', '!App.Tests.Gone/*') }
-        { Get-StepFingerprint -Name 'E2E tests' -manifest $manifest -tools @{} } | Should -Throw '*!App.Tests.Gone/**matches no file*'
+        $dead = Get-Exclusion -Folder (Get-Name)
+        $script:gateStepInputs = @{ $script:step = @($script:gateEveryInput, $dead) }
+        { Get-StepFingerprint -Name $script:step -manifest $script:manifest -tools @{} } | Should -Throw (Get-DeadInputMessage -Step $script:step -Patterns $dead)
     }
-    It 'must-block: a declared pattern that matches no file stops the gate' {
-        Register-StepInput 'Unit tests' @('App/*', '*Test-*Pester.ps1')
-        try { { Get-StepFingerprint -Name 'Unit tests' -manifest $manifest -tools @{} } | Should -Throw "*'Unit tests' input '``*Test-``*Pester.ps1' matches no file*" }
-        finally { $script:gateStepInputs = @{} }
+    It 'must-block: a declared pattern that matches no file beside one that matches stops the gate' {
+        $dead = Get-FolderPattern -Folder (Get-Name)
+        Register-StepInput $script:step @((Get-FolderPattern -Folder $script:sourceFolder), $dead)
+        { Get-StepFingerprint -Name $script:step -manifest $script:manifest -tools @{} } | Should -Throw (Get-DeadInputMessage -Step $script:step -Patterns $dead)
     }
     It 'stops the gate on an input pattern that matches no file and names the step' {
-        $script:gateStepInputs = @{ 'Unit tests' = @('absent/*') }
-        { Get-StepFingerprint -Name 'Unit tests' -manifest $manifest -tools @{} } | Should -Throw "*'Unit tests' input 'absent/``*' matches no file*"
+        $dead = Get-FolderPattern -Folder (Get-Name)
+        $script:gateStepInputs = @{ $script:step = @($dead) }
+        { Get-StepFingerprint -Name $script:step -manifest $script:manifest -tools @{} } | Should -Throw (Get-DeadInputMessage -Step $script:step -Patterns $dead)
     }
     It 'control: a catalog whose derived scan scope names a language the repo lacks fingerprints without stopping' {
         $script:gateStepInputs = @{}
-        { Get-StepFingerprint -Name 'Comment catalog' -manifest $manifest -tools @{} } | Should -Not -Throw
+        { Get-StepFingerprint -Name $script:gateCommentCatalogStep -manifest $script:manifest -tools @{} } | Should -Not -Throw
     }
 }

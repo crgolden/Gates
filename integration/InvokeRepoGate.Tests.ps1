@@ -1,56 +1,73 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
 BeforeAll {
-    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
-    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
-    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
-    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
-    $script:libraryScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommon.ps1'
-    $script:repoName = "App$((New-Guid).ToString('N').Substring(0, 8))"
-    $script:stepName = "Wiring step $((New-Guid).ToString('N').Substring(0, 8))"
-    $script:repo = Join-Path (Join-Path $TestDrive 'workspace') $script:repoName
-    $script:origin = Join-Path $TestDrive 'origin.git'
-    $script:state = Join-Path $TestDrive 'state'
-    $script:fleet = Join-Path $TestDrive 'fleet.json'
-    $script:machineEnvironment = Join-Path $TestDrive 'environment'
+    $library = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $library 'GateOutput.ps1')
+    . (Join-Path $library 'GateProcessIO.ps1')
+    . (Join-Path $library 'GateCommand.ps1')
+    . (Join-Path $library 'GateFileIO.ps1')
+    . (Join-Path $library 'GateScratch.ps1')
+    . (Join-Path $library 'GateRecord.ps1')
+    . (Join-Path $library 'GateRun.ps1')
+    . (Join-Path $library 'GateCarry.ps1')
+    . (Join-Path $library 'GatePesterSuites.ps1')
+    . (Join-Path $library 'GateManifest.ps1')
+    . (Join-Path $library 'Testing\Generated.ps1')
+    function Get-Word { Get-LowercaseToken }
+    $script:libraryScript = Join-Path $library $script:gateLibraryScript
+    $script:repoName = Get-UppercaseToken
+    $script:stepName = Get-Word
+    $script:repo = Join-Path (Join-Path $TestDrive (Get-Word)) $script:repoName
+    $script:origin = Join-Path $TestDrive (Get-Word)
+    $script:state = Join-Path $TestDrive (Get-Word)
+    $script:fleet = Join-Path $TestDrive (Get-Word)
+    $script:machineEnvironment = Join-Path $TestDrive (Get-Word)
+    $script:passingScript = "$(Get-Word)$script:powerShellScriptSuffix"
     New-Item -ItemType Directory -Path $script:repo, $script:machineEnvironment | Out-Null
     function Read-GateRecord([string]$Folder, [string]$Repo) {
-        @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter "$Repo.*.last.json" | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
+        @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter ($script:gateRecordLeaf -f $Repo, '*') | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
     }
-    function Invoke-FixtureGit([string[]]$Arguments) {
-        $output = & git -c user.name=gate-wiring -c user.email=gate-wiring@example.invalid -c core.autocrlf=false -c core.fsmonitor=false @Arguments 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' ') exited $LASTEXITCODE`: $output" }
+    function Invoke-FixtureGit([scriptblock]$Command) {
+        $output = & $Command 2>&1
+        if ($LASTEXITCODE -ne 0) { throw [InvalidOperationException]::new("$output") }
     }
-    Set-Content -LiteralPath (Join-Path $script:repo 'gate.ps1') -Encoding utf8 -Value @'
+    $author, $email, $message = (Get-Word), "$(Get-Word)@$(Get-Word)", (Get-Word)
+    $run = @($script:childPowerShell) + $script:childPowerShellFileArguments + @($script:passingScript)
+    $gateScript = @'
 param([string]$Only)
-& (Join-Path (Split-Path -Parent $env:GATE_LIBRARY) 'Invoke-RepoGate.ps1') -RepoPath $PSScriptRoot -Only $Only
+& (Join-Path (Split-Path -Parent $env:GATE_LIBRARY) '{0}') -RepoPath $PSScriptRoot -Only $Only
 exit $LASTEXITCODE
-'@
-    Set-Content -LiteralPath (Join-Path $script:repo 'gate.steps.psd1') -Encoding utf8 -Value @"
+'@ -f $script:gateEntryScript
+    Set-Content -LiteralPath (Join-Path $script:repo $script:gateScriptName) -Encoding utf8 -Value $gateScript
+    Set-Content -LiteralPath (Join-Path $script:repo $script:gateManifestFile) -Encoding utf8 -Value @"
 @{
     Schema = 1
     Repo   = '$script:repoName'
     Steps  = @(
-        @{ Name = '$script:stepName'; Run = @('pwsh', '-NoProfile', '-Command', 'exit 0'); Inputs = @('*') }
+        @{ Name = '$script:stepName'; Run = @('$($run -join "', '")'); Inputs = @('$script:wholeRepoInput') }
     )
 }
 "@
-    Set-Content -LiteralPath (Join-Path $script:repo 'notes.txt') -Encoding utf8 -Value (New-Guid).Guid
-    Set-Content -LiteralPath $script:fleet -Encoding utf8 -Value (@{
-            repos       = @(@{ name = $script:repoName; visibility = 'PRIVATE'; agentGuide = "Guides$((New-Guid).ToString('N').Substring(0, 6))/$script:repoName.md" })
-            machines    = @(@{ name = "HOST$((New-Guid).ToString('N').Substring(0, 6))" })
+    Set-Content -LiteralPath (Join-Path $script:repo $script:passingScript) -Encoding utf8 -Value $null
+    Set-Content -LiteralPath (Join-Path $script:repo (Get-Word)) -Encoding utf8 -Value (Get-Word)
+    Set-Content -LiteralPath $script:fleet -Encoding utf8 -Value (ConvertTo-FixtureJson -InputObject @{
+            repos       = @(@{ name = $script:repoName; visibility = Get-UppercaseToken; agentGuide = "$(Get-Word)/$(Get-Word)" })
+            machines    = @(@{ name = Get-UppercaseToken })
             privateUrls = @()
-        } | ConvertTo-Json -Depth 4)
-    Invoke-FixtureGit -Arguments @('init', '--quiet', '--bare', '--initial-branch=main', $script:origin)
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'init', '--quiet', '--initial-branch=main')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'config', 'core.fsmonitor', 'false')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'config', 'core.autocrlf', 'false')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'add', '--all')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'commit', '--quiet', '-m', 'fixture')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'remote', 'add', 'origin', $script:origin)
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'push', '--quiet', 'origin', 'main')
-    Invoke-FixtureGit -Arguments @('-C', $script:repo, 'remote', 'set-head', 'origin', 'main')
-    Set-Content -LiteralPath (Join-Path $script:repo 'pending.txt') -Encoding utf8 -Value (New-Guid).Guid
+        })
+    $branch = Get-Word
+    Invoke-FixtureGit { git init --quiet --bare -b $branch $script:origin }
+    Invoke-FixtureGit { git -C $script:repo init --quiet -b $branch }
+    Invoke-FixtureGit { git -C $script:repo config core.fsmonitor false }
+    Invoke-FixtureGit { git -C $script:repo config core.autocrlf false }
+    Invoke-FixtureGit { git -C $script:repo config user.name $author }
+    Invoke-FixtureGit { git -C $script:repo config user.email $email }
+    Invoke-FixtureGit { git -C $script:repo add --all }
+    Invoke-FixtureGit { git -C $script:repo commit --quiet -m $message }
+    Invoke-FixtureGit { git -C $script:repo remote add origin $script:origin }
+    Invoke-FixtureGit { git -C $script:repo push --quiet origin $branch }
+    Invoke-FixtureGit { git -C $script:repo remote set-head origin $branch }
+    Set-Content -LiteralPath (Join-Path $script:repo (Get-Word)) -Encoding utf8 -Value (Get-Word)
 }
 
 AfterAll {
@@ -71,11 +88,12 @@ Describe 'A manifest repo''s gate.ps1 through the gate library' {
             GATE_RUN_KIND               = $null
         }
         $result = Use-GateVariable -Environment $environment -Body {
-            Invoke-GateCommandWithError -Command 'pwsh' -Arguments @('-NoProfile', '-File', (Join-Path $script:repo 'gate.ps1'))
+            Invoke-GateCommandWithError -Command $script:childPowerShell -Arguments ($script:childPowerShellFileArguments + @(Join-Path $script:repo $script:gateScriptName))
         }
-        $text = $result.Output -join "`n"
+        $text = $result.Output -join [Environment]::NewLine
         $records = Read-GateRecord -Folder $script:state -Repo $script:repoName
         $rows = @($records.steps | Where-Object { $_.name -eq $script:stepName })
-        @($result.ExitCode, $text.Contains('GATE: PASSED'), $records.Count, ($records.verdict -join ','), ($rows.verdict -join ',')) | Should -Be @(0, $true, 1, 'PASSED', 'PASS') -Because $text
+        $passed = $script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict
+        @($result.ExitCode, $text.Contains($passed), $records.Count, "$($records.verdict)", "$($rows.verdict)") | Should -Be @(0, $true, 1, $script:gatePassedVerdict, $script:gatePassVerdict) -Because $text
     }
 }

@@ -1,20 +1,54 @@
 $script:failures = 0
 $script:gateReportedSteps = @()
+$script:pythonSuffix = '.py'
+$script:powerShellLintSuffixes = @('.ps1', '.psd1')
+$script:pythonCommand = 'python'
+$script:ruffModule = @('-m', 'ruff')
+$script:ruffCheckArguments = @('check')
+$script:ruffFormatArguments = @('format', '--check')
+$script:ruffRuns = @(, $script:ruffCheckArguments + , $script:ruffFormatArguments)
+$script:ruffFindingLine = 'ruff {0}: {1}'
+$script:lintFindingJoin = ' | '
+$script:ruffProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's ruff steps would fail it): {0}"
+$script:analyzerProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's PSScriptAnalyzer step would fail it): {0}"
+$script:gateNoInputsProblem = "'{0}' declares no inputs"
+$script:gateVolatileUnregistered = "'{0}' is declared volatile but is not a registered step, so the step it meant would carry"
+$script:gateInputsUnregistered = "'{0}' declares inputs but is not a registered step"
+$script:gateProblemJoin = '; '
+$script:gateInputsDeclaredDetail = '{0} steps, each with its inputs'
+$script:gateNotProbedDetail = 'not probed'
+$script:gateCarriedDetail = 'passed {0} on these exact inputs'
+$script:gateFastTierReason = 'the fail-fast tier failed ({0} step(s)); fix it and run the gate again'
+$script:gateFailFastReason = 'fail-fast: an earlier step failed'
+$script:gatePrerequisiteReason = 'its prerequisite failed: {0}'
+$script:gateStepNameJoin = ', '
+$script:gateThrewLine = 'GATE: FAILED (the gate script threw: {0})'
+$script:gateNoCompleteLine = 'GATE: FAILED (the gate script ended without Complete-Gate)'
+$script:gateRunCompleted = 'the gate run completed'
+$script:gateExitOutsideLine = 'GATE: FAILED (Exit-GateRun {0} was called outside Invoke-Gate, which alone turns a run''s end into its exit code)'
+$script:probePassedLine = 'PROBE: PASSED for the one test named; no verdict was saved, so the full gate still runs the step'
+$script:probeFailedLine = 'PROBE: FAILED for the one test named; no gate record or verdict was written'
+$script:gateVerdictLine = '{0}: {1}'
+$script:gateFailedLine = 'GATE: FAILED ({0} failing step(s))'
+$script:gateStepConcurrencyVariable = 'GATE_STEP_CONCURRENCY'
+$script:cimProcessorClass = 'Win32_Processor'
+$script:cimComputerClass = 'Win32_ComputerSystem'
+$script:bytesPerGigabyte = 1GB
 
 function Assert-StepInputsDeclared {
     if ($script:gateDeclaredSteps.Count -eq 0) { return }
     $problems = [Collections.Generic.List[string]]::new()
     foreach ($step in $script:gateDeclaredSteps) {
-        if (-not $script:gateStepInputs.ContainsKey($step)) { $problems.Add("'$step' declares no inputs") }
+        if (-not $script:gateStepInputs.ContainsKey($step)) { $problems.Add(($script:gateNoInputsProblem -f $step)) }
     }
     foreach ($name in @($script:gateVolatileSteps)) {
-        if ($name -cnotin $script:gateDeclaredSteps) { $problems.Add("'$name' is declared volatile but is not a registered step, so the step it meant would carry") }
+        if ($name -cnotin $script:gateDeclaredSteps) { $problems.Add(($script:gateVolatileUnregistered -f $name)) }
     }
     foreach ($name in $script:gateStepInputs.Keys) {
-        if ($name -cnotin $script:gateDeclaredSteps) { $problems.Add("'$name' declares inputs but is not a registered step") }
+        if ($name -cnotin $script:gateDeclaredSteps) { $problems.Add(($script:gateInputsUnregistered -f $name)) }
     }
-    if ($problems.Count -gt 0) { Stop-GateRun 'Step inputs declared' ($problems -join '; ') }
-    Write-Row -Name 'Step inputs declared' -verdict 'PASS' -detail "$($script:gateDeclaredSteps.Count) steps, each with its inputs"
+    if ($problems.Count -gt 0) { Stop-GateRun $script:gateStepInputsStep ($problems -join $script:gateProblemJoin) }
+    Write-Row -Name $script:gateStepInputsStep -verdict $script:gatePassVerdict -detail ($script:gateInputsDeclaredDetail -f $script:gateDeclaredSteps.Count)
 }
 
 function Test-StepCarried([string]$name) {
@@ -23,8 +57,8 @@ function Test-StepCarried([string]$name) {
     if ($landing) { Stop-SupersededGate $landing }
     $decision = Get-StepCarryDecision $name
     $script:gateCarryDecisions[$name] = $decision
-    if ($decision.decision -cne 'carried') {
-        Publish-GateRow -Name $name -Verdict 'OWED' -Detail (Format-CarryDecision $decision)
+    if ($decision.decision -cne $script:gateCarriedDecision) {
+        Publish-GateRow -Name $name -Verdict $script:gateOwedVerdict -Detail (Format-CarryDecision $decision)
     }
     if (Test-VolatileStep $name) { return $false }
     $previous = Get-CarriedVerdict $name
@@ -32,69 +66,72 @@ function Test-StepCarried([string]$name) {
         Use-CarriedVerdict -Name $name -previous $previous
         return $true
     }
-    $script:gateCurrentStep = $name
-    $script:gateCurrentStepStartedAt = (Get-Date).ToUniversalTime().ToString('o')
-    Save-GateRun 'RUNNING'
+    Enter-GateStepInFlight $name
+    Save-GateRun $script:gateRunningVerdict
     return $false
+}
+
+function Enter-GateStepInFlight([string]$name) {
+    $script:gateCurrentStep = $name
+    $script:gateCurrentStepStartedAt = (Get-Date).ToUniversalTime().ToString($script:gateMomentFormat)
 }
 
 function Enter-AlwaysStep([string]$name) {
     if ($null -ne $script:gateProbeSteps) { return }
-    $script:gateCurrentStep = $name
-    $script:gateCurrentStepStartedAt = (Get-Date).ToUniversalTime().ToString('o')
-    Save-GateRun 'RUNNING'
+    Enter-GateStepInFlight $name
+    Save-GateRun $script:gateRunningVerdict
 }
 
 function Complete-FastTier {
     if ($script:failures -eq 0) { return }
-    Write-UnreachedStep -Reason "the fail-fast tier failed ($script:failures step(s)); fix it and run the gate again"
+    Write-UnreachedStep -Reason ($script:gateFastTierReason -f $script:failures)
     Complete-Gate
 }
 
 function Test-ProbeStepSkipped([string]$name) {
     $script:gateReportedSteps += $name
     if (Test-ProbedStep $name) {
-        $script:gateCurrentStep = $name
-        $script:gateCurrentStepStartedAt = (Get-Date).ToUniversalTime().ToString('o')
+        Enter-GateStepInFlight $name
         return $false
     }
-    Publish-GateRow -Name $name -Verdict 'SKIPPED' -Detail 'not probed'
+    Publish-GateRow -Name $name -Verdict $script:gateSkippedVerdict -Detail $script:gateNotProbedDetail
     return $true
 }
 
 function Use-CarriedVerdict([string]$name, $previous) {
     $script:gateReportedSteps += $name
-    Add-GateRunRow $name 'CARRIED' "passed $($previous.at) on these exact inputs"
-    Publish-GateRow -Name $name -Verdict 'CARRIED' -Detail "passed $($previous.at) on these exact inputs"
+    $detail = $script:gateCarriedDetail -f $previous.at
+    Add-GateRunRow $name $script:gateCarriedVerdict $detail
+    Publish-GateRow -Name $name -Verdict $script:gateCarriedVerdict -Detail $detail
 }
 
 function Get-StepConcurrency($Settings = (Get-GateSetting)) {
     $override = 0
-    if ([int]::TryParse([string]$(Get-GateVariable 'GATE_STEP_CONCURRENCY'), [ref]$override) -and $override -ge 1) { return $override }
+    if ([int]::TryParse([string]$(Get-GateVariable $script:gateStepConcurrencyVariable), [ref]$override) -and $override -ge 1) { return $override }
     $reserved = [int]$Settings.stepConcurrencyReservedCores
     $perWorker = [double]$Settings.stepConcurrencyGbPerWorker
     $cores = 0
     $memoryGb = 0
-    try { $cores = [int](@(Get-CimInstance Win32_Processor -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
-    try { $memoryGb = [Math]::Floor((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) } catch { $memoryGb = 0 }
+    try { $cores = [int](@(Get-CimInstance $script:cimProcessorClass -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
+    try { $memoryGb = [Math]::Floor((Get-CimInstance $script:cimComputerClass -ErrorAction Stop).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = 0 }
     if ($cores -lt 1) { $cores = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount / 2)) }
     $byMemory = [Math]::Max(1, [Math]::Floor(($memoryGb + 1) / $perWorker))
     return [int][Math]::Max(1, [Math]::Min($cores - $reserved, $byMemory))
 }
 
 function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings) {
-    if ($file.EndsWith('.py', [StringComparison]::OrdinalIgnoreCase)) {
-        $found = foreach ($arguments in @(, @('check') + , @('format', '--check'))) {
-            $result = Invoke-GateCommandWithError -Command 'python' -Arguments (@('-m', 'ruff') + $arguments + @($file))
-            if ($result.ExitCode -ne 0) { "ruff $($arguments -join ' '): $(($result.Output -join "`n").Trim())" }
+    if ($file.EndsWith($script:pythonSuffix, [StringComparison]::OrdinalIgnoreCase)) {
+        $found = foreach ($arguments in $script:ruffRuns) {
+            $result = Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments (@($script:ruffModule) + $arguments + @($file))
+            if ($result.ExitCode -ne 0) { $script:ruffFindingLine -f ($arguments -join ' '), ($result.Output -join "`n").Trim() }
         }
         if (-not $found) { return $null }
-        return "PROBE: FAILED (lint in the probed file; the full gate's ruff steps would fail it): $(@($found) -join ' | ')"
+        return $script:ruffProbeFailure -f (@($found) -join $script:lintFindingJoin)
     }
-    if ($file.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase) -or $file.EndsWith('.psd1', [StringComparison]::OrdinalIgnoreCase)) {
+    if (@($script:powerShellLintSuffixes | Where-Object { $file.EndsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) {
         $findings = @(Get-ProbeScriptAnalyzerFinding -file $file -version $analyzerVersion -settings $analyzerSettings)
         if (-not $findings.Count) { return $null }
-        return "PROBE: FAILED (lint in the probed file; the full gate's PSScriptAnalyzer step would fail it): $($findings -join ' | ')"
+        return $script:analyzerProbeFailure -f ($findings -join $script:lintFindingJoin)
     }
     return $null
 }
@@ -110,26 +147,26 @@ function Write-Row([string]$name, [string]$verdict, [string]$detail) {
     $elapsed = Get-StepDuration
     $seconds = if ($null -ne $elapsed) { [Math]::Round($elapsed.TotalSeconds, 1) }
     Add-GateRunRow $name $verdict $detail $seconds
-    if (($verdict -in @('PASS', 'FAIL')) -and $null -eq $script:gateProbeSteps) { Save-StepVerdict $name $verdict }
+    if (($verdict -in @($script:gatePassVerdict, $script:gateFailVerdict)) -and $null -eq $script:gateProbeSteps) { Save-StepVerdict $name $verdict }
     $script:gateUsedModules.Clear()
     $script:gateCurrentStep = $null
     $script:gateCurrentStepStartedAt = $null
-    if ($script:gateStartedAt) { Save-GateRun 'RUNNING' }
+    if ($script:gateStartedAt) { Save-GateRun $script:gateRunningVerdict }
     Publish-GateRow -Name $name -Verdict $verdict -Detail $detail -Seconds $seconds
 }
 
-function Write-UnreachedStep([string]$Reason = 'fail-fast: an earlier step failed') {
+function Write-UnreachedStep([string]$Reason = $script:gateFailFastReason) {
     if ($null -ne $script:gateProbeSteps) { return }
     foreach ($step in $script:gateDeclaredSteps) {
         if (-not ($script:gateReportedSteps | Where-Object { $_.StartsWith($step, [StringComparison]::Ordinal) })) {
-            Add-GateRunRow $step 'NOT REACHED' $Reason
-            Publish-GateRow -Name $step -Verdict 'NOT REACHED' -Detail $Reason
+            Add-GateRunRow $step $script:gateNotReachedVerdict $Reason
+            Publish-GateRow -Name $step -Verdict $script:gateNotReachedVerdict -Detail $Reason
         }
     }
 }
 
 function Get-FailedStep([string[]]$Step) {
-    $failed = @($script:gateRunRows | Where-Object { $_.verdict -in @('FAIL', 'NOT REACHED') } | ForEach-Object { [string]$_.name })
+    $failed = @($script:gateRunRows | Where-Object { $_.verdict -in @($script:gateFailVerdict, $script:gateNotReachedVerdict) } | ForEach-Object { [string]$_.name })
     @($Step | Where-Object { $failed -contains $_ })
 }
 
@@ -155,11 +192,11 @@ function Invoke-GateStep {
 }
 
 function Write-PrerequisiteUnreached([string[]]$Step, [string[]]$Failed) {
-    $reason = "its prerequisite failed: $($Failed -join ', ')"
+    $reason = $script:gatePrerequisiteReason -f ($Failed -join $script:gateStepNameJoin)
     foreach ($name in $Step) {
         $script:gateReportedSteps += $name
-        Add-GateRunRow $name 'NOT REACHED' $reason
-        Publish-GateRow -Name $name -Verdict 'NOT REACHED' -Detail $reason
+        Add-GateRunRow $name $script:gateNotReachedVerdict $reason
+        Publish-GateRow -Name $name -Verdict $script:gateNotReachedVerdict -Detail $reason
     }
 }
 
@@ -176,14 +213,14 @@ function Invoke-Gate([scriptblock]$Body) {
         . $Body | Out-String -Stream | ForEach-Object { Publish-GateLine -Text $_ }
     } catch {
         if ($script:gateCompleted) { return $script:gateExitCode }
-        if ($_.Exception.GetType().Name -eq 'GateFailure' -or $_.FullyQualifiedErrorId -eq 'GateFailure') { return 1 }
-        Publish-GateLine -Text "GATE: FAILED (the gate script threw: $($_.Exception.Message))"
+        if ($_.Exception.GetType().Name -eq $script:gateFailureId -or $_.FullyQualifiedErrorId -eq $script:gateFailureId) { return 1 }
+        Publish-GateLine -Text ($script:gateThrewLine -f $_.Exception.Message)
         return 1
     } finally {
         $script:gateInsideInvoke = $false
     }
     if ($null -eq $script:gateExitCode) {
-        Publish-GateLine -Text 'GATE: FAILED (the gate script ended without Complete-Gate)'
+        Publish-GateLine -Text $script:gateNoCompleteLine
         return 1
     }
     return $script:gateExitCode
@@ -193,16 +230,16 @@ function Exit-GateRun([int]$Code) {
     $script:gateExitCode = $Code
     if ($script:gateInsideInvoke) {
         $script:gateCompleted = $true
-        throw 'the gate run completed'
+        throw $script:gateRunCompleted
     }
-    Exit-GateFailure -Text "GATE: FAILED (Exit-GateRun $Code was called outside Invoke-Gate, which alone turns a run's end into its exit code)"
+    Exit-GateFailure -Text ($script:gateExitOutsideLine -f $Code)
 }
 
 function Stop-GateRun {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$name, [string]$detail)
     if ($PSCmdlet.ShouldProcess($name, 'Stop')) {
-        Write-Row -Name $name -verdict 'FAIL' -detail $detail
+        Write-Row -Name $name -verdict $script:gateFailVerdict -detail $detail
         $script:failures++
         if ($script:gateStepDepth -gt 0) { throw [StepStopped]::new($name) }
         Write-UnreachedStep
@@ -220,19 +257,19 @@ function Complete-Gate {
     if ($null -ne $script:gateProbeSteps) {
         Exit-GateSlot -Slot $script:gateSlot
         $script:gateSlot = $null
-        if ($script:failures -eq 0) { Publish-GateLine -Text 'PROBE: PASSED for the one test named; no verdict was saved, so the full gate still runs the step'; Exit-GateRun -Code 0 }
-        Publish-GateLine -Text 'PROBE: FAILED for the one test named; no gate record or verdict was written'
+        if ($script:failures -eq 0) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code 0 }
+        Publish-GateLine -Text $script:probeFailedLine
         Exit-GateRun -Code 1
     }
     $landing = Get-GateSupersedingLanding
     if ($landing) { Stop-SupersededGate $landing }
     $drift = Get-GateDrift
     if ($drift) { $drift.Steps | Revoke-StepVerdict }
-    $final = if ($drift) { 'DRIFTED' } elseif ($script:failures -eq 0) { 'PASSED' } else { 'FAILED' }
+    $final = if ($drift) { $script:gateDriftedVerdict } elseif ($script:failures -eq 0) { $script:gatePassedVerdict } else { $script:gateFailedVerdict }
     Save-GateRun $final
     Exit-GateSlot -Slot $script:gateSlot
     $script:gateSlot = $null
-    if ($script:failures -eq 0) { Publish-GateLine -Text 'GATE: PASSED'; Exit-GateRun -Code 0 }
-    Publish-GateLine -Text "GATE: FAILED ($script:failures failing step(s))"
+    if ($script:failures -eq 0) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code 0 }
+    Publish-GateLine -Text ($script:gateFailedLine -f $script:failures)
     Exit-GateRun -Code 1
 }

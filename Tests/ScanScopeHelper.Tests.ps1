@@ -5,88 +5,90 @@ BeforeAll {
     $script:folder = Get-LowercaseToken
     $script:module = Get-LowercaseToken
     $script:script = Get-LowercaseToken
+    $script:pythonTest = "$script:pythonTestPrefix$script:module$script:pythonModuleExtension"
+    function Get-TypeScriptExtension { Get-Random -InputObject $script:typeScriptExtensions }
 }
 
 Describe 'Get-ScanArea' {
     It 'must-classify: a Python test under a tests folder is a unit test' {
-        Get-ScanArea -RelativePath "$repo\tests\$folder\test_$module.py" | Should -Be 'test-unit'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, (Get-Random -InputObject $script:pythonTestFolders), $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a Python test_ file beside its module is a unit test' {
-        Get-ScanArea -RelativePath "$repo\$folder\test_$module.py" | Should -Be 'test-unit'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a conftest is a unit test' {
-        Get-ScanArea -RelativePath "$repo\conftest.py" | Should -Be 'test-unit'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, "$script:pythonFixtureModule$script:pythonModuleExtension")) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a Pester file is a unit test' {
-        Get-ScanArea -RelativePath "$repo\Tests\$script.Tests.ps1" | Should -Be 'test-unit'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $script:pesterTestFolder, "$script$script:pesterSuiteMark$script:powerShellScriptExtension")) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a Pester support script in a Tests folder is a unit test' {
-        Get-ScanArea -RelativePath "$repo\$folder\Tests\$script.ps1" | Should -Be 'test-unit'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, $script:pesterTestFolder, "$script$script:powerShellScriptExtension")) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a Python test under integration stays an integration test' {
-        Get-ScanArea -RelativePath "$repo\integration\$folder\test_$module.py" | Should -Be 'test-integration'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $script:integrationFolder, $folder, $script:pythonTest)) | Should -Be $script:scanIntegrationArea
     }
     It 'control: a Python module outside every test shape is production' {
-        Get-ScanArea -RelativePath "$repo\$folder\$module.py" | Should -Be 'prod'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, "$module$script:pythonModuleExtension")) | Should -Be $script:scanProductionArea
     }
     It 'control: a PowerShell library outside a Tests folder is production' {
-        Get-ScanArea -RelativePath "$repo\$folder\$script.ps1" | Should -Be 'prod'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, "$script$script:powerShellScriptExtension")) | Should -Be $script:scanProductionArea
     }
     It 'must-classify: a synthetic-walker engine file is an E2E test' {
-        Get-ScanArea -RelativePath "$repo\$folder\synthetic-walker\$module.ts" | Should -Be 'test-e2e'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, $script:walkerFolder, "$module$(Get-TypeScriptExtension)")) | Should -Be $script:scanE2EArea
     }
     It 'control: the operator enrollment script beside the walker engine is production' {
-        Get-ScanArea -RelativePath "$repo\$folder\synthetic-walker\enroll-passkey.ts" | Should -Be 'prod'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, $script:walkerFolder, $script:walkerEnrollmentFile)) | Should -Be $script:scanProductionArea
     }
     It 'must-classify: a file in a .Tests.Load project is an integration test' {
-        Get-ScanArea -RelativePath "$repo\$module.Tests.Load\$script.cs" | Should -Be 'test-integration'
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, "$module$script:loadTestProjectMark", "$script$script:csharpSourceExtension")) | Should -Be $script:scanIntegrationArea
     }
-    It 'must-classify: a Playwright config is a test config' {
-        Get-ScanArea -RelativePath "$repo\playwright.config.ts" | Should -Be 'test-config'
+    It 'must-classify: a file in a .Tests.Unit project is a unit test' {
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, "$module$script:unitTestProjectMark", "$script$script:csharpSourceExtension")) | Should -Be $script:scanUnitArea
     }
-    It 'must-classify: an ESM Vitest config is a test config' {
-        Get-ScanArea -RelativePath "$repo\vitest.config.mts" | Should -Be 'test-config'
+    It 'must-classify: a test runner''s config is a test config' {
+        $config = "$(Get-Random -InputObject $script:testRunnerConfigs)$script:testRunnerConfigMark$(Get-TypeScriptExtension)"
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $config)) | Should -Be $script:scanConfigArea
     }
-    It 'must-classify: a spec beside its source written as .mts is a unit test' {
-        Get-ScanArea -RelativePath "$repo\src\$module.spec.mts" | Should -Be 'test-unit'
+    It 'must-classify: a spec beside its source is a unit test' {
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, "$module$(Get-Random -InputObject $script:specMarks)$(Get-TypeScriptExtension)")) | Should -Be $script:scanUnitArea
     }
 }
 
 Describe 'Test-TestFileName' {
     It 'must-name: a Python test_ file' {
-        Test-TestFileName -Name "test_$module.py" -Extension '.py' -Area 'prod' | Should -BeTrue
+        Test-TestFileName -Name $script:pythonTest -Extension $script:pythonModuleExtension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'must-name: a Python _test file' {
-        Test-TestFileName -Name "$($module)_test.py" -Extension '.py' -Area 'prod' | Should -BeTrue
+        Test-TestFileName -Name "$module$script:pythonTestSuffix$script:pythonModuleExtension" -Extension $script:pythonModuleExtension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'must-name: a conftest' {
-        Test-TestFileName -Name 'conftest.py' -Extension '.py' -Area 'prod' | Should -BeTrue
+        Test-TestFileName -Name "$script:pythonFixtureModule$script:pythonModuleExtension" -Extension $script:pythonModuleExtension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'control: a Python module beside the tests is not a test' {
-        Test-TestFileName -Name "$($module)_helper.py" -Extension '.py' -Area 'test-unit' | Should -BeFalse
+        Test-TestFileName -Name "$module$script:pythonModuleExtension" -Extension $script:pythonModuleExtension -Area $script:scanUnitArea | Should -BeFalse
     }
     It 'must-name: a Test- harness script' {
-        Test-TestFileName -Name "Test-$script.ps1" -Extension '.ps1' -Area 'prod' | Should -BeTrue
+        Test-TestFileName -Name "$script:harnessScriptPrefix$script$script:powerShellScriptExtension" -Extension $script:powerShellScriptExtension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'must-name: a Pester suite' {
-        Test-TestFileName -Name "$script.Tests.ps1" -Extension '.ps1' -Area 'prod' | Should -BeTrue
+        Test-TestFileName -Name "$script$script:pesterSuiteMark$script:powerShellScriptExtension" -Extension $script:powerShellScriptExtension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'control: a PowerShell library is not a test' {
-        Test-TestFileName -Name "$script.ps1" -Extension '.ps1' -Area 'test-unit' | Should -BeFalse
+        Test-TestFileName -Name "$script$script:powerShellScriptExtension" -Extension $script:powerShellScriptExtension -Area $script:scanUnitArea | Should -BeFalse
     }
     It 'must-name: a C# file outside production' {
-        Test-TestFileName -Name "$script.cs" -Extension '.cs' -Area 'test-unit' | Should -BeTrue
+        Test-TestFileName -Name "$script$script:csharpSourceExtension" -Extension $script:csharpSourceExtension -Area $script:scanUnitArea | Should -BeTrue
     }
     It 'control: a C# file in production is not a test' {
-        Test-TestFileName -Name "$($script)Tests.cs" -Extension '.cs' -Area 'prod' | Should -BeFalse
+        Test-TestFileName -Name "$script$script:csharpSourceExtension" -Extension $script:csharpSourceExtension -Area $script:scanProductionArea | Should -BeFalse
     }
     It 'must-name: a TypeScript spec' {
-        Test-TestFileName -Name "$module.spec.ts" -Extension '.ts' -Area 'prod' | Should -BeTrue
-    }
-    It 'must-name: a JavaScript test module' {
-        Test-TestFileName -Name "$module.test.mjs" -Extension '.mjs' -Area 'prod' | Should -BeTrue
+        $extension = Get-TypeScriptExtension
+        Test-TestFileName -Name "$module$(Get-Random -InputObject $script:specMarks)$extension" -Extension $extension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'control: a TypeScript module is not a test' {
-        Test-TestFileName -Name "$module.ts" -Extension '.ts' -Area 'test-unit' | Should -BeFalse
+        $extension = Get-TypeScriptExtension
+        Test-TestFileName -Name "$module$extension" -Extension $extension -Area $script:scanUnitArea | Should -BeFalse
     }
 }

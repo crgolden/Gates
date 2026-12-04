@@ -1,3 +1,9 @@
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+$script:hashCommentMark = '#'
+$script:slashCommentMark = '//'
+$script:newKeyword = 'new'
+$script:needsTriageDisposition = 'needs-triage'
+
 function Get-CodeLiteral([string]$code) {
     $i = 0
     while ($i -lt $code.Length) {
@@ -70,10 +76,12 @@ function ConvertTo-CommentStrippedLine([string]$line) {
     return $line
 }
 
+$script:tsBlankedLiteral = '~'
+
 function ConvertTo-TsLiteralBlankedLine([string]$line) {
-    $out = [regex]::Replace($line, '`(?:\\.|[^`\\])+`', '`~`')
-    $out = [regex]::Replace($out, '"(?:\\.|[^"\\])+"', '"~"')
-    $out = [regex]::Replace($out, "'(?:\\.|[^'\\])+'", "'~'")
+    $out = [regex]::Replace($line, '`(?:\\.|[^`\\])+`', "``$script:tsBlankedLiteral``")
+    $out = [regex]::Replace($out, '"(?:\\.|[^"\\])+"', """$script:tsBlankedLiteral""")
+    $out = [regex]::Replace($out, "'(?:\\.|[^'\\])+'", "'$script:tsBlankedLiteral'")
     return $out
 }
 

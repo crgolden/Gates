@@ -7,11 +7,12 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateNode.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { }
     function Stop-GateRun {
         [CmdletBinding(SupportsShouldProcess)]
         param([string]$name, [string]$detail)
-        if ($PSCmdlet.ShouldProcess($name, 'Stop')) { $script:GateStubBoundParameters = $PSBoundParameters }
+        if ($PSCmdlet.ShouldProcess($name)) { $script:GateStubBoundParameters = $PSBoundParameters }
     }
     function Use-GateModule([string]$module) { }
     $script:files = @{}
@@ -19,26 +20,37 @@ BeforeAll {
     Mock Read-GateFileText { $script:files[$Path] }
     Mock Test-GatePath { $script:files.ContainsKey($Path) }
     Mock Get-GateChildDirectory { $script:dirs[$Path] }
-    Mock Get-GateVariable { throw 'Get-GateVariable is an adapter, which a unit test replaces' }
-    Mock Set-GateVariable { throw 'Set-GateVariable is an adapter, which a unit test replaces' }
-    Mock Enter-GateFolder { throw 'Enter-GateFolder is an adapter, which a unit test replaces' }
-    Mock Exit-GateFolder { throw 'Exit-GateFolder is an adapter, which a unit test replaces' }
-    Mock Invoke-GateNative { throw 'Invoke-GateNative is an adapter, which a unit test replaces' }
-    Mock Invoke-GateCommandWithError { throw 'Invoke-GateCommandWithError is an adapter, which a unit test replaces' }
+    Mock Test-GateFile { throw [InvalidOperationException]::new() }
+    Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-Version { [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)).ToString() }
+    function Get-Escaped([string]$Text) { [WildcardPattern]::Escape($Text) }
+    function Get-ScopedName { "$($script:nodeScopeMark)$(Get-Word)$($script:nodePathSeparator)$(Get-Word)" }
+    function Get-Locked([string]$Version, [string]$Flag) {
+        $entry = @{ $script:nodeLockVersion = $Version }
+        if ($Flag) { $entry[$Flag] = $true }
+        $entry
+    }
     function New-NodeFixture {
         [OutputType([string])]
         [CmdletBinding(SupportsShouldProcess)]
-        param([string]$Name, [hashtable]$Locked, [hashtable]$Installed)
-        if ($PSCmdlet.ShouldProcess($Name, 'Create node fixture')) {
-            $root = "C:\w\node-$Name"
-            $modules = Join-Path $root 'node_modules'
-            $packages = [ordered]@{ '' = @{ name = 'fixture' } }
-            foreach ($package in $Locked.Keys) { $packages["node_modules/$package"] = $Locked[$package] }
-            $script:files = @{ (Join-Path $root 'package-lock.json') = @{ lockfileVersion = 3; packages = $packages } | ConvertTo-Json -Depth 5 }
-            $script:dirs = @{ $modules = [Collections.Generic.List[string]]@((Join-Path $modules '.bin')) }
+        param([hashtable]$Locked, [hashtable]$Installed)
+        $root = Join-Path $TestDrive (Get-Word)
+        if ($PSCmdlet.ShouldProcess($root)) {
+            $modules = Join-Path $root $script:nodeModulesFolder
+            $packages = [ordered]@{}
+            foreach ($package in $Locked.Keys) { $packages[(Get-NodePackagePath $package)] = $Locked[$package] }
+            $script:files = @{ (Join-Path $root $script:nodeLockFile) = @{ $script:nodeLockPackages = $packages } | ConvertTo-FixtureJson }
+            $script:dirs = @{ $modules = [Collections.Generic.List[string]]@((Join-Path $modules "$($script:nodeHiddenMark)$(Get-Word)")) }
             foreach ($package in $Installed.Keys) {
-                $folder = Join-Path $modules $package.Replace('/', '\')
-                $script:files[(Join-Path $folder 'package.json')] = @{ name = $package; version = $Installed[$package] } | ConvertTo-Json
+                $folder = Join-Path $modules $package.Replace($script:nodePathSeparator, [IO.Path]::DirectorySeparatorChar)
+                $script:files[(Join-Path $folder $script:nodePackageManifest)] = @{ $script:nodeLockVersion = $Installed[$package] } | ConvertTo-Json
                 $parent = Split-Path -Parent $folder
                 if (-not $script:dirs.ContainsKey($parent)) {
                     $script:dirs[$parent] = [Collections.Generic.List[string]]::new()
@@ -52,94 +64,125 @@ BeforeAll {
 }
 
 Describe 'Get-NodeInstallDrift' {
+    BeforeEach {
+        $script:plain = Get-Word
+        $script:version = Get-Version
+    }
 
     It 'control: an install matching the lockfile has no drift' {
-        @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'current' -Locked @{ '@scope/a' = @{ version = '1.0.0' }; 'b' = @{ version = '2.0.0' } } -Installed @{ '@scope/a' = '1.0.0'; 'b' = '2.0.0' })).Count | Should -Be 0
+        $scoped = Get-ScopedName
+        $scopedVersion = Get-Version
+        $root = New-NodeFixture -Locked @{ $scoped = (Get-Locked $scopedVersion); $script:plain = (Get-Locked $script:version) } -Installed @{ $scoped = $scopedVersion; $script:plain = $script:version }
+        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
     }
     It 'must-block: a package at another version than the lockfile is drift, whatever npm''s summary says' {
-        $drift = @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'stale' -Locked @{ 'b' = @{ version = '2.1.0' } } -Installed @{ 'b' = '2.0.0' }))
-        $drift.Count | Should -Be 1
-        $drift[0] | Should -BeExactly 'node_modules/b installed 2.0.0, lockfile 2.1.0'
+        $installed = Get-Version
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version) } -Installed @{ $script:plain = $installed }
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -Be @($script:nodeVersionDriftFormat -f (Get-NodePackagePath $script:plain), $installed, $script:version)
     }
     It 'control: an optional package left uninstalled is no drift' {
-        @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'optional' -Locked @{ 'b' = @{ version = '2.0.0' }; 'c' = @{ version = '3.0.0'; optional = $true } } -Installed @{ 'b' = '2.0.0' })).Count | Should -Be 0
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = (Get-Locked (Get-Version) $script:nodeLockOptional) } -Installed @{ $script:plain = $script:version }
+        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
     }
     It 'control: a dev-optional package left uninstalled is no drift' {
-        @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'dev-optional' -Locked @{ 'b' = @{ version = '2.0.0' }; 'd' = @{ version = '4.0.0'; devOptional = $true } } -Installed @{ 'b' = '2.0.0' })).Count | Should -Be 0
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = (Get-Locked (Get-Version) $script:nodeLockDevOptional) } -Installed @{ $script:plain = $script:version }
+        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
     }
     It 'control: a linked workspace package is not compared' {
-        @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'linked' -Locked @{ 'b' = @{ version = '2.0.0' }; 'ws' = @{ link = $true } } -Installed @{ 'b' = '2.0.0' })).Count | Should -Be 0
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = @{ $script:nodeLockLink = $true } } -Installed @{ $script:plain = $script:version }
+        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
     }
     It 'must-block: a required package not installed is drift' {
-        $drift = @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'required' -Locked @{ 'b' = @{ version = '2.0.0' }; 'c' = @{ version = '3.0.0' } } -Installed @{ 'b' = '2.0.0' }))
-        $drift.Count | Should -Be 1
-        $drift[0] | Should -BeExactly 'node_modules/c 3.0.0 not installed'
+        $missing = Get-Name
+        $missingVersion = Get-Version
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); $missing = (Get-Locked $missingVersion) } -Installed @{ $script:plain = $script:version }
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -Be @($script:nodeNotInstalledFormat -f (Get-NodePackagePath $missing), $missingVersion)
     }
     It 'must-block: a top-level package the lockfile no longer names is drift' {
-        $drift = @(Get-NodeInstallDrift -packageRoot (New-NodeFixture -Name 'extraneous' -Locked @{ 'b' = @{ version = '2.0.0' } } -Installed @{ 'b' = '2.0.0'; '@old/linter' = '1.0.0' }))
-        $drift.Count | Should -Be 1
-        $drift[0] | Should -BeExactly 'node_modules/@old/linter installed but not in the lockfile'
+        $extra = Get-ScopedName
+        $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version) } -Installed @{ $script:plain = $script:version; $extra = (Get-Version) }
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -Be @($script:nodeExtraneousFormat -f (Get-NodePackagePath $extra))
     }
 }
 
 Describe 'Install-PlaywrightBrowser' {
-    BeforeEach {
-        Mock Use-GateModule { }
-        Mock Write-Row { }
-        Mock Stop-GateRun { throw "stopped: $detail" }
-        Mock Test-GateFile { $script:markers -contains $Path }
-        $script:installs = 0
-    }
-    AfterEach { $global:LASTEXITCODE = 0 }
     BeforeAll {
         function New-Browser {
             [OutputType([System.Array])]
             [CmdletBinding(SupportsShouldProcess)]
-            param([string]$Case)
-            if ($PSCmdlet.ShouldProcess($Case, 'Create browser fixture')) {
-                $browsers = "C:\w\ms-playwright-$Case"
-                $complete = Join-Path $browsers 'chromium-1'
-                $partial = Join-Path $browsers 'chromium_headless_shell-1'
-                $script:markers = @(Join-Path $complete 'INSTALLATION_COMPLETE')
-                if ($Case -ceq 'complete') { $script:markers += Join-Path $partial 'INSTALLATION_COMPLETE' }
-                @("  Install location:    $complete", "  Install location:    $partial")
+            param([switch]$Complete)
+            $browsers = Join-Path $TestDrive (Get-Word)
+            if ($PSCmdlet.ShouldProcess($browsers)) {
+                $done = Join-Path $browsers (Get-Word)
+                $partial = Join-Path $browsers (Get-Word)
+                $script:markers = @(Join-Path $done $script:playwrightCompleteMarker)
+                if ($Complete) { $script:markers += Join-Path $partial $script:playwrightCompleteMarker }
+                @($done, $partial) | ForEach-Object { "  $($script:playwrightLocationLabel)    $_" }
             }
         }
     }
+    BeforeEach {
+        Mock Use-GateModule { }
+        Mock Write-Row { }
+        Mock Stop-GateRun { throw $detail }
+        Mock Test-GateFile { $script:markers -contains $Path }
+        $script:installs = 0
+        $script:step = Get-Name
+    }
+    AfterEach { $global:LASTEXITCODE = 0 }
 
     It 'control: every browser complete installs nothing and passes' {
-        $listing = New-Browser 'complete'
-        Install-PlaywrightBrowser -Name 'Playwright browsers' -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $installs | Should -Be 0
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq 'PASS' -and $detail -like '*already installed*' }
+        $listing = New-Browser -Complete
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
+        $script:installs | Should -Be 0
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq $script:playwrightInstalledDetail }
     }
     It 'must-pass: a browser missing its completion marker is installed' {
-        $listing = New-Browser 'incomplete'
-        Install-PlaywrightBrowser -Name 'Playwright browsers' -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $installs | Should -Be 1
+        $listing = New-Browser
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
+        $script:installs | Should -Be 1
     }
     It 'must-pass: a dry run naming no install location installs' {
-        Install-PlaywrightBrowser -Name 'Playwright browsers' -dryRun { 'Version 1.0.0' } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $installs | Should -Be 1
+        $listing = "$(Get-Name) $(Get-Version)"
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
+        $script:installs | Should -Be 1
     }
     It 'must-block: a failed install stops the gate with its exit code' {
-        $listing = New-Browser 'install-fails'
-        { Install-PlaywrightBrowser -Name 'Playwright browsers' -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 1 } } | Should -Throw 'stopped: exit 1'
-        $installs | Should -Be 1
+        $listing = New-Browser
+        $code = Get-GeneratedNumber
+        { Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = $code } } |
+            Should -Throw -ExpectedMessage (Get-Escaped ($script:commandExited -f $code))
+        $script:installs | Should -Be 1
     }
 }
 
 Describe 'Get-PublishCommandPrefix' {
+    BeforeEach {
+        $script:prefix = @((Get-Word), "--$(Get-Word)", '--')
+        $script:line = "$($script:prefix -join ' ') $($script:publishCommand) $($script:publishAppOption) $(Get-Name) $(Get-Word)"
+    }
+
     It 'reads the command before publish-bdd-results on a run line' {
-        Get-PublishCommandPrefix -workflowText "      - name: Publish`n        run: npx --no -- publish-bdd-results --app App x.ndjson" |
-            Should -Be @('npx', '--no', '--')
+        $workflow = @"
+$(Get-Word):
+  $($script:workflowRunKey) $($script:line)
+"@
+        Get-PublishCommandPrefix -workflowText $workflow | Should -Be $script:prefix
     }
     It 'reads the command from a line of a run block' {
-        Get-PublishCommandPrefix -workflowText "        run: |`n          npx --yes --package @fleet/modules@0.18.0 -- publish-bdd-results --app App `$messages" |
-            Should -Be @('npx', '--yes', '--package', '@fleet/modules@0.18.0', '--')
+        $script:prefix = @((Get-Word), "--$(Get-Word)", "--$(Get-Word)", (Get-ScopedName), '--')
+        $workflow = @"
+  $($script:workflowRunKey) |
+    $($script:prefix -join ' ') $($script:publishCommand) $($script:publishAppOption) $(Get-Name)
+"@
+        Get-PublishCommandPrefix -workflowText $workflow | Should -Be $script:prefix
     }
     It 'reads nothing from a workflow that never publishes' {
-        @(Get-PublishCommandPrefix -workflowText "steps:`n  - run: npm test").Count | Should -Be 0
+        $workflow = @"
+$(Get-Word):
+  $($script:workflowRunKey) $(Get-Word) $(Get-Word)
+"@
+        @(Get-PublishCommandPrefix -workflowText $workflow).Count | Should -Be 0
     }
 }
 
@@ -148,64 +191,88 @@ Describe 'Invoke-PublishCommand and Test-PublishCommandLine' {
         function New-PublishCase {
             [OutputType([string])]
             [CmdletBinding(SupportsShouldProcess)]
-            param([string]$Case, [string]$Line = '        run: npx --no -- publish-bdd-results --app Probe messages.ndjson')
-            if ($PSCmdlet.ShouldProcess($Case, 'Create publish case')) {
-                $folder = "C:\w\publish-$Case"
-                $script:files = @{ (Join-Path $folder 'workflow.yml') = "steps:`n$Line"; (Join-Path $folder 'messages.ndjson') = '{}' }
+            param([string]$Line = "$($script:prefix -join ' ') $($script:publishCommand) $($script:publishAppOption) $($script:app) $($script:messages)")
+            $folder = Join-Path $TestDrive (Get-Word)
+            if ($PSCmdlet.ShouldProcess($folder)) {
+                $script:workflow = Join-Path $folder (Get-Word)
+                $script:files = @{
+                    $script:workflow = @"
+$(Get-Word):
+  $($script:workflowRunKey) $Line
+"@
+                    (Join-Path $folder $script:messages) = Get-Word
+                }
                 $folder
             }
+        }
+        function Invoke-PublishCase([string]$Folder) {
+            Test-PublishCommandLine -Name $script:step -workflowPath $script:workflow -app $script:app -workingDirectory $Folder -messagesPath $script:messages
         }
     }
     BeforeEach {
         Mock Use-GateModule { }
         Mock Write-Row { }
-        Mock Stop-GateRun { throw "stopped: $detail" }
-        $script:reachedOutput = [string[]]@('GITHUB_RUN_ID is not set, so the run cannot be identified.')
-        $script:controlOutput = [string[]]@('Usage: publish-bdd-results --app <app> <cucumber-messages.ndjson>')
+        Mock Stop-GateRun { throw $detail }
+        $script:step = Get-Name
+        $script:app = Get-Name
+        $script:messages = Get-Word
+        $script:prefix = @((Get-Word), "--$(Get-Word)")
+        $script:folder = Join-Path $TestDrive (Get-Word)
+        $script:reachedOutput = [string[]]@("$($script:publishReachedMark) $(Get-Word)")
+        $script:controlOutput = [string[]]@("$($script:publishUsageMark) $(Get-Word)")
         Mock Invoke-GateCommandInFolder { $script:controlOutput }
-        Mock Invoke-GateCommandInFolder { $script:reachedOutput } -ParameterFilter { $Arguments -contains '--app' }
+        Mock Invoke-GateCommandInFolder { $script:reachedOutput } -ParameterFilter { $Arguments -contains $script:publishAppOption }
     }
 
     It 'one option before publish-bdd-results reaches the command in order' {
-        Invoke-PublishCommand -prefix @('npx', '--no') -app 'Probe' -workingDirectory 'C:\w' -messagesPath 'messages.ndjson' | Out-Null
+        Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
+        $expected = @($script:prefix[1], $script:publishCommand, $script:publishAppOption, $script:app, $script:messages) -join ' '
         Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter {
-            $Command -eq 'npx' -and ($Arguments -join ' ') -eq '--no publish-bdd-results --app Probe messages.ndjson' -and $WorkingDirectory -eq 'C:\w' }
+            $Command -eq $script:prefix[0] -and ($Arguments -join ' ') -eq $expected -and $WorkingDirectory -eq $script:folder }
     }
     It 'two options before publish-bdd-results reach the command in order' {
-        Invoke-PublishCommand -prefix @('npx', '--no', '--') -app 'Probe' -workingDirectory 'C:\w' -messagesPath 'messages.ndjson' | Out-Null
-        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter { ($Arguments -join ' ') -eq '--no -- publish-bdd-results --app Probe messages.ndjson' }
+        $first, $second = "--$(Get-Word)", "--$(Get-Word)"
+        $script:prefix = @((Get-Word), $first, $second)
+        Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
+        $expected = @($first, $second, $script:publishCommand, $script:publishAppOption, $script:app, $script:messages) -join ' '
+        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter { ($Arguments -join ' ') -eq $expected }
     }
     It 'must-unset: the command runs with GITHUB_RUN_ID removed from its environment' {
-        Invoke-PublishCommand -prefix @('npx', '--no') -app 'Probe' -workingDirectory 'C:\w' -messagesPath 'messages.ndjson' | Out-Null
-        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter { $Environment.ContainsKey('GITHUB_RUN_ID') -and $null -eq $Environment['GITHUB_RUN_ID'] }
+        Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
+        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter {
+            $Environment.ContainsKey($script:publishRunIdVariable) -and $null -eq $Environment[$script:publishRunIdVariable] }
     }
     It 'must-block: a publish line whose arguments never reach the CLI stops the gate' {
-        $folder = New-PublishCase 'broken' '        run: npx --no publish-bdd-results --app Probe messages.ndjson'
+        $folder = New-PublishCase
         $script:reachedOutput = $script:controlOutput
-        { Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson' } | Should -Throw '*never reached the CLI*Usage: publish-bdd-results*'
+        $expected = $script:publishUnreachedFormat -f ($script:prefix -join ' '), $script:publishCommand, ($script:controlOutput -join $script:publishOutputJoin)
+        { Invoke-PublishCase $folder } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-block: a command that cannot fail its control stops the gate' {
-        $folder = New-PublishCase 'blind-control'
+        $folder = New-PublishCase
         $script:controlOutput = $script:reachedOutput
-        { Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson' } | Should -Throw 'stopped: control: without --app the command did not stop at usage*'
+        $expected = $script:publishBlindControlFormat -f $script:publishAppOption, ($script:reachedOutput -join $script:publishOutputJoin)
+        { Invoke-PublishCase $folder } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-block: a workflow with no publish line stops the gate' {
-        $folder = New-PublishCase 'no-line' '        run: npm test'
-        { Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson' } | Should -Throw "stopped: no 'publish-bdd-results --app' line*"
+        $folder = New-PublishCase -Line "$(Get-Word) $(Get-Word)"
+        $expected = $script:publishNoLineFormat -f $script:publishCommand, $script:publishAppOption, $script:workflow
+        { Invoke-PublishCase $folder } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-block: no Cucumber messages stops the gate' {
-        $folder = New-PublishCase 'no-messages'
-        $script:files.Remove((Join-Path $folder 'messages.ndjson'))
-        { Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson' } | Should -Throw 'stopped: no Cucumber messages at messages.ndjson*'
+        $folder = New-PublishCase
+        $script:files.Remove((Join-Path $folder $script:messages))
+        { Invoke-PublishCase $folder } | Should -Throw -ExpectedMessage (Get-Escaped ($script:publishNoMessagesFormat -f $script:messages, $folder))
     }
     It 'control: a line that reaches the CLI, with a control stopping at usage, passes' {
-        $folder = New-PublishCase 'reaches'
-        Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson'
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq 'PASS' -and $detail -like '*reached the CLI; the control without --app stopped at usage' }
+        $folder = New-PublishCase
+        Invoke-PublishCase $folder
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:publishPassFormat -f ($script:prefix -join ' '), $script:publishAppOption) }
     }
     It 'control: a line naming a package passes the same way' {
-        $folder = New-PublishCase 'reaches-package' '        run: npx --yes --package @fleet/modules@0.18.0 -- publish-bdd-results --app Probe messages.ndjson'
-        Test-PublishCommandLine -Name 'Publish' -workflowPath (Join-Path $folder 'workflow.yml') -app 'Probe' -workingDirectory $folder -messagesPath 'messages.ndjson'
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq 'PASS' -and $detail -like '*--package @fleet/modules@0.18.0 --'' reached the CLI; the control without --app stopped at usage' }
+        $script:prefix = @((Get-Word), "--$(Get-Word)", "--$(Get-Word)", "$(Get-ScopedName)$($script:nodeScopeMark)$(Get-Version)", '--')
+        $folder = New-PublishCase
+        Invoke-PublishCase $folder
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:publishPassFormat -f ($script:prefix -join ' '), $script:publishAppOption) }
     }
 }

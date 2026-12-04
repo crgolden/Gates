@@ -1,63 +1,101 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
-    function Get-SkipRaw([string]$Extension, [string[]]$Lines) { @(Get-TestSkipLine -Extension $Extension -Lines $Lines | ForEach-Object Raw) }
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
+    function Get-SkipRaw([string]$Extension, [string]$Source) { @(Get-TestSkipLine -Extension $Extension -Lines ($Source -split '\r?\n') | ForEach-Object Raw) }
+    $script:pythonSkipCall = @'
+pytest.skip(reason)
+'@
 }
 
 Describe 'Get-TestSkipLine in Python' {
     It 'must-fire: a pytest.skip call skips a test' {
-        Get-SkipRaw '.py' @('        pytest.skip("no workspace")') | Should -HaveCount 1
+        Get-SkipRaw $script:pythonModuleExtension @"
+        pytest.skip("$(Get-LowercaseToken)")
+"@ | Should -HaveCount 1
     }
     It 'must-fire: a skipped test asks to fix the cause' {
-        $finding = @(Get-TestSkipLine -Extension '.py' -Lines @('        pytest.skip(reason)'))
-        "$($finding.Category) $($finding.Disposition)" | Should -Be 'test-skips fix-the-cause'
+        $finding = @(Get-TestSkipLine -Extension $script:pythonModuleExtension -Lines @($script:pythonSkipCall))
+        ($finding.Category, $finding.Disposition) | Should -Be @($script:testSkipCategory, $script:testSkipDisposition)
     }
     It 'must-fire: a skipif marker skips a test' {
-        Get-SkipRaw '.py' @('@pytest.mark.skipif(os.name != "nt", reason="windows")') | Should -HaveCount 1
+        Get-SkipRaw $script:pythonModuleExtension @"
+@pytest.mark.skipif(os.name != "$(Get-LowercaseToken)", reason="$(Get-LowercaseToken)")
+"@ | Should -HaveCount 1
     }
     It 'must-fire: an xfail marker excuses a failing test' {
-        Get-SkipRaw '.py' @('@pytest.mark.xfail(reason="known")') | Should -HaveCount 1
+        Get-SkipRaw $script:pythonModuleExtension @"
+@pytest.mark.xfail(reason="$(Get-LowercaseToken)")
+"@ | Should -HaveCount 1
     }
     It 'control: a skip named inside a string skips nothing' {
-        Get-SkipRaw '.py' @('    text = "pytest.skip(reason)"') | Should -HaveCount 0
+        Get-SkipRaw $script:pythonModuleExtension @"
+    $(Get-LowercaseToken) = "$script:pythonSkipCall"
+"@ | Should -HaveCount 0
     }
     It 'control: a skip named in a comment skips nothing' {
-        Get-SkipRaw '.py' @('    # pytest.skip is banned here') | Should -HaveCount 0
+        Get-SkipRaw $script:pythonModuleExtension @"
+    $script:hashCommentMark $script:pythonSkipCall $(Get-LowercaseToken)
+"@ | Should -HaveCount 0
     }
     It 'control: a skip inside a docstring skips nothing' {
-        Get-SkipRaw '.py' @('    """', '    pytest.skip("held in a docstring")', '    """') | Should -HaveCount 0
+        Get-SkipRaw $script:pythonModuleExtension @"
+    """
+    pytest.skip("$(Get-LowercaseToken)")
+    """
+"@ | Should -HaveCount 0
     }
 }
 
 Describe 'Get-TestSkipLine in PowerShell' {
     It 'must-fire: an It with -Skip skips a test' {
-        Get-SkipRaw '.ps1' @("    It 'reads the doc' -Skip:(-not `$present) {") | Should -HaveCount 1
+        Get-SkipRaw $script:powerShellScriptExtension @"
+    It '$(Get-LowercaseToken)' -Skip:(-not `$$(Get-LowercaseToken)) {
+"@ | Should -HaveCount 1
     }
     It 'must-fire: Set-ItResult -Skipped skips a test' {
-        Get-SkipRaw '.ps1' @('        Set-ItResult -Skipped -Because "no share"') | Should -HaveCount 1
+        Get-SkipRaw $script:powerShellScriptExtension @"
+        Set-ItResult -Skipped -Because "$(Get-LowercaseToken)"
+"@ | Should -HaveCount 1
     }
     It 'control: Select-Object -Skip is no skipped test' {
-        Get-SkipRaw '.ps1' @('    $rest = @($rows | Select-Object -Skip 1)') | Should -HaveCount 0
+        Get-SkipRaw $script:powerShellScriptExtension @"
+    `$$(Get-LowercaseToken) = @(`$$(Get-LowercaseToken) | Select-Object -Skip $(Get-GeneratedNumber))
+"@ | Should -HaveCount 0
     }
     It 'control: a parameter named Skip on an ordinary call is no skipped test' {
-        Get-SkipRaw '.ps1' @('        Invoke-GrafanaValidation -Validator $path -Skip $false') | Should -HaveCount 0
+        Get-SkipRaw $script:powerShellScriptExtension @"
+        Invoke-$(Get-UppercaseToken) -$(Get-UppercaseToken) `$$(Get-LowercaseToken) -Skip `$false
+"@ | Should -HaveCount 0
     }
     It 'control: a skip inside a here-string skips nothing' {
-        Get-SkipRaw '.ps1' @("    `$fixture = @'", "    It 'x' -Skip {", "'@") | Should -HaveCount 0
+        Get-SkipRaw $script:powerShellScriptExtension @"
+    `$$(Get-LowercaseToken) = @'
+    It '$(Get-LowercaseToken)' -Skip {
+'@
+"@ | Should -HaveCount 0
     }
 }
 
 Describe 'Get-TestSkipLine in C# and specs' {
     It 'must-fire: a Fact with Skip skips a test' {
-        Get-SkipRaw '.cs' @('    [Fact(Skip = "flaky")]') | Should -HaveCount 1
+        Get-SkipRaw $script:csharpSourceExtension @"
+    [Fact(Skip = "$(Get-LowercaseToken)")]
+"@ | Should -HaveCount 1
     }
     It 'must-fire: test.skip skips a spec' {
-        Get-SkipRaw '.ts' @("test.skip('renders', async () => {") | Should -HaveCount 1
+        Get-SkipRaw $script:typeScriptExtension @"
+test.skip('$(Get-LowercaseToken)', async () => {
+"@ | Should -HaveCount 1
     }
     It 'control: an ordinary Fact is no skip' {
-        Get-SkipRaw '.cs' @('    [Fact]') | Should -HaveCount 0
+        Get-SkipRaw $script:csharpSourceExtension @'
+    [Fact]
+'@ | Should -HaveCount 0
     }
     It 'control: an ordinary test is no skip' {
-        Get-SkipRaw '.ts' @("test('renders', async () => {") | Should -HaveCount 0
+        Get-SkipRaw $script:typeScriptExtension @"
+test('$(Get-LowercaseToken)', async () => {
+"@ | Should -HaveCount 0
     }
 }

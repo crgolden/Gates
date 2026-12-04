@@ -1,11 +1,11 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
 BeforeAll {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateEnvironment.ps1')
-    function Get-RandomWord { [guid]::NewGuid().ToString('N') }
     $script:files = @{}
     $script:variables = @{}
     Mock Test-GateFile { $script:files.ContainsKey($Path) }
@@ -13,31 +13,28 @@ BeforeAll {
     Mock Get-GateVariable { $script:variables[$Name] }
     Mock Get-GateScopedVariable { $script:variables["$Scope/$Name"] }
     Mock Set-GateVariable { $script:variables["$Name"] = $Value }
+    function Get-MachineFile([string]$Directory, [string]$Machine) { Join-Path $Directory ($Machine + $script:machineEnvironmentSuffix) }
 }
 
 Describe 'Set-GateMachineEnvironment' {
     BeforeEach {
         Mock Publish-GateLine { }
-        $script:repo = Get-RandomWord
-        $script:plainName = "GATEENV_$(Get-RandomWord)"
-        $script:plainValue = Get-RandomWord
-        $script:secretName = "GATEENV_$(Get-RandomWord)"
-        $script:secretValue = Get-RandomWord
-        $script:vault = Get-RandomWord
-        $script:keyVaultSecret = Get-RandomWord
-        $script:sharedName = "GATEENV_$(Get-RandomWord)"
-        $script:sharedValue = Get-RandomWord
-        $script:otherName = "GATEENV_$(Get-RandomWord)"
-        $script:path = "C:\w\environment\$(Get-RandomWord).environment.json"
+        $script:repo = Get-LowercaseToken
+        $script:plainName, $script:plainValue = (Get-UppercaseToken), (Get-LowercaseToken)
+        $script:secretName, $script:secretValue = (Get-UppercaseToken), (Get-LowercaseToken)
+        $script:vault, $script:keyVaultSecret = (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:sharedName, $script:sharedValue = (Get-UppercaseToken), (Get-LowercaseToken)
+        $script:otherName = Get-UppercaseToken
+        $script:path = Get-MachineFile -Directory $TestDrive -Machine (Get-LowercaseToken)
         $document = [ordered]@{
             keyVault = $script:vault
             repos    = [ordered]@{
-                '*'            = [ordered]@{ $script:sharedName = $script:sharedValue }
-                $script:repo   = [ordered]@{ $script:plainName = $script:plainValue; $script:secretName = [ordered]@{ KeyVault = $script:keyVaultSecret } }
-                (Get-RandomWord)     = [ordered]@{ $script:otherName = (Get-RandomWord) }
+                ($script:everyRepoScope) = [ordered]@{ $script:sharedName = $script:sharedValue }
+                $script:repo             = [ordered]@{ $script:plainName = $script:plainValue; $script:secretName = [ordered]@{ KeyVault = $script:keyVaultSecret } }
+                (Get-LowercaseToken)     = [ordered]@{ $script:otherName = (Get-LowercaseToken) }
             }
         }
-        $script:files = @{ $script:path = $document | ConvertTo-Json -Depth 5 }
+        $script:files = @{ $script:path = ConvertTo-FixtureJson $document }
         $script:reads = [Collections.Generic.List[string]]::new()
         $script:reader = { param($Vault, $Name) $script:reads.Add("$Vault/$Name"); $script:secretValue }
         $script:variables = @{}
@@ -61,7 +58,7 @@ Describe 'Set-GateMachineEnvironment' {
         $script:variables.ContainsKey("$($script:otherName)") | Should -BeFalse
     }
     It 'control: a triage gate keeps the environment its runner set' {
-        $script:variables['GATE_RUN_KIND'] = Get-RandomWord
+        $script:variables[$script:gateRunKindVariable] = Get-LowercaseToken
 
         Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $script:reader
 
@@ -69,7 +66,7 @@ Describe 'Set-GateMachineEnvironment' {
         $script:reads.Count | Should -Be 0
     }
     It 'must-skip: a triage gate never looks for the machine environment file it does not apply' {
-        $script:variables['GATE_RUN_KIND'] = Get-RandomWord
+        $script:variables[$script:gateRunKindVariable] = Get-LowercaseToken
         Mock Get-GateMachineEnvironmentPath { $script:path }
 
         Set-GateMachineEnvironment -Repo $script:repo -ReadSecret $script:reader
@@ -90,114 +87,133 @@ Describe 'Set-GateMachineEnvironment' {
         Should -Invoke Set-GateVariable -Times 0 -Exactly
     }
     It 'must-fail: a secret the vault cannot return stops the gate instead of falling back to a local default' {
-        $failing = { param($Vault, $Name) throw "no secret $Vault/$Name" }
+        $failing = { param($Vault, $Name) throw [InvalidOperationException]::new("$Vault/$Name") }
 
-        { Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $failing } | Should -Throw "*$($script:keyVaultSecret)*"
+        { Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $failing } | Should -Throw -ExpectedMessage "$($script:vault)/$($script:keyVaultSecret)"
+    }
+    It 'must-report: the line names the count of settings, the repo and the file' {
+        Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $script:reader
+
+        $count = @($script:sharedName, $script:plainName, $script:secretName).Count
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:machineEnvironmentLine -f $count, $script:repo, $script:path) }
     }
 }
 
 Describe 'Resolve-GateEnvironmentValue' {
     BeforeEach {
-        $script:base = "C:\w\$(Get-RandomWord)"
-        $script:folder = Get-RandomWord
-        $script:fileName = "$(Get-RandomWord).json"
-        $script:key = Get-RandomWord
-        $script:value = Get-RandomWord
-        $script:files = @{ (Join-Path (Join-Path $script:base $script:folder) $script:fileName) = @{ $script:key = $script:value } | ConvertTo-Json }
-        $script:environmentDirectory = Join-Path $script:base (Get-RandomWord)
-        $script:relative = "..\$($script:folder)\$($script:fileName)"
+        $script:base = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:folder, $script:fileName = (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:key, $script:value = (Get-LowercaseToken), (Get-LowercaseToken)
+        $script:filePath = Join-Path (Join-Path $script:base $script:folder) $script:fileName
+        $script:files = @{ $script:filePath = @{ $script:key = $script:value } | ConvertTo-Json }
+        $script:environmentDirectory = Join-Path $script:base (Get-LowercaseToken)
+        $script:relative = Join-Path (Join-Path ([IO.Path]::GetRelativePath($script:environmentDirectory, $script:base)) $script:folder) $script:fileName
     }
     It 'must-resolve: a File entry takes its key from the file named relative to the environment file''s folder' {
         Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $script:relative; Key = $script:key }) -BaseDirectory $script:environmentDirectory |
             Should -BeExactly $script:value
     }
     It 'must-fail: a File entry naming a key the file lacks stops the gate' {
-        $missing = Get-RandomWord
+        $missing = Get-LowercaseToken
         { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $script:relative; Key = $missing }) -BaseDirectory $script:environmentDirectory } |
-            Should -Throw "*names $missing in*"
+            Should -Throw -ExpectedMessage ($script:environmentKeyAbsent -f $missing, $script:filePath)
     }
     It 'must-fail: a File entry naming an absent file stops the gate' {
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = "$(Get-RandomWord).json"; Key = $script:key }) -BaseDirectory $script:environmentDirectory } |
-            Should -Throw '*which is absent*'
+        $absent = Get-LowercaseToken
+        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $absent; Key = $script:key }) -BaseDirectory $script:environmentDirectory } |
+            Should -Throw -ExpectedMessage ($script:environmentFileAbsent -f (Join-Path $script:environmentDirectory $absent))
     }
     It 'control: an entry that is neither a string nor a reference is refused' {
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ Other = Get-RandomWord }) -BaseDirectory $script:environmentDirectory } |
-            Should -Throw '*neither a string*'
+        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ Other = Get-LowercaseToken }) -BaseDirectory $script:environmentDirectory } |
+            Should -Throw -ExpectedMessage $script:environmentEntryShape
+    }
+    It 'must-fail: a Key Vault entry in a file that declares no vault stops the gate' {
+        $secret = Get-LowercaseToken
+        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ KeyVault = $secret }) -Vault $null -BaseDirectory $script:environmentDirectory } |
+            Should -Throw -ExpectedMessage ($script:keyVaultUndeclared -f $secret)
     }
 }
 
 Describe 'Read-GateKeyVaultSecret' {
+    BeforeEach {
+        $script:vault, $script:name = (Get-LowercaseToken), (Get-LowercaseToken)
+    }
     It 'returns the secret az prints for the vault and name it is given' {
-        $vault = Get-RandomWord
-        $name = Get-RandomWord
-        $secret = Get-RandomWord
+        $secret = Get-LowercaseToken
         Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@($secret) } } -ParameterFilter {
-            $Command -eq 'az' -and ($Arguments -join ' ') -eq "keyvault secret show --vault-name $vault --name $name --query value --output tsv" }
-        Mock Invoke-GateCommand { throw 'unexpected az call' }
-        Read-GateKeyVaultSecret -Vault $vault -Name $name | Should -BeExactly $secret
+            $Command -eq $script:azCommand -and
+            $Arguments[[array]::IndexOf($Arguments, $script:vaultNameOption) + 1] -eq $script:vault -and
+            $Arguments[[array]::IndexOf($Arguments, $script:secretNameOption) + 1] -eq $script:name }
+        Mock Invoke-GateCommand { throw [InvalidOperationException]::new() }
+        Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name | Should -BeExactly $secret
+    }
+    It 'must-ask: az shows the secret and prints its value alone' {
+        $arguments = Get-KeyVaultSecretArgument -Vault $script:vault -Name $script:name
+        $arguments[0..($script:keyVaultShowArguments.Count - 1)] | Should -Be $script:keyVaultShowArguments
+        $arguments[(-$script:secretValueArguments.Count)..-1] | Should -Be $script:secretValueArguments
     }
     It 'must-fail: an az exit that is not zero stops the gate, naming the exit' {
-        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = 3; Output = [string[]]@() } }
-        { Read-GateKeyVaultSecret -Vault (Get-RandomWord) -Name (Get-RandomWord) } | Should -Throw '*(az exit 3)*'
+        $code = Get-GeneratedNumber
+        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = $code; Output = [string[]]@(Get-LowercaseToken) } }
+        { Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name } | Should -Throw -ExpectedMessage ($script:keyVaultUnreadable -f $script:vault, $script:name, $code)
     }
     It 'must-fail: a secret that comes back empty stops the gate' {
         Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@(' ') } }
-        { Read-GateKeyVaultSecret -Vault (Get-RandomWord) -Name (Get-RandomWord) } | Should -Throw '*holds no readable secret*'
+        { Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name } | Should -Throw -ExpectedMessage ($script:keyVaultUnreadable -f $script:vault, $script:name, 0)
     }
 }
 
 Describe 'Resolve-GatePlaceholder' {
     BeforeEach {
         $script:variables = @{}
-        $script:name = "GATEENV_$(Get-RandomWord)"
-        $script:value = Get-RandomWord
+        $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)
     }
     It 'must-expand: a placeholder takes the named variable''s value' {
         $script:variables["$($script:name)"] = $script:value
         Resolve-GatePlaceholder "{{$($script:name)}}" | Should -BeExactly $script:value
     }
     It 'must-expand: a placeholder unset in the process takes the Machine scope''s value' {
-        $script:variables["Machine/$($script:name)"] = $script:value
+        $script:variables["$([EnvironmentVariableTarget]::Machine)/$($script:name)"] = $script:value
         Resolve-GatePlaceholder "{{$($script:name)}}" | Should -BeExactly $script:value
     }
     It 'must-fail: a placeholder naming an unset variable stops the gate' {
-        { Resolve-GatePlaceholder "{{$($script:name)}}" } | Should -Throw "*$($script:name)*"
+        { Resolve-GatePlaceholder "{{$($script:name)}}" } | Should -Throw -ExpectedMessage "*$($script:placeholderUnset -f $script:name)*"
     }
 }
 
 Describe 'Get-GateMachineEnvironmentPath' {
+    BeforeEach {
+        $script:directory = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:machine = Get-LowercaseToken
+        $script:expected = Get-MachineFile -Directory $script:directory -Machine $script:machine
+    }
     It 'must-find: the file named for the machine in the environment directory' {
-        $machine = Get-RandomWord
-        $expected = "C:\w\environment\$machine.environment.json"
-        $script:files = @{ $expected = '{}' }
-
-        Get-GateMachineEnvironmentPath -Directory 'C:\w\environment' -Machine $machine | Should -Be $expected
+        $script:files = @{ $script:expected = $null }
+        Get-GateMachineEnvironmentPath -Directory $script:directory -Machine $script:machine | Should -Be $script:expected
     }
     It 'control: a machine with no file gets no path' {
         $script:files = @{}
-        Get-GateMachineEnvironmentPath -Directory 'C:\w\environment' -Machine (Get-RandomWord) | Should -BeNullOrEmpty
+        Get-GateMachineEnvironmentPath -Directory $script:directory -Machine $script:machine | Should -BeNullOrEmpty
     }
     It 'must-default: the machine is the one COMPUTERNAME holds' {
-        $machine = Get-RandomWord
-        $script:variables = @{ COMPUTERNAME = $machine }
-        $expected = "C:\w\environment\$machine.environment.json"
-        $script:files = @{ $expected = '{}' }
-        Get-GateMachineEnvironmentPath -Directory 'C:\w\environment' | Should -Be $expected
+        $script:variables = @{ $script:machineNameVariable = $script:machine }
+        $script:files = @{ $script:expected = $null }
+        Get-GateMachineEnvironmentPath -Directory $script:directory | Should -Be $script:expected
     }
 }
 
 Describe 'Get-GateEnvironmentDirectory' {
     BeforeEach {
         $script:variables = @{}
-        $script:directory = "C:\w\$(Get-RandomWord)"
+        $script:directory = Join-Path $TestDrive (Get-LowercaseToken)
     }
     It 'must-read: the directory comes from GATE_ENVIRONMENT_DIRECTORY in the process' {
-        $script:variables['GATE_ENVIRONMENT_DIRECTORY'] = $script:directory
-        $script:variables['User/GATE_ENVIRONMENT_DIRECTORY'] = "C:\w\$(Get-RandomWord)"
+        $script:variables[$script:gateEnvironmentVariable] = $script:directory
+        $script:variables["$([EnvironmentVariableTarget]::User)/$($script:gateEnvironmentVariable)"] = Join-Path $TestDrive (Get-LowercaseToken)
         Get-GateEnvironmentDirectory | Should -BeExactly $script:directory
     }
     It 'must-read: a process with none takes the User scope''s directory' {
-        $script:variables['User/GATE_ENVIRONMENT_DIRECTORY'] = $script:directory
+        $script:variables["$([EnvironmentVariableTarget]::User)/$($script:gateEnvironmentVariable)"] = $script:directory
         Get-GateEnvironmentDirectory | Should -BeExactly $script:directory
     }
 }

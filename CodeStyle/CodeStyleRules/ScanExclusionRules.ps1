@@ -3,7 +3,8 @@ $script:excludedFolderNames = @(
     '.git', '.vs', '.idea', 'Migrations', 'coverage', '.astro', 'TestResults',
     'playwright-report', 'cucumber-report', '.features-gen', 'test-results', 'StrykerOutput'
 )
-$script:excludedFolderPattern = '^\.?venv'
+$script:virtualEnvironmentPrefix = 'venv'
+$script:excludedFolderPattern = '^\.?' + [regex]::Escape($script:virtualEnvironmentPrefix)
 $script:excludedPathFragments = @('\build\lib\')
 $script:excludedFileSuffixes = @('.g.cs', '.Designer.cs', '.generated.cs', 'AssemblyInfo.cs', 'GlobalUsings.cs')
 

@@ -1,13 +1,17 @@
+$script:fleetLiteralRule = 29
 $script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
+$script:fleetManifestAbsent = 'rule 29 reads the fleet manifest {0}, which is absent'
 $script:fleetPublicVisibility = 'PUBLIC'
 $script:fleetPathCharacter = '[^\s''"`)\]>,;|*{}<]'
 $script:fleetPathEnd = [char[]]@('.', ':')
 $script:fleetSeparator = '/'
 $script:fleetParentSegment = '..'
 $script:fleetCurrentSegment = '.'
-$script:fleetProfilePath = '(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+Users[\\/]+[^\\/\s''"`<>%$]+'
+$script:fleetProfileFolder = 'Users'
+$script:fleetProfilePath = '(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+' + $script:fleetProfileFolder + '[\\/]+[^\\/\s''"`<>%$]+'
 $script:fleetUrlToken = '[A-Za-z][A-Za-z0-9+.-]*://[^\s''"`<>)\]]*'
-$script:fleetActionToken = '(?<=\buses:\s*[''"]?)(?<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@''"]*)?)@[^\s''"]+'
+$script:fleetActionKey = 'uses'
+$script:fleetActionToken = '(?<=\b' + $script:fleetActionKey + ':\s*[''"]?)(?<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@''"]*)?)@[^\s''"]+'
 $script:fleetActionHost = 'github.com/'
 $script:fleetJsonExtensions = @('.json', '.map')
 $script:fleetJsonSeparatorEscape = '\\[\\/]'
@@ -18,6 +22,11 @@ $script:fleetPathCategory = 'names-a-fleet-path'
 $script:fleetHostCategory = 'names-a-fleet-host'
 $script:fleetUrlCategory = 'names-a-private-url'
 $script:fleetProfileCategory = 'names-a-profile-path'
+$script:fleetNoReposRefusal = 'The fleet manifest lists no repos: rule 29 judges each repo by its row.'
+$script:fleetRowFieldsRefusal = 'Every repos row of the fleet manifest names its name, its visibility and its agentGuide.'
+$script:fleetMachinesRefusal = 'The fleet manifest lists its machines, each by its name: rule 29 reads them as the fleet hosts.'
+$script:fleetNoUrlsRefusal = 'The fleet manifest names no privateUrls: rule 29 reads them as the URL prefixes no public repo holds.'
+$script:fleetNoRowRefusal = 'The fleet manifest has no repos row for {0}: rule 29 judges a repo by its row''s visibility.'
 
 function Get-FleetManifestPath {
     $path = [Environment]::GetEnvironmentVariable($script:fleetManifestVariable)
@@ -27,19 +36,19 @@ function Get-FleetManifestPath {
 
 function ConvertTo-FleetTerm($Manifest) {
     $rows = @($Manifest.repos | Where-Object { $null -ne $_ })
-    if (-not $rows.Count) { throw 'The fleet manifest lists no repos: rule 29 judges each repo by its row.' }
+    if (-not $rows.Count) { throw $script:fleetNoReposRefusal }
     $visibility = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $rows) {
         if (-not $row.name -or -not $row.visibility -or -not $row.agentGuide) {
-            throw 'Every repos row of the fleet manifest names its name, its visibility and its agentGuide.'
+            throw $script:fleetRowFieldsRefusal
         }
         $visibility[[string]$row.name] = [string]$row.visibility
     }
     $machines = @($Manifest.machines | Where-Object { $null -ne $_ })
     if (-not $machines.Count -or @($machines | Where-Object { -not $_.name }).Count) {
-        throw 'The fleet manifest lists its machines, each by its name: rule 29 reads them as the fleet hosts.'
+        throw $script:fleetMachinesRefusal
     }
-    if ($null -eq $Manifest.privateUrls) { throw 'The fleet manifest names no privateUrls: rule 29 reads them as the URL prefixes no public repo holds.' }
+    if ($null -eq $Manifest.privateUrls) { throw $script:fleetNoUrlsRefusal }
     $guideRoots = @($rows | ForEach-Object { ([string]$_.agentGuide -split '[\\/]')[0] })
     [pscustomobject]@{
         Visibility = $visibility
@@ -50,7 +59,7 @@ function ConvertTo-FleetTerm($Manifest) {
 }
 
 function Test-FleetPublicRepo($Terms, [string]$Repo) {
-    if (-not $Terms.Visibility.ContainsKey($Repo)) { throw "The fleet manifest has no repos row for $Repo`: rule 29 judges a repo by its row's visibility." }
+    if (-not $Terms.Visibility.ContainsKey($Repo)) { throw ($script:fleetNoRowRefusal -f $Repo) }
     [string]::Equals($Terms.Visibility[$Repo], $script:fleetPublicVisibility, [StringComparison]::OrdinalIgnoreCase)
 }
 

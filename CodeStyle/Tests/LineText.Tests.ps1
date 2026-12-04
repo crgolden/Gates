@@ -1,40 +1,56 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LineText.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
 }
 
 Describe 'ConvertTo-CommentStrippedLine' {
+    BeforeEach {
+        $script:name = Get-LowercaseToken
+    }
     It 'must-cut: a // comment outside any literal' {
-        ConvertTo-CommentStrippedLine -line 'var x = 1; // note' | Should -Be 'var x = 1; '
+        $code = '{0} = {1}; ' -f $script:name, (Get-GeneratedNumber)
+        ConvertTo-CommentStrippedLine -line ('{0}// {1}' -f $code, (Get-LowercaseToken)) | Should -Be $code
     }
     It 'control: // inside a string literal is no comment' {
-        ConvertTo-CommentStrippedLine -line 'url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)' |
-            Should -Be 'url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)'
+        $line = '{0}("{1}://{2}", {3})' -f $script:name, (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken)
+        ConvertTo-CommentStrippedLine -line $line | Should -Be $line
     }
     It 'control: // inside a verbatim string with a doubled quote is no comment' {
-        ConvertTo-CommentStrippedLine -line 'var p = @"a ""//"" b";' | Should -Be 'var p = @"a ""//"" b";'
+        $line = '{0} = @"{1} ""//"" {2}";' -f $script:name, (Get-LowercaseToken), (Get-LowercaseToken)
+        ConvertTo-CommentStrippedLine -line $line | Should -Be $line
     }
     It 'control: // inside a template literal is no comment' {
-        ConvertTo-CommentStrippedLine -line 'const u = `http://${host}`;' | Should -Be 'const u = `http://${host}`;'
+        $line = '{0} = `{1}://${{{2}}}`;' -f $script:name, (Get-LowercaseToken), (Get-LowercaseToken)
+        ConvertTo-CommentStrippedLine -line $line | Should -Be $line
     }
 }
 
 Describe 'ConvertTo-LiteralBlankedLine' {
+    BeforeEach {
+        $script:name = Get-LowercaseToken
+    }
     It 'must-blank: a C# string body, keeping its quotes' {
-        ConvertTo-LiteralBlankedLine -line 'Call("Timeout = 5")' | Should -Be 'Call("")'
+        ConvertTo-LiteralBlankedLine -line ('{0}("{1} = {2}")' -f $script:name, (Get-UppercaseToken), (Get-GeneratedNumber)) | Should -Be ('{0}("")' -f $script:name)
     }
     It 'must-blank: a verbatim string body' {
-        ConvertTo-LiteralBlankedLine -line 'var p = @"C:\x ""y""";' | Should -Be 'var p = @"";'
+        $line = '{0} = @"{1} ""{2}""";' -f $script:name, (Get-LowercaseToken), (Get-LowercaseToken)
+        ConvertTo-LiteralBlankedLine -line $line | Should -Be ('{0} = @"";' -f $script:name)
     }
     It 'must-blank: a char literal body' {
-        ConvertTo-LiteralBlankedLine -line "var c = 'x';" | Should -Be "var c = '';"
+        ConvertTo-LiteralBlankedLine -line ("{0} = '{1}';" -f $script:name, (Get-LowercaseToken -Length 1)) | Should -Be ("{0} = '';" -f $script:name)
     }
 }
 
 Describe 'ConvertTo-TsLiteralBlankedLine' {
+    BeforeEach {
+        $script:name = Get-LowercaseToken
+    }
     It 'must-collapse: every non-empty string to a sentinel' {
-        ConvertTo-TsLiteralBlankedLine -line "f('a', ""b"", ``c``)" | Should -Be "f('~', ""~"", ``~``)"
+        $line = '{0}(''{1}'', "{2}", `{3}`)' -f $script:name, (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
+        ConvertTo-TsLiteralBlankedLine -line $line | Should -Be ('{0}(''{1}'', "{1}", `{1}`)' -f $script:name, $script:tsBlankedLiteral)
     }
     It 'control: an empty string survives, so rule 1 still sees it' {
-        ConvertTo-TsLiteralBlankedLine -line "x = '';" | Should -Be "x = '';"
+        $line = "{0} = '';" -f $script:name
+        ConvertTo-TsLiteralBlankedLine -line $line | Should -Be $line
     }
 }

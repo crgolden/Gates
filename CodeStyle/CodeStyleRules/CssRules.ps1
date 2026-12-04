@@ -1,40 +1,85 @@
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+
+$script:styleRule = 14
+$script:themeRule = '@theme'
+$script:pluginRule = '@plugin'
+$script:fontFaceRule = '@font-face'
+$script:keyframesRule = '@keyframes'
+$script:utilityRule = '@utility'
+$script:layerRule = '@layer'
+$script:baseLayer = 'base'
+$script:baseLayerBlock = "$script:layerRule $script:baseLayer"
+$script:mediaRule = '@media'
+$script:atRuleMark = '@'
+$script:colorSchemeFeature = 'prefers-color-scheme'
+$script:colorSchemes = @('light', 'dark')
+$script:rootSelector = ':root'
+$script:customPropertyMark = '--'
+$script:varFunction = 'var('
+$script:styleAttributeName = 'style'
+$script:inlineStylesKey = 'styles'
+$script:webRootFolder = 'wwwroot'
+$script:libraryFolder = 'lib'
+$script:authoredStatementCategory = 'authored-statement'
+$script:customPropertyCategory = 'custom-property'
+$script:authoredKeyframesCategory = 'authored-keyframes'
+$script:authoredUtilityCategory = 'authored-utility'
+$script:authoredDeclarationCategory = 'authored-declaration'
+$script:styleAttributeCategory = 'style-attribute'
+$script:componentInlineStylesCategory = 'component-inline-styles'
+$script:styleBlockCategoryFormat = 'style-block-{0}'
+$script:useUtilitiesDisposition = 'use-utilities'
+$script:moveToThemeDisposition = 'move-to-theme'
+
+function Join-CssAlternative([string[]]$Words) {
+    '(?:' + (@($Words | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
+}
+
 $script:cssTypeSelector = '^[a-z][a-z0-9-]*(?:\[[^\]]*\]|::?[a-z-]+(?:\([^().#*\[\]]*(?:\([^().#*\[\]]*\))?[^().#*\[\]]*\))?)*$'
-$script:schemeMedia = '^@media\s*\(\s*prefers-color-scheme\s*:\s*(?:light|dark)\s*\)$'
-$script:styleAttribute = '(?<![\w\[\].:@-])style\s*=\s*("[^"]*\S[^"]*"|''[^'']*\S[^'']*'')'
+$script:schemeMedia = '^' + [regex]::Escape($script:mediaRule) + '\s*\(\s*' + [regex]::Escape($script:colorSchemeFeature) + '\s*:\s*' + (Join-CssAlternative $script:colorSchemes) + '\s*\)$'
+$script:styleAttribute = '(?<![\w\[\].:@-])' + [regex]::Escape($script:styleAttributeName) + '\s*=\s*("[^"]*\S[^"]*"|''[^'']*\S[^'']*'')'
+$script:inlineStylesPattern = '^\s*' + [regex]::Escape($script:inlineStylesKey) + '\s*:\s*[\[`''"]'
+$script:styleBlockPattern = '(?is)<' + [regex]::Escape($script:styleAttributeName) + '\b[^>]*>(.*?)</' + [regex]::Escape($script:styleAttributeName) + '>'
+$script:themeBlockPattern = [regex]::Escape($script:themeRule) + '\b[^{]*\{([^{}]*)\}'
+$script:themeNamePattern = '(' + [regex]::Escape($script:customPropertyMark) + '[\w-]+)\s*:'
+$script:configurationBlockPattern = '^' + (Join-CssAlternative @($script:themeRule, $script:pluginRule, $script:fontFaceRule)) + '\b'
+$script:keyframesBlockPattern = '^' + [regex]::Escape($script:keyframesRule) + '\b'
+$script:utilityBlockPattern = '^' + [regex]::Escape($script:utilityRule) + '\b'
+$script:vendoredStylePath = "*\$script:webRootFolder\$script:libraryFolder\*"
 
 function Test-StyleAttribute([string]$Line) {
     $Line -match $script:styleAttribute
 }
 
 function Test-VendoredStylePath([string]$Path) {
-    $Path -like '*\wwwroot\lib\*'
+    $Path -like $script:vendoredStylePath
 }
 
 function Get-ComponentInlineStyleFinding([string]$Raw, [string]$Area) {
-    if ($Area -eq 'prod' -and $Raw -match '^\s*styles\s*:\s*[\[`''"]') {
-        [pscustomobject]@{ Category = 'component-inline-styles'; Disposition = 'use-utilities' }
+    if ($Area -eq $script:scanProductionArea -and $Raw -match $script:inlineStylesPattern) {
+        [pscustomobject]@{ Category = $script:componentInlineStylesCategory; Disposition = $script:useUtilitiesDisposition }
     }
 }
 
 function Get-MarkupStyleBlock([string]$Text) {
-    foreach ($match in [regex]::Matches($Text, '(?is)<style\b[^>]*>(.*?)</style>')) {
+    foreach ($match in [regex]::Matches($Text, $script:styleBlockPattern)) {
         [pscustomobject]@{ Css = $match.Groups[1].Value; FirstLine = 1 + ([regex]::Matches($Text.Substring(0, $match.Groups[1].Index), "`n")).Count }
     }
 }
 
 function Get-StyleFileFinding([string]$Extension, [string]$Text) {
     $lines = $Text -split "`r?`n"
-    $css = $Extension -eq '.css'
+    $css = $Extension -eq $script:cssExtension
     $blocks = if ($css) { @([pscustomobject]@{ Css = $Text; FirstLine = 1 }) } else { @(Get-MarkupStyleBlock -Text $Text) }
     foreach ($block in $blocks) {
         foreach ($finding in @(Get-CssRuleFourteenRow -css $block.Css -firstLine $block.FirstLine)) {
-            $category = if ($css) { $finding.Category } else { "style-block-$($finding.Category)" }
+            $category = if ($css) { $finding.Category } else { $script:styleBlockCategoryFormat -f $finding.Category }
             [pscustomobject]@{ Line = $finding.Line; Category = $category; Disposition = $finding.Disposition; Raw = $lines[$finding.Line - 1] }
         }
     }
     if ($css) { return }
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if (Test-StyleAttribute -Line $lines[$i]) { [pscustomobject]@{ Line = $i + 1; Category = 'style-attribute'; Disposition = 'use-utilities'; Raw = $lines[$i] } }
+        if (Test-StyleAttribute -Line $lines[$i]) { [pscustomobject]@{ Line = $i + 1; Category = $script:styleAttributeCategory; Disposition = $script:useUtilitiesDisposition; Raw = $lines[$i] } }
     }
 }
 
@@ -65,8 +110,8 @@ function Test-CssTypeSelectorList([string]$selector) {
 
 function Get-CssThemeNameSet([string]$css) {
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($block in [regex]::Matches($css, '@theme\b[^{]*\{([^{}]*)\}')) {
-        foreach ($name in [regex]::Matches($block.Groups[1].Value, '(--[\w-]+)\s*:')) { [void]$names.Add($name.Groups[1].Value) }
+    foreach ($block in [regex]::Matches($css, $script:themeBlockPattern)) {
+        foreach ($name in [regex]::Matches($block.Groups[1].Value, $script:themeNamePattern)) { [void]$names.Add($name.Groups[1].Value) }
     }
     return , $names
 }
@@ -93,7 +138,7 @@ function Get-CssRuleFourteenRow([string]$css, [int]$firstLine) {
             continue
         }
         if ($character -eq '"' -or $character -eq "'") { $quote = $character }
-        if ($buffer.ToString().Trim() -eq '' -and $character -notmatch '\s') { $statementLine = $line }
+        if ([string]::IsNullOrWhiteSpace($buffer.ToString()) -and $character -notmatch '\s') { $statementLine = $line }
         foreach ($finding in @(Step-CssStructure -character $character -buffer $buffer -stack $stack -themeNames $themeNames -statementLine $statementLine)) { $found.Add($finding) }
     }
     return $found
@@ -131,29 +176,29 @@ function Step-CssStructure([char]$character, [Text.StringBuilder]$buffer, [Colle
 }
 
 function Get-CssStatementFinding([string]$statement, [int]$at, [Collections.Generic.List[string]]$stack, $themeNames) {
-    if ($statement -eq '') { return }
+    if ([string]::IsNullOrWhiteSpace($statement)) { return }
     if ($stack.Count -eq 0) {
-        if (-not $statement.StartsWith('@')) { [pscustomobject]@{ Line = $at; Category = 'authored-statement'; Disposition = 'use-utilities' } }
+        if (-not $statement.StartsWith($script:atRuleMark)) { [pscustomobject]@{ Line = $at; Category = $script:authoredStatementCategory; Disposition = $script:useUtilitiesDisposition } }
         return
     }
-    if ($stack | Where-Object { $_ -match '^@(?:theme|plugin|font-face)\b' }) { return }
+    if ($stack | Where-Object { $_ -match $script:configurationBlockPattern }) { return }
     $selector = $stack[$stack.Count - 1]
-    if ($statement.StartsWith('--')) {
+    if ($statement.StartsWith($script:customPropertyMark)) {
         if (-not (Test-SchemeRebinding -statement $statement -selector $selector -stack $stack -themeNames $themeNames)) {
-            [pscustomobject]@{ Line = $at; Category = 'custom-property'; Disposition = 'move-to-theme' }
+            [pscustomobject]@{ Line = $at; Category = $script:customPropertyCategory; Disposition = $script:moveToThemeDisposition }
         }
         return
     }
-    if (($stack -contains '@layer base') -and -not $selector.StartsWith('@') -and (Test-CssTypeSelectorList -selector $selector)) { return }
-    $category = if ($stack | Where-Object { $_ -match '^@keyframes\b' }) { 'authored-keyframes' }
-    elseif ($stack | Where-Object { $_ -match '^@utility\b' }) { 'authored-utility' }
-    else { 'authored-declaration' }
-    [pscustomobject]@{ Line = $at; Category = $category; Disposition = 'use-utilities' }
+    if (($stack -contains $script:baseLayerBlock) -and -not $selector.StartsWith($script:atRuleMark) -and (Test-CssTypeSelectorList -selector $selector)) { return }
+    $category = if ($stack | Where-Object { $_ -match $script:keyframesBlockPattern }) { $script:authoredKeyframesCategory }
+    elseif ($stack | Where-Object { $_ -match $script:utilityBlockPattern }) { $script:authoredUtilityCategory }
+    else { $script:authoredDeclarationCategory }
+    [pscustomobject]@{ Line = $at; Category = $category; Disposition = $script:useUtilitiesDisposition }
 }
 
 function Test-SchemeRebinding([string]$statement, [string]$selector, [Collections.Generic.List[string]]$stack, $themeNames) {
     $name = ($statement -split ':', 2)[0].Trim()
-    $value = if ($statement.Contains(':')) { ($statement -split ':', 2)[1].Trim() } else { '' }
+    $value = if ($statement.Contains(':')) { ($statement -split ':', 2)[1].Trim() } else { [string]::Empty }
     $inScheme = $stack | Where-Object { $_ -match $script:schemeMedia }
-    return [bool]($selector -eq ':root' -and $inScheme -and $themeNames.Contains($name) -and -not $value.StartsWith('var('))
+    return [bool]($selector -eq $script:rootSelector -and $inScheme -and $themeNames.Contains($name) -and -not $value.StartsWith($script:varFunction))
 }

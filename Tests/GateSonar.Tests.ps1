@@ -2,6 +2,7 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateExit.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateWebIO.ps1')
@@ -11,33 +12,47 @@ BeforeAll {
     function Stop-GateRun {
         [CmdletBinding(SupportsShouldProcess)]
         param([string]$name, [string]$detail)
-        if ($PSCmdlet.ShouldProcess($name, 'Stop')) { $script:GateStubBoundParameters = $PSBoundParameters }
+        if ($PSCmdlet.ShouldProcess($name)) { $script:GateStubBoundParameters = $PSBoundParameters }
     }
     function Use-GateModule([string]$module) { }
-    Mock Get-GateVariable { throw 'Get-GateVariable is an adapter, which a unit test replaces' }
-    $script:since = [DateTimeOffset]::Parse('2026-10-29T10:00:00Z')
-    $script:branches = '{"branches":[{"name":"branch-local-pc","analysisDate":"2026-10-29T10:05:00+0000"}]}'
-    $script:analyzedLines = Get-GeneratedNumber
-    $script:measures = '{"component":{"measures":[{"metric":"ncloc","value":"' + $script:analyzedLines + '"}]}}'
+    Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Read-GateWebText { throw [InvalidOperationException]::new() }
+    Mock Find-GateCommandPath { throw [InvalidOperationException]::new() }
+    Mock Test-GatePath { throw [InvalidOperationException]::new() }
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-Escaped([string]$Text) { [WildcardPattern]::Escape($Text) }
+    function Get-Moment { [DateTimeOffset]::FromUnixTimeSeconds([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - (Get-GeneratedNumber)) }
+    function ConvertTo-SonarWire([DateTimeOffset]$Moment) {
+        $text = $Moment.ToString($script:sonarDateFormat, [Globalization.CultureInfo]::InvariantCulture)
+        $text.Remove($text.LastIndexOf(':'), 1)
+    }
+    function Get-Measure([string]$Value) { @{ component = @{ measures = @(@{ metric = $script:sonarLinesMetric; value = $Value }) } } }
+    function Get-Issue { @{ rule = (Get-Word); component = "$(Get-Name):$(Get-Word)/$(Get-Word)"; line = (Get-GeneratedNumber); message = (Get-Word) } }
+    function Get-Report([object[]]$Issues = @()) { @{ total = $Issues.Count; issues = $Issues } }
+    function Format-Issue($Issue) { $script:sonarIssueListing -f $Issue.rule, (Get-SonarComponentPath $Issue.component), $Issue.line, $Issue.message }
 }
 
 Describe 'ConvertFrom-SonarDate' {
     It 'reads an offset without a colon' {
-        ConvertFrom-SonarDate -text '2026-10-29T10:05:00+0000' | Should -Be ([DateTimeOffset]::Parse('2026-10-29T10:05:00Z'))
+        $moment = Get-Moment
+        ConvertFrom-SonarDate -text (ConvertTo-SonarWire $moment) | Should -Be $moment
     }
     It 'reads a negative offset' {
-        (ConvertFrom-SonarDate -text '2026-10-29T05:05:00-0500').UtcDateTime | Should -Be ([DateTime]::Parse('2026-10-29T10:05:00Z').ToUniversalTime())
+        $moment = Get-Moment
+        $local = $moment.ToOffset([TimeSpan]::FromHours(-(Get-GeneratedNumber -Minimum 1 -Maximum 12)))
+        (ConvertFrom-SonarDate -text (ConvertTo-SonarWire $local)).UtcDateTime | Should -Be $moment.UtcDateTime
     }
 }
 
 Describe 'Get-SonarAnalysisScope' {
     It 'scopes a pull request analysis by its number' {
         $number = [string](Get-GeneratedNumber)
-        Get-SonarAnalysisScope -PullRequest $number -Branch (Get-LowercaseToken) | Should -BeExactly "pullRequest=$number"
+        Get-SonarAnalysisScope -PullRequest $number -Branch (Get-Word) | Should -BeExactly ($script:sonarPullRequestScope -f $number)
     }
     It 'scopes a branch analysis by its escaped name' {
-        $first, $second = (Get-LowercaseToken), (Get-LowercaseToken)
-        Get-SonarAnalysisScope -PullRequest $null -Branch "$first/$second" | Should -BeExactly "branch=$first%2F$second"
+        $branch = "$(Get-Word)/$(Get-Word)"
+        Get-SonarAnalysisScope -PullRequest $null -Branch $branch | Should -BeExactly ($script:sonarBranchScope -f [Uri]::EscapeDataString($branch))
     }
     It 'control: names no scope when neither a pull request nor a branch is given' {
         Get-SonarAnalysisScope -PullRequest $null -Branch $null | Should -BeNullOrEmpty
@@ -46,140 +61,152 @@ Describe 'Get-SonarAnalysisScope' {
 
 Describe 'Get-SonarAnalysisVerdict' {
     BeforeAll {
-        function Get-SonarReport([int]$Total, [object[]]$Issues) { [pscustomobject]@{ total = $Total; issues = $Issues } }
-        function Get-SonarMeasure([string]$Value) {
-            [pscustomobject]@{ component = [pscustomobject]@{ measures = @([pscustomobject]@{ metric = 'ncloc'; value = $Value }) } }
-        }
+        function ConvertTo-Wire($Value) { $Value | ConvertTo-FixtureJson | ConvertFrom-Json }
     }
+    BeforeEach { $script:scope = Get-Word }
 
     It 'passes a branch analysis holding code and no open issue' {
-        $code, $scope = (Get-GeneratedNumber), (Get-LowercaseToken)
-        $verdict = Get-SonarAnalysisVerdict -measures (Get-SonarMeasure ([string]$code)) -report (Get-SonarReport 0 @()) -Scope $scope
+        $code = Get-GeneratedNumber
+        $verdict = Get-SonarAnalysisVerdict -measures (ConvertTo-Wire (Get-Measure ([string]$code))) -report (ConvertTo-Wire (Get-Report)) -Scope $script:scope
         $verdict.Failed | Should -BeFalse
-        $verdict.Lines | Should -Be @("$code lines of code analyzed on $scope", "0 open Sonar issue(s) on $scope")
+        $verdict.Lines | Should -Be @(($script:sonarCodeLine -f $code, $script:scope), ($script:sonarOpenIssuesLine -f 0, $script:scope))
     }
     It 'must-block: a branch analysis whose ncloc is zero fails before the issues are read' {
-        $scope = Get-LowercaseToken
-        $verdict = Get-SonarAnalysisVerdict -measures (Get-SonarMeasure '0') -report (Get-SonarReport 0 @()) -Scope $scope
+        $verdict = Get-SonarAnalysisVerdict -measures (ConvertTo-Wire (Get-Measure ([string]0))) -report (ConvertTo-Wire (Get-Report)) -Scope $script:scope
         $verdict.Failed | Should -BeTrue
-        $verdict.Lines | Should -Be @("::error::the Sonar analysis on $scope holds no lines of code, so its sources were never analyzed")
+        $verdict.Lines | Should -Be @($script:sonarNoCodeLine -f $script:scope)
     }
     It 'must-block: a branch analysis with no ncloc measure fails' {
-        $measures = [pscustomobject]@{ component = [pscustomobject]@{ measures = @() } }
-        (Get-SonarAnalysisVerdict -measures $measures -report (Get-SonarReport 0 @()) -Scope (Get-LowercaseToken)).Failed | Should -BeTrue
+        $measures = ConvertTo-Wire @{ component = @{ measures = @() } }
+        (Get-SonarAnalysisVerdict -measures $measures -report (ConvertTo-Wire (Get-Report)) -Scope $script:scope).Failed | Should -BeTrue
     }
     It 'control: a pull request analysis is judged on its issues alone' {
-        $verdict = Get-SonarAnalysisVerdict -measures $null -report (Get-SonarReport 0 @()) -Scope (Get-LowercaseToken)
+        $verdict = Get-SonarAnalysisVerdict -measures $null -report (ConvertTo-Wire (Get-Report)) -Scope $script:scope
         $verdict.Failed | Should -BeFalse
-        $verdict.Lines[0] | Should -BeLike 'a pull request analysis that changes no source carries no ncloc*'
+        $verdict.Lines[0] | Should -BeExactly $script:sonarPullRequestNote
     }
     It 'must-block: an open issue fails and is named at its file and line' {
-        $rule, $message, $file, $line = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)
-        $issue = [pscustomobject]@{ component = "$(Get-LowercaseToken):$file"; line = $line; rule = $rule; message = $message }
-        $verdict = Get-SonarAnalysisVerdict -measures $null -report (Get-SonarReport 1 @($issue)) -Scope (Get-LowercaseToken)
+        $issue = Get-Issue
+        $verdict = Get-SonarAnalysisVerdict -measures $null -report (ConvertTo-Wire (Get-Report @($issue))) -Scope $script:scope
         $verdict.Failed | Should -BeTrue
-        $verdict.Lines | Should -Contain "::error file=$file,line=$line::$rule $message"
+        $verdict.Lines | Should -Contain ($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $issue.line, $issue.rule, $issue.message)
     }
     It 'must-block: an issue search with no total fails' {
-        $report = [pscustomobject]@{ issues = @() }
-        (Get-SonarAnalysisVerdict -measures $null -report $report -Scope (Get-LowercaseToken)).Failed | Should -BeTrue
+        $report = ConvertTo-Wire @{ issues = @() }
+        (Get-SonarAnalysisVerdict -measures $null -report $report -Scope $script:scope).Failed | Should -BeTrue
     }
 }
 
 Describe 'Get-SonarBranchName' {
     BeforeEach {
         $script:runKind = $null
-        $script:machine = Get-UppercaseToken
-        Mock Get-GateVariable { $null }
-        Mock Get-GateVariable { $script:runKind } -ParameterFilter { $Name -eq 'GATE_RUN_KIND' }
-        Mock Get-GateVariable { $script:machine } -ParameterFilter { $Name -eq 'COMPUTERNAME' }
+        $script:machine = Get-Name
+        Mock Get-GateVariable { $script:runKind } -ParameterFilter { $Name -eq $script:gateRunKindVariable }
+        Mock Get-GateVariable { $script:machine } -ParameterFilter { $Name -eq $script:machineNameVariable }
     }
-    AfterEach { $global:LASTEXITCODE = 0 }
 
     It 'names a session gate''s branch for its machine' {
-        Get-SonarBranchName | Should -Be "branch-local-$($script:machine.ToLowerInvariant())"
+        Get-SonarBranchName | Should -Be ($script:sonarLocalBranchFormat -f $script:machine.ToLowerInvariant())
     }
     It 'names a triage gate''s branch for its machine' {
-        $script:runKind = 'triage'
-        Get-SonarBranchName | Should -Be "branch-triage-$($script:machine.ToLowerInvariant())"
+        $script:runKind = $script:gateTriageRunKind
+        Get-SonarBranchName | Should -Be ($script:sonarTriageBranchFormat -f $script:machine.ToLowerInvariant())
     }
     It 'must-block: any other run kind fails the gate rather than analyze onto the operator''s branch' {
-        Mock Stop-GateRun { throw "stopped: $detail" }
-        $script:runKind = 'Triage'
-        { Get-SonarBranchName } | Should -Throw "stopped: GATE_RUN_KIND 'Triage' is neither unset nor triage"
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq 'Sonar branch' }
+        Mock Stop-GateRun { throw $detail }
+        $script:runKind = $script:gateTriageRunKind.Substring(0, 1).ToUpperInvariant() + $script:gateTriageRunKind.Substring(1)
+        $expected = $script:gateRunKindRefusal -f $script:gateRunKindVariable, $script:runKind, $script:gateTriageRunKind
+        { Get-SonarBranchName } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:sonarBranchStep }
     }
 }
 
 Describe 'Find-SonarScannerJavaHome' {
     BeforeEach {
-        $script:scannerHome = "C:\w\$(New-Guid)\sonar-scanner-9.9.9.9-windows-x64"
-        $script:java = Join-Path $script:scannerHome 'jre\bin\java.exe'
+        $script:scannerHome = Join-Path $TestDrive (Get-Word)
+        $script:javaHome = Join-Path $script:scannerHome $script:sonarJreFolder
         $script:existing = @()
-        Mock Find-GateCommandPath { throw "unexpected lookup of $Name" }
-        Mock Find-GateCommandPath { Join-Path $script:scannerHome 'bin\sonar-scanner.bat' } -ParameterFilter { $Name -eq 'sonar-scanner' }
+        Mock Find-GateCommandPath { Join-Path (Join-Path $script:scannerHome (Get-Word)) (Get-Word) } -ParameterFilter { $Name -eq $script:sonarScannerCommand }
         Mock Test-GatePath { $script:existing -contains $Path }
     }
 
     It 'must-not-find: no sonar-scanner on PATH yields none' {
-        Mock Find-GateCommandPath { $null } -ParameterFilter { $Name -eq 'sonar-scanner' }
+        Mock Find-GateCommandPath { $null } -ParameterFilter { $Name -eq $script:sonarScannerCommand }
         Find-SonarScannerJavaHome | Should -BeNullOrEmpty
     }
     It 'must-not-find: a scanner with no jre beside it yields none' {
         Find-SonarScannerJavaHome | Should -BeNullOrEmpty
     }
     It 'the jre beside the scanner on PATH is found, whatever version names its folder' {
-        $script:existing = @($script:java)
-        Find-SonarScannerJavaHome | Should -BeExactly (Join-Path $script:scannerHome 'jre')
+        $script:existing = @(Join-Path $script:javaHome $script:sonarJavaPath)
+        Find-SonarScannerJavaHome | Should -BeExactly $script:javaHome
     }
 }
 
 Describe 'Test-SonarIssueReport' {
+    BeforeAll {
+        function Invoke-Report([string]$Branch = $script:branch, [DateTimeOffset]$Since = $script:since, [string]$Measures = $script:measures, [string]$Issues = $script:issues, [string]$Branches = $script:branches) {
+            Test-SonarIssueReport -Name $script:step -branchesJson $Branches -measuresJson $Measures -issuesJson $Issues -branch $Branch -since $Since
+        }
+    }
     BeforeEach {
         Mock Use-GateModule { }
         Mock Write-Row { }
-        Mock Publish-GateLine { }; Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
-        Mock Stop-GateRun { throw "stopped: $detail" }
+        Mock Publish-GateLine { }
+        Mock Stop-GateRun { throw $detail }
+        $script:step = Get-Name
+        $script:branch = Get-Word
+        $script:analyzed = Get-Moment
+        $script:since = $script:analyzed.AddSeconds(-(Get-GeneratedNumber))
+        $script:lines = Get-GeneratedNumber
+        $script:branches = @{ branches = @(@{ name = $script:branch; analysisDate = (ConvertTo-SonarWire $script:analyzed) }) } | ConvertTo-FixtureJson
+        $script:measures = Get-Measure ([string]$script:lines) | ConvertTo-FixtureJson
+        $script:issues = Get-Report | ConvertTo-FixtureJson
     }
 
     It 'passes a fresh analysis with no open issue' {
-        Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"total":0,"issues":[]}' -branch 'branch-local-pc' -since $script:since
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq 'PASS' -and $detail -like "0 open issues on branch-local-pc, $($script:analyzedLines) lines of code analyzed*" }
+        Invoke-Report
+        Should -Invoke Write-Row -ParameterFilter {
+            $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:sonarCleanDetail -f $script:branch, $script:lines, $script:analyzed.ToString($script:gateMomentFormat)) }
     }
     It 'records its own module, so an edit to GateSonar.ps1 reruns the Sonar step' {
-        Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"total":0,"issues":[]}' -branch 'branch-local-pc' -since $script:since
-        Should -Invoke Use-GateModule -Times 1 -Exactly -ParameterFilter { $module -eq 'GateSonar.ps1' }
+        Invoke-Report
+        $script:gateSonarModule | Should -BeExactly (Split-Path -Leaf (Get-Command Test-SonarIssueReport).ScriptBlock.File)
+        Should -Invoke Use-GateModule -Times 1 -Exactly -ParameterFilter { $module -eq $script:gateSonarModule }
     }
     It 'prints each open issue and stops' {
-        $issues = '{"total":2,"issues":[{"rule":"csharpsquid:S1481","component":"fleet_App:src/A.cs","line":7,"message":"Remove x"},' +
-            '{"rule":"typescript:S2","component":"fleet_App:web/b.ts","line":3,"message":"second smell"}]}'
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson $issues -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: 2 open issue(s)*'
-        Should -Invoke Publish-GateLine -ParameterFilter { $Text -like '*csharpsquid:S1481 src/A.cs:7 Remove x*' }
-        Should -Invoke Publish-GateLine -ParameterFilter { $Text -like '*typescript:S2 web/b.ts:3 second smell*' }
+        $script:first, $script:second = (Get-Issue), (Get-Issue)
+        $open = @($script:first, $script:second)
+        $expected = $script:sonarOpenIssuesDetail -f $open.Count, $script:branch
+        { Invoke-Report -Issues (Get-Report $open | ConvertTo-FixtureJson) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq (Format-Issue $script:first) }
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq (Format-Issue $script:second) }
     }
     It 'stops on a branch SonarCloud holds no analysis of' {
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"total":0}' -branch 'branch-triage-pc' -since $script:since } | Should -Throw 'stopped:*no analysis of branch branch-triage-pc*'
+        $other = Get-Word
+        { Invoke-Report -Branch $other } | Should -Throw -ExpectedMessage (Get-Escaped ($script:sonarNoAnalysis -f $other))
     }
     It 'stops on an analysis older than this run' {
-        $late = [DateTimeOffset]::Parse('2026-10-29T10:06:00Z')
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"total":0}' -branch 'branch-local-pc' -since $late } | Should -Throw 'stopped:*predates this run*'
+        $late = $script:analyzed.AddSeconds((Get-GeneratedNumber))
+        $expected = $script:sonarStaleAnalysis -f $script:branch, $script:analyzed.ToString($script:gateMomentFormat), $late.ToString($script:gateMomentFormat)
+        { Invoke-Report -Since $late } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'counts an analysis in the run''s own second as fresh' {
-        $within = [DateTimeOffset]::Parse('2026-10-29T10:05:00.700Z')
-        Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"total":0}' -branch 'branch-local-pc' -since $within
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq 'PASS' }
+        Invoke-Report -Since $script:analyzed.AddMilliseconds((Get-GeneratedNumber -Minimum 1 -Maximum 999))
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict }
     }
     It 'must-block: an analysis with no ncloc measure stops though it holds no open issue' {
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson '{"component":{"measures":[]}}' -issuesJson '{"total":0,"issues":[]}' -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: the analysis of branch-local-pc holds no lines of code*'
+        $measures = @{ component = @{ measures = @() } } | ConvertTo-FixtureJson
+        { Invoke-Report -Measures $measures } | Should -Throw -ExpectedMessage (Get-Escaped ($script:sonarNoCode -f $script:branch))
     }
     It 'must-block: an analysis whose ncloc is zero stops though it holds no open issue' {
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson '{"component":{"measures":[{"metric":"ncloc","value":"0"}]}}' -issuesJson '{"total":0,"issues":[]}' -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: the analysis of branch-local-pc holds no lines of code*'
+        { Invoke-Report -Measures (Get-Measure ([string]0) | ConvertTo-FixtureJson) } | Should -Throw -ExpectedMessage (Get-Escaped ($script:sonarNoCode -f $script:branch))
     }
     It 'stops on a search that returned no total' {
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson $script:branches -measuresJson $script:measures -issuesJson '{"issues":[]}' -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: the issue search returned no total'
+        { Invoke-Report -Issues (@{ issues = @() } | ConvertTo-FixtureJson) } | Should -Throw -ExpectedMessage (Get-Escaped $script:sonarNoTotal)
     }
     It 'stops on a response that is not JSON' {
-        { Test-SonarIssueReport -Name 'Sonar' -branchesJson 'not json' -measuresJson '{}' -issuesJson '{}' -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: unparsable SonarCloud response*'
+        { Invoke-Report -Branches (Get-Word) } | Should -Throw -ExpectedMessage "$(Get-Escaped ($script:sonarUnparsable -f $null))*"
     }
 }
 
@@ -188,67 +215,86 @@ Describe 'Assert-SonarScanExit' {
         Mock Use-GateModule { }
         Mock Write-Row { }
         Mock Publish-GateLine { }
-        Mock Stop-GateRun { throw "stopped: $detail" }
-        $script:metric = [guid]::NewGuid().ToString('N')
-        $script:rule = [guid]::NewGuid().ToString('N')
-        $script:token = Get-LowercaseToken
-        Mock Get-GateVariable { $script:token } -ParameterFilter { $Name -eq 'SONAR_TOKEN' }
+        Mock Stop-GateRun { throw $detail }
+        $script:step = Get-Name
+        $script:projectKey = Get-Name
+        $script:branch = Get-Word
+        $script:token = Get-Word
+        $script:exitCode = Get-GeneratedNumber
+        $script:scope = Get-SonarAnalysisScope -Branch $script:branch
+        Mock Get-GateVariable { $script:token } -ParameterFilter { $Name -eq $script:sonarTokenVariable }
     }
     AfterEach { $global:LASTEXITCODE = 0 }
 
     It 'must-send: the quality gate query carries SONAR_TOKEN as its basic credential' {
-        $expected = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($script:token):"))
-        Mock Read-GateWebText { throw 'refused' }
-        $global:LASTEXITCODE = 1
-        { Assert-SonarScanExit -Name 'Sonar' -projectKey 'fleet_App' -branch 'main' } | Should -Throw
+        $expected = "$($script:sonarAuthorizationScheme) " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($script:token):"))
+        $global:LASTEXITCODE = $script:exitCode
+        { Assert-SonarScanExit -Name $script:step -projectKey $script:projectKey -branch $script:branch } | Should -Throw
         Should -Invoke Read-GateWebText -ParameterFilter { $Headers.Authorization -eq $expected }
     }
-
     It 'must-list: a red quality gate prints each failing condition and open issue and stops naming both counts' {
-        $status = '{"projectStatus":{"status":"ERROR","conditions":[{"status":"ERROR","metricKey":"' + $script:metric +
-            '","comparator":"LT","errorThreshold":"80","actualValue":"64.8"},{"status":"OK","metricKey":"kept","comparator":"GT","errorThreshold":"1","actualValue":"1"}]}}'
-        $issues = '{"total":1,"issues":[{"rule":"' + $script:rule + '","component":"fleet_App:src/A.ps1","line":61,"message":"Change case"}]}'
-        Mock Read-GateWebText { throw "unexpected query $Uri" }
-        Mock Read-GateWebText { $status } -ParameterFilter { $Uri -eq 'https://sonarcloud.io/api/qualitygates/project_status?projectKey=fleet_App&branch=main' }
-        Mock Read-GateWebText { $issues } -ParameterFilter { $Uri -eq 'https://sonarcloud.io/api/issues/search?componentKeys=fleet_App&branch=main&issueStatuses=OPEN,CONFIRMED&ps=500' }
-        $global:LASTEXITCODE = 1
-        { Assert-SonarScanExit -Name 'Sonar' -projectKey 'fleet_App' -branch 'main' } | Should -Throw 'stopped: exit 1, quality gate ERROR: 1 failing condition(s), 1 open issue(s)*'
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -like "*quality gate: $($script:metric) LT 80, actual 64.8*" }
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -like '*quality gate: kept*' }
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -like "*$($script:rule) src/A.ps1:61 Change case*" }
+        $failed = @{ status = $script:sonarErrorStatus; metricKey = (Get-Word); comparator = (Get-Name); errorThreshold = [string](Get-GeneratedNumber); actualValue = [string](Get-GeneratedNumber) }
+        $kept = @{ status = (Get-Name); metricKey = (Get-Word); comparator = (Get-Name); errorThreshold = [string](Get-GeneratedNumber); actualValue = [string](Get-GeneratedNumber) }
+        $script:status = @{ projectStatus = @{ status = $script:sonarErrorStatus; conditions = @($failed, $kept) } } | ConvertTo-FixtureJson
+        $script:issue = Get-Issue
+        $script:openIssues = Get-Report @($script:issue) | ConvertTo-FixtureJson
+        $script:gateUri = $script:sonarQualityGateUri -f $script:sonarServer, [Uri]::EscapeDataString($script:projectKey), $script:scope
+        $script:issuesUri = Get-SonarIssuesUri -Server $script:sonarServer -ProjectKey $script:projectKey -Scope $script:scope
+        Mock Read-GateWebText { $script:status } -ParameterFilter { $Uri -eq $script:gateUri }
+        Mock Read-GateWebText { $script:openIssues } -ParameterFilter { $Uri -eq $script:issuesUri }
+        $global:LASTEXITCODE = $script:exitCode
+        $expected = $script:sonarRedGateDetail -f $script:exitCode, $script:sonarErrorStatus, 1, 1
+        { Assert-SonarScanExit -Name $script:step -projectKey $script:projectKey -branch $script:branch } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+        $script:failedLine = $script:sonarConditionListing -f $failed.metricKey, $failed.comparator, $failed.errorThreshold, $failed.actualValue
+        $script:keptLine = $script:sonarConditionListing -f $kept.metricKey, $kept.comparator, $kept.errorThreshold, $kept.actualValue
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:failedLine }
+        Should -Invoke Publish-GateLine -Times 0 -Exactly -ParameterFilter { $Text -eq $script:keptLine }
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq (Format-Issue $script:issue) }
     }
     It 'control: a zero exit passes without querying SonarCloud' {
-        Mock Read-GateWebText { throw 'queried' }
         $global:LASTEXITCODE = 0
-        Assert-SonarScanExit -Name 'Sonar' -projectKey 'fleet_App' -branch 'main'
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $verdict -eq 'PASS' }
+        Assert-SonarScanExit -Name $script:step -projectKey $script:projectKey -branch $script:branch
+        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gatePassVerdict }
         Should -Invoke Read-GateWebText -Times 0
     }
     It 'stops naming the exit when the quality gate cannot be read' {
-        Mock Read-GateWebText { throw 'offline' }
-        $global:LASTEXITCODE = 3
-        { Assert-SonarScanExit -Name 'Sonar' -projectKey 'fleet_App' -branch 'main' } | Should -Throw 'stopped: exit 3, and the quality gate could not be read*'
+        $reason = Get-Word
+        Mock Read-GateWebText { throw $reason }
+        $global:LASTEXITCODE = $script:exitCode
+        $expected = $script:sonarUnreadableGate -f $script:exitCode, ($script:sonarQueryFailed -f $reason)
+        { Assert-SonarScanExit -Name $script:step -projectKey $script:projectKey -branch $script:branch } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
 }
 
 Describe 'Assert-NoOpenSonarIssue' {
     BeforeEach {
         Mock Use-GateModule { }
-        Mock Stop-GateRun { throw "stopped: $detail" }
+        Mock Stop-GateRun { throw $detail }
         Mock Test-SonarIssueReport { }
-        Mock Get-GateVariable { Get-LowercaseToken } -ParameterFilter { $Name -eq 'SONAR_TOKEN' }
+        Mock Get-GateVariable { Get-Word } -ParameterFilter { $Name -eq $script:sonarTokenVariable }
+        $script:step = Get-Name
+        $script:projectKey = Get-Name
+        $script:branch = Get-Word
+        $script:since = Get-Moment
     }
 
     It 'queries the branch list, the lines of code and the open issues, then judges the report' {
-        Mock Read-GateWebText { throw "unexpected query $Uri" }
-        Mock Read-GateWebText { 'branches' } -ParameterFilter { $Uri -eq 'https://sonarcloud.io/api/project_branches/list?project=fleet_App' }
-        Mock Read-GateWebText { 'measures' } -ParameterFilter { $Uri -eq 'https://sonarcloud.io/api/measures/component?component=fleet_App&branch=branch-local-pc&metricKeys=ncloc' }
-        Mock Read-GateWebText { 'issues' } -ParameterFilter { $Uri -eq 'https://sonarcloud.io/api/issues/search?componentKeys=fleet_App&branch=branch-local-pc&issueStatuses=OPEN,CONFIRMED&ps=500' }
-        Assert-NoOpenSonarIssue -Name 'Sonar' -projectKey 'fleet_App' -branch 'branch-local-pc' -since $script:since
-        Should -Invoke Test-SonarIssueReport -ParameterFilter { $branchesJson -eq 'branches' -and $measuresJson -eq 'measures' -and $issuesJson -eq 'issues' }
+        $scope = Get-SonarAnalysisScope -Branch $script:branch
+        $script:branchesUri = $script:sonarBranchesUri -f $script:sonarServer, [Uri]::EscapeDataString($script:projectKey)
+        $script:measuresUri = Get-SonarMeasuresUri -Server $script:sonarServer -ProjectKey $script:projectKey -Scope $scope
+        $script:issuesUri = Get-SonarIssuesUri -Server $script:sonarServer -ProjectKey $script:projectKey -Scope $scope
+        $script:branchesAnswer, $script:measuresAnswer, $script:issuesAnswer = (Get-Word), (Get-Word), (Get-Word)
+        Mock Read-GateWebText { $script:branchesAnswer } -ParameterFilter { $Uri -eq $script:branchesUri }
+        Mock Read-GateWebText { $script:measuresAnswer } -ParameterFilter { $Uri -eq $script:measuresUri }
+        Mock Read-GateWebText { $script:issuesAnswer } -ParameterFilter { $Uri -eq $script:issuesUri }
+        Assert-NoOpenSonarIssue -Name $script:step -projectKey $script:projectKey -branch $script:branch -since $script:since
+        Should -Invoke Test-SonarIssueReport -Times 1 -Exactly -ParameterFilter {
+            $branchesJson -eq $script:branchesAnswer -and $measuresJson -eq $script:measuresAnswer -and $issuesJson -eq $script:issuesAnswer }
     }
     It 'stops when SonarCloud cannot be queried' {
-        Mock Read-GateWebText { throw 'offline' }
-        { Assert-NoOpenSonarIssue -Name 'Sonar' -projectKey 'fleet_App' -branch 'branch-local-pc' -since $script:since } | Should -Throw 'stopped: the SonarCloud query failed*'
+        $reason = Get-Word
+        Mock Read-GateWebText { throw $reason }
+        { Assert-NoOpenSonarIssue -Name $script:step -projectKey $script:projectKey -branch $script:branch -since $script:since } |
+            Should -Throw -ExpectedMessage (Get-Escaped ($script:sonarQueryFailed -f $reason))
     }
 }

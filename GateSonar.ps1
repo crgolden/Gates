@@ -1,41 +1,97 @@
+$script:gateSonarModule = Split-Path -Leaf $PSCommandPath
+$script:sonarServer = 'https://sonarcloud.io'
+$script:sonarTokenVariable = 'SONAR_TOKEN'
+$script:sonarAuthorizationScheme = 'Basic'
+$script:sonarScannerCommand = 'sonar-scanner'
+$script:sonarJreFolder = 'jre'
+$script:sonarJavaPath = 'bin\java.exe'
+$script:sonarNoJava = "$($script:sonarScannerCommand) is not on PATH with its bundled $(Join-Path $script:sonarJreFolder $script:sonarJavaPath) beside its bin folder"
+$script:sonarBranchStep = 'Sonar branch'
+$script:sonarLocalBranchFormat = 'branch-local-{0}'
+$script:sonarTriageBranchFormat = 'branch-triage-{0}'
+$script:sonarDateFormat = "yyyy-MM-dd'T'HH:mm:sszzz"
+$script:sonarLinesMetric = 'ncloc'
+$script:sonarPullRequestScope = 'pullRequest={0}'
+$script:sonarBranchScope = 'branch={0}'
+$script:sonarErrorStatus = 'ERROR'
+$script:sonarBranchesUri = '{0}/api/project_branches/list?project={1}'
+$script:sonarMeasuresUri = '{0}/api/measures/component?component={1}&{2}&metricKeys={3}'
+$script:sonarIssuesUri = '{0}/api/issues/search?componentKeys={1}&{2}&issueStatuses=OPEN,CONFIRMED&ps=500'
+$script:sonarQualityGateUri = '{0}/api/qualitygates/project_status?projectKey={1}&{2}'
+$script:sonarNoCodeLine = '::error::the Sonar analysis on {0} holds no lines of code, so its sources were never analyzed'
+$script:sonarCodeLine = '{0} lines of code analyzed on {1}'
+$script:sonarPullRequestNote = 'a pull request analysis that changes no source carries no ncloc, so the lines-of-code check runs on the branch analysis after the merge'
+$script:sonarIssueAnnotation = '::error file={0},line={1}::{2} {3}'
+$script:sonarOpenIssuesLine = '{0} open Sonar issue(s) on {1}'
+$script:sonarUnparsable = 'unparsable SonarCloud response: {0}'
+$script:sonarNoAnalysis = 'SonarCloud holds no analysis of branch {0}'
+$script:sonarStaleAnalysis = 'the latest analysis of {0} ({1}) predates this run ({2})'
+$script:sonarNoCode = 'the analysis of {0} holds no lines of code, so its sources were never analyzed'
+$script:sonarNoTotal = 'the issue search returned no total'
+$script:sonarIssueListing = '    {0} {1}:{2} {3}'
+$script:sonarCleanDetail = '0 open issues on {0}, {1} lines of code analyzed {2}'
+$script:sonarOpenIssuesDetail = '{0} open issue(s) on {1} (listed above)'
+$script:sonarUnreadableGate = 'exit {0}, and the quality gate could not be read: {1}'
+$script:sonarConditionListing = '    quality gate: {0} {1} {2}, actual {3}'
+$script:sonarRedGateDetail = 'exit {0}, quality gate {1}: {2} failing condition(s), {3} open issue(s) (listed above)'
+$script:sonarQueryFailed = 'the SonarCloud query failed: {0}'
+
 function Find-SonarScannerJavaHome {
-    $scanner = Find-GateCommandPath -Name 'sonar-scanner'
+    $scanner = Find-GateCommandPath -Name $script:sonarScannerCommand
     if (-not $scanner) { return $null }
-    $javaHome = Join-Path (Split-Path -Parent (Split-Path -Parent $scanner)) 'jre'
-    if (Test-GatePath -Path (Join-Path $javaHome 'bin\java.exe')) { return $javaHome }
+    $javaHome = Join-Path (Split-Path -Parent (Split-Path -Parent $scanner)) $script:sonarJreFolder
+    if (Test-GatePath -Path (Join-Path $javaHome $script:sonarJavaPath)) { return $javaHome }
     return $null
 }
 
 function Get-SonarScannerJavaHome([string]$name) {
-    Use-GateModule 'GateSonar.ps1'
+    Use-GateModule $script:gateSonarModule
     $javaHome = Find-SonarScannerJavaHome
-    if (-not $javaHome) { Stop-GateRun $name 'sonar-scanner is not on PATH with its bundled jre\bin\java.exe beside its bin folder' }
+    if (-not $javaHome) { Stop-GateRun $name $script:sonarNoJava }
     return $javaHome
 }
 
 function Get-SonarBranchName {
-    $machine = ([string](Get-GateVariable -Name 'COMPUTERNAME')).ToLowerInvariant()
-    if ([string]::IsNullOrWhiteSpace($(Get-GateVariable 'GATE_RUN_KIND'))) { return "branch-local-$machine" }
-    if ([string]::Equals($(Get-GateVariable 'GATE_RUN_KIND'), 'triage', [StringComparison]::Ordinal)) { return "branch-triage-$machine" }
-    Stop-GateRun 'Sonar branch' "GATE_RUN_KIND '$(Get-GateVariable 'GATE_RUN_KIND')' is neither unset nor triage"
+    $machine = ([string](Get-GateVariable -Name $script:machineNameVariable)).ToLowerInvariant()
+    $kind = Get-GateVariable -Name $script:gateRunKindVariable
+    if ([string]::IsNullOrWhiteSpace($kind)) { return $script:sonarLocalBranchFormat -f $machine }
+    if ([string]::Equals($kind, $script:gateTriageRunKind, [StringComparison]::Ordinal)) { return $script:sonarTriageBranchFormat -f $machine }
+    Stop-GateRun $script:sonarBranchStep ($script:gateRunKindRefusal -f $script:gateRunKindVariable, $kind, $script:gateTriageRunKind)
 }
 
 function ConvertFrom-SonarDate([string]$text) {
-    return [DateTimeOffset]::ParseExact(($text -replace '([+-]\d{2})(\d{2})$', '$1:$2'), "yyyy-MM-dd'T'HH:mm:sszzz",
+    return [DateTimeOffset]::ParseExact(($text -replace '([+-]\d{2})(\d{2})$', '$1:$2'), $script:sonarDateFormat,
         [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Get-SonarHeader {
+    $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$(Get-GateVariable -Name $script:sonarTokenVariable):"))
+    @{ Authorization = "$($script:sonarAuthorizationScheme) $auth" }
+}
+
+function Get-SonarComponentPath([string]$Component) {
+    $Component -replace '^[^:]*:'
+}
+
 function Read-SonarLinesOfCode($measures) {
-    $ncloc = @($measures.component.measures | Where-Object { $_.metric -ceq 'ncloc' })
+    $ncloc = @($measures.component.measures | Where-Object { $_.metric -ceq $script:sonarLinesMetric })
     $lines = 0
     if ($ncloc.Count -ne 1 -or -not [int]::TryParse([string]$ncloc[0].value, [ref]$lines)) { return 0 }
     return $lines
 }
 
 function Get-SonarAnalysisScope([string]$PullRequest, [string]$Branch) {
-    if (-not [string]::IsNullOrWhiteSpace($PullRequest)) { return "pullRequest=$([Uri]::EscapeDataString($PullRequest))" }
-    if (-not [string]::IsNullOrWhiteSpace($Branch)) { return "branch=$([Uri]::EscapeDataString($Branch))" }
+    if (-not [string]::IsNullOrWhiteSpace($PullRequest)) { return $script:sonarPullRequestScope -f [Uri]::EscapeDataString($PullRequest) }
+    if (-not [string]::IsNullOrWhiteSpace($Branch)) { return $script:sonarBranchScope -f [Uri]::EscapeDataString($Branch) }
     return $null
+}
+
+function Get-SonarMeasuresUri([string]$Server, [string]$ProjectKey, [string]$Scope) {
+    $script:sonarMeasuresUri -f $Server, [Uri]::EscapeDataString($ProjectKey), $Scope, $script:sonarLinesMetric
+}
+
+function Get-SonarIssuesUri([string]$Server, [string]$ProjectKey, [string]$Scope) {
+    $script:sonarIssuesUri -f $Server, [Uri]::EscapeDataString($ProjectKey), $Scope
 }
 
 function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
@@ -43,16 +99,16 @@ function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
     if ($null -ne $measures) {
         $code = Read-SonarLinesOfCode $measures
         if ($code -le 0) {
-            $lines.Add("::error::the Sonar analysis on $scope holds no lines of code, so its sources were never analyzed")
+            $lines.Add(($script:sonarNoCodeLine -f $scope))
             return [pscustomobject]@{ Lines = $lines.ToArray(); Failed = $true }
         }
-        $lines.Add("$code lines of code analyzed on $scope")
+        $lines.Add(($script:sonarCodeLine -f $code, $scope))
     }
-    else { $lines.Add('a pull request analysis that changes no source carries no ncloc, so the lines-of-code check runs on the branch analysis after the merge') }
+    else { $lines.Add($script:sonarPullRequestNote) }
     foreach ($issue in @($report.issues)) {
-        $lines.Add("::error file=$($issue.component -replace '^[^:]*:'),line=$($issue.line)::$($issue.rule) $($issue.message)")
+        $lines.Add(($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $issue.line, $issue.rule, $issue.message))
     }
-    $lines.Add("$($report.total) open Sonar issue(s) on $scope")
+    $lines.Add(($script:sonarOpenIssuesLine -f $report.total, $scope))
     [pscustomobject]@{ Lines = $lines.ToArray(); Failed = ($null -eq $report.total -or $report.total -ne 0) }
 }
 
@@ -62,83 +118,76 @@ function Read-SonarIssueReport([string]$branchesJson, [string]$measuresJson, [st
         $measures = $measuresJson | ConvertFrom-Json -DateKind String
         $report = $issuesJson | ConvertFrom-Json -DateKind String
     }
-    catch { return [pscustomobject]@{ Problem = "unparsable SonarCloud response: $_" } }
+    catch { return [pscustomobject]@{ Problem = $script:sonarUnparsable -f $_ } }
     $analysis = @($branches.branches | Where-Object { $_.name -ceq $branch })
-    if ($analysis.Count -ne 1 -or -not $analysis[0].analysisDate) { return [pscustomobject]@{ Problem = "SonarCloud holds no analysis of branch $branch" } }
+    if ($analysis.Count -ne 1 -or -not $analysis[0].analysisDate) { return [pscustomobject]@{ Problem = $script:sonarNoAnalysis -f $branch } }
     $analysedAt = ConvertFrom-SonarDate -text $analysis[0].analysisDate
     $floor = $since.AddTicks(-($since.Ticks % [TimeSpan]::TicksPerSecond))
-    if ($analysedAt -lt $floor) { return [pscustomobject]@{ Problem = "the latest analysis of $branch ($($analysedAt.ToString('o'))) predates this run ($($floor.ToString('o')))" } }
+    if ($analysedAt -lt $floor) { return [pscustomobject]@{ Problem = $script:sonarStaleAnalysis -f $branch, $analysedAt.ToString($script:gateMomentFormat), $floor.ToString($script:gateMomentFormat) } }
     $lines = Read-SonarLinesOfCode $measures
-    if ($lines -le 0) { return [pscustomobject]@{ Problem = "the analysis of $branch holds no lines of code, so its sources were never analyzed" } }
-    if ($null -eq $report.total) { return [pscustomobject]@{ Problem = 'the issue search returned no total' } }
+    if ($lines -le 0) { return [pscustomobject]@{ Problem = $script:sonarNoCode -f $branch } }
+    if ($null -eq $report.total) { return [pscustomobject]@{ Problem = $script:sonarNoTotal } }
     [pscustomobject]@{ Problem = $null; AnalysedAt = $analysedAt; Lines = $lines; Total = [int]$report.total; Issues = @($report.issues) }
 }
 
 function Show-SonarIssue($issues) {
-    $issues | ForEach-Object {
-        Publish-GateLine -Text ("    {0} {1}:{2} {3}" -f $_.rule, ($_.component -replace '^[^:]*:'), $_.line, $_.message)
+    @($issues) | Where-Object { $_ } | ForEach-Object {
+        Publish-GateLine -Text ($script:sonarIssueListing -f $_.rule, (Get-SonarComponentPath $_.component), $_.line, $_.message)
     }
 }
 
 function Test-SonarIssueReport([string]$name, [string]$branchesJson, [string]$measuresJson, [string]$issuesJson, [string]$branch, [DateTimeOffset]$since) {
-    Use-GateModule 'GateSonar.ps1'
+    Use-GateModule $script:gateSonarModule
     $read = Read-SonarIssueReport -branchesJson $branchesJson -measuresJson $measuresJson -issuesJson $issuesJson -branch $branch -since $since
     if ($read.Problem) { Stop-GateRun $name $read.Problem }
-    if ($read.Total -eq 0) { Write-Row $name 'PASS' "0 open issues on $branch, $($read.Lines) lines of code analyzed $($read.AnalysedAt.ToString('o'))"; return }
+    if ($read.Total -eq 0) { Write-Row $name $script:gatePassVerdict ($script:sonarCleanDetail -f $branch, $read.Lines, $read.AnalysedAt.ToString($script:gateMomentFormat)); return }
     Show-SonarIssue $read.Issues
-    Stop-GateRun $name "$($read.Total) open issue(s) on $branch (listed above)"
+    Stop-GateRun $name ($script:sonarOpenIssuesDetail -f $read.Total, $branch)
 }
 
 function Get-SonarIssueResponse([string]$projectKey, [string]$branch, [string]$server) {
-    $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$(Get-GateVariable -Name 'SONAR_TOKEN'):"))
-    $headers = @{ Authorization = "Basic $auth" }
-    $project = [Uri]::EscapeDataString($projectKey)
-    $branchQuery = [Uri]::EscapeDataString($branch)
+    $headers = Get-SonarHeader
+    $scope = Get-SonarAnalysisScope -Branch $branch
     [pscustomobject]@{
-        Branches = Read-GateWebText -Uri "$server/api/project_branches/list?project=$project" -Headers $headers
-        Measures = Read-GateWebText -Uri "$server/api/measures/component?component=$project&branch=$branchQuery&metricKeys=ncloc" -Headers $headers
-        Issues   = Read-GateWebText -Headers $headers `
-            -Uri "$server/api/issues/search?componentKeys=$project&branch=$branchQuery&issueStatuses=OPEN,CONFIRMED&ps=500"
+        Branches = Read-GateWebText -Uri ($script:sonarBranchesUri -f $server, [Uri]::EscapeDataString($projectKey)) -Headers $headers
+        Measures = Read-GateWebText -Uri (Get-SonarMeasuresUri -Server $server -ProjectKey $projectKey -Scope $scope) -Headers $headers
+        Issues   = Read-GateWebText -Uri (Get-SonarIssuesUri -Server $server -ProjectKey $projectKey -Scope $scope) -Headers $headers
     }
 }
 
 function Test-SonarQualityGateReport([string]$name, [int]$exitCode, [string]$statusJson, [string]$issuesJson) {
-    Use-GateModule 'GateSonar.ps1'
+    Use-GateModule $script:gateSonarModule
     try {
         $status = ($statusJson | ConvertFrom-Json -DateKind String).projectStatus
         $report = $issuesJson | ConvertFrom-Json -DateKind String
     }
-    catch { Stop-GateRun $name "exit $exitCode, and the quality gate could not be read: unparsable SonarCloud response: $_" }
-    $failing = @($status.conditions | Where-Object { $_.status -ceq 'ERROR' })
+    catch { Stop-GateRun $name ($script:sonarUnreadableGate -f $exitCode, ($script:sonarUnparsable -f $_)) }
+    $failing = @($status.conditions | Where-Object { $_.status -ceq $script:sonarErrorStatus })
     $failing | ForEach-Object {
-        Publish-GateLine -Text ("    quality gate: {0} {1} {2}, actual {3}" -f $_.metricKey, $_.comparator, $_.errorThreshold, $_.actualValue)
+        Publish-GateLine -Text ($script:sonarConditionListing -f $_.metricKey, $_.comparator, $_.errorThreshold, $_.actualValue)
     }
-    @($report.issues) | Where-Object { $_ } | ForEach-Object {
-        Publish-GateLine -Text ("    {0} {1}:{2} {3}" -f $_.rule, ($_.component -replace '^[^:]*:'), $_.line, $_.message)
-    }
-    Stop-GateRun $name "exit $exitCode, quality gate $($status.status): $($failing.Count) failing condition(s), $([int]$report.total) open issue(s) (listed above)"
+    Show-SonarIssue $report.issues
+    Stop-GateRun $name ($script:sonarRedGateDetail -f $exitCode, $status.status, $failing.Count, [int]$report.total)
 }
 
-function Assert-SonarScanExit([string]$name, [string]$projectKey, [string]$branch, [string]$server = 'https://sonarcloud.io') {
-    Use-GateModule 'GateSonar.ps1'
+function Assert-SonarScanExit([string]$name, [string]$projectKey, [string]$branch, [string]$server = $script:sonarServer) {
+    Use-GateModule $script:gateSonarModule
     $exitCode = $global:LASTEXITCODE
-    if ($null -eq $exitCode) { Stop-GateRun $name 'command never ran' }
-    if ($exitCode -eq 0) { Write-Row $name 'PASS' ''; return }
-    $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$(Get-GateVariable -Name 'SONAR_TOKEN'):"))
-    $headers = @{ Authorization = "Basic $auth" }
-    $query = "projectKey=$([Uri]::EscapeDataString($projectKey))&branch=$([Uri]::EscapeDataString($branch))"
+    if ($null -eq $exitCode) { Stop-GateRun $name $script:commandNeverRan }
+    if ($exitCode -eq 0) { Write-Row $name $script:gatePassVerdict ''; return }
+    $headers = Get-SonarHeader
+    $scope = Get-SonarAnalysisScope -Branch $branch
     try {
-        $status = Read-GateWebText -Uri "$server/api/qualitygates/project_status?$query" -Headers $headers
-        $issues = Read-GateWebText -Headers $headers `
-            -Uri "$server/api/issues/search?componentKeys=$([Uri]::EscapeDataString($projectKey))&branch=$([Uri]::EscapeDataString($branch))&issueStatuses=OPEN,CONFIRMED&ps=500"
+        $status = Read-GateWebText -Uri ($script:sonarQualityGateUri -f $server, [Uri]::EscapeDataString($projectKey), $scope) -Headers $headers
+        $issues = Read-GateWebText -Uri (Get-SonarIssuesUri -Server $server -ProjectKey $projectKey -Scope $scope) -Headers $headers
     }
-    catch { Stop-GateRun $name "exit $exitCode, and the quality gate could not be read: the SonarCloud query failed: $_" }
+    catch { Stop-GateRun $name ($script:sonarUnreadableGate -f $exitCode, ($script:sonarQueryFailed -f $_)) }
     Test-SonarQualityGateReport -Name $name -exitCode $exitCode -statusJson $status -issuesJson $issues
 }
 
-function Assert-NoOpenSonarIssue([string]$name, [string]$projectKey, [string]$branch, [DateTimeOffset]$since, [string]$server = 'https://sonarcloud.io') {
-    Use-GateModule 'GateSonar.ps1'
+function Assert-NoOpenSonarIssue([string]$name, [string]$projectKey, [string]$branch, [DateTimeOffset]$since, [string]$server = $script:sonarServer) {
+    Use-GateModule $script:gateSonarModule
     try { $response = Get-SonarIssueResponse -projectKey $projectKey -branch $branch -server $server }
-    catch { Stop-GateRun $name "the SonarCloud query failed: $_" }
+    catch { Stop-GateRun $name ($script:sonarQueryFailed -f $_) }
     Test-SonarIssueReport -Name $name -branchesJson $response.Branches -measuresJson $response.Measures -issuesJson $response.Issues -branch $branch -since $since
 }

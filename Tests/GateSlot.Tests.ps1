@@ -5,10 +5,11 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     $script:variables = @{}
     $script:userVariables = @{}
     Mock Get-GateVariable { $script:variables[$Name] }
-    Mock Get-GateScopedVariable { if ($Scope -eq 'User') { $script:userVariables[$Name] } }
+    Mock Get-GateScopedVariable { if ($Scope -eq [EnvironmentVariableTarget]::User) { $script:userVariables[$Name] } }
     Mock Set-GateVariable { $script:variables[$Name] = $Value }
     $script:files = @{}
     $script:locks = @{}
@@ -18,193 +19,214 @@ BeforeAll {
     Mock Write-GateFileText { $script:files[$Path] = $Text }
     Mock Write-GateFileInPlace { $script:files[$Path] = $(if ($Bytes.Length) { [Text.Encoding]::UTF8.GetString($Bytes) } else { $null }) }
     Mock New-GateDirectory { }
-    Mock Get-GateChildName { }
+    Mock Get-GateChildName { throw [InvalidOperationException]::new() }
     Mock Open-GateLockFile {
         $held = $script:locks[$Path]
-        if ($held -and $held.CanRead) { throw [IO.IOException]::new("The process cannot access the file '$Path' because it is being used by another process.", -2147024864) }
+        if ($held -and $held.CanRead) { throw [IO.IOException]::new($Path, $script:errorSharingViolation) }
         $script:locks[$Path] = [IO.MemoryStream]::new()
         $script:locks[$Path]
     }
-    $script:now = [DateTimeOffset]::Parse('2026-10-28T12:00:00Z')
-    $script:ownStart = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
-    function ConvertTo-Entry {
-        param([string]$Id, [string]$HeadSince)
-        [pscustomobject]@{ sessionId = $Id; repo = 'Tools'; joinedAt = '2026-10-28T11:00:00Z'; pid = $PID; processStartedAt = $script:ownStart; headSince = $HeadSince }
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-Folder { Join-Path $TestDrive (Get-Word) }
+    $script:now = [DateTimeOffset]::UtcNow
+    $script:ownStart = Get-GateProcessStart -ProcessId $PID
+    $script:expirySeconds = Get-GeneratedNumber
+    $script:expiry = [TimeSpan]::FromSeconds($script:expirySeconds)
+    function ConvertTo-Entry([string]$Id, [string]$HeadSince) {
+        [pscustomobject]@{ sessionId = $Id; repo = Get-Name; joinedAt = Get-Word; pid = $PID; processStartedAt = $script:ownStart; headSince = $HeadSince }
     }
-    function Get-Ago([int]$Seconds) { $script:now.AddSeconds(-$Seconds).ToString('o') }
-    function Get-StateWord { [guid]::NewGuid().ToString('N').Substring(0, 8) }
+    function Get-Ago([int]$Seconds) { $script:now.AddSeconds(-$Seconds).ToString($script:gateMomentFormat) }
+    function Get-Moment { $script:now.ToString($script:gateMomentFormat) }
 }
 
 Describe 'Get-GateOwner' {
-    BeforeEach {
-        $script:variables = @{}
-        $script:ownerVariable = "GATE_OWNER_$(Get-StateWord)"
-    }
+    BeforeEach { $script:ownerVariable = Get-Name }
     It 'must-read: the owner is the value of the variable GATE_OWNER_VARIABLE names' {
-        $owner = Get-StateWord
-        $script:variables = @{ GATE_OWNER_VARIABLE = $script:ownerVariable; $script:ownerVariable = $owner }
+        $owner = Get-Word
+        $script:variables = @{ $script:gateOwnerVariable = $script:ownerVariable; $script:ownerVariable = $owner }
         Get-GateOwner | Should -BeExactly $owner
     }
     It 'control: with GATE_OWNER_VARIABLE unset there is no owner, whatever else is set' {
-        $script:variables = @{ $script:ownerVariable = Get-StateWord }
+        $script:variables = @{ $script:ownerVariable = Get-Word }
         Get-GateOwner | Should -BeNullOrEmpty
     }
     It 'control: a named variable that is unset gives no owner' {
-        $script:variables = @{ GATE_OWNER_VARIABLE = $script:ownerVariable }
+        $script:variables = @{ $script:gateOwnerVariable = $script:ownerVariable }
         Get-GateOwner | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-GateCheckoutKey' {
     It 'must-match: a checkout is keyed by its lowercased path, every other character a hyphen' {
-        Get-GateCheckoutKey -Checkout 'D:\Source-Trees\workspace\Widgets' | Should -Be 'd--source-trees-workspace-widgets'
+        Mock ConvertTo-GateLongPath { $Path }
+        $first, $second = (Get-Word), (Get-Word)
+        $separator = [IO.Path]::DirectorySeparatorChar
+        Get-GateCheckoutKey -Checkout "$($first.ToUpperInvariant())$separator$second$separator" | Should -BeExactly "$first-$second"
     }
 }
 
 Describe 'Get-GateRecordsDirectory' {
-    BeforeEach { $script:variables = @{ GATE_STATE_ROOT = Join-Path $TestDrive (Get-StateWord) } }
+    BeforeEach { $script:variables = @{ $script:gateStateVariable = Get-Folder } }
     It 'must-name: a checkout''s records sit in its own folder under the state root''s records' {
-        $checkout = Join-Path $TestDrive (Get-StateWord)
-        Get-GateRecordsDirectory -Checkout $checkout | Should -Be (Join-Path $script:variables['GATE_STATE_ROOT'] "records\$(Get-GateCheckoutKey -Checkout $checkout)")
+        $checkout = Get-Folder
+        $records = Join-Path $script:variables[$script:gateStateVariable] $script:gateRecordsFolder
+        Get-GateRecordsDirectory -Checkout $checkout | Should -Be (Join-Path $records (Get-GateCheckoutKey -Checkout $checkout))
     }
 }
 
 Describe 'Complete-GateHandover' {
-    BeforeEach { Mock Set-GateHandover { $script:written = $Record } }
-    It 'must-settle: the head that takes the slot marks its own undelivered handover delivered' {
+    BeforeEach {
         $script:written = $null
-        Complete-GateHandover -SessionId 'head' -Handover ([pscustomobject]@{ from = 'a'; to = 'head'; since = 's'; delivered = $false })
+        Mock Set-GateHandover { $script:written = $Record }
+        $script:head = Get-Word
+        $script:handover = [pscustomobject]@{ from = Get-Word; to = $script:head; since = Get-Word; delivered = $false }
+    }
+    It 'must-settle: the head that takes the slot marks its own undelivered handover delivered' {
+        Complete-GateHandover -SessionId $script:head -Handover $script:handover
         $script:written.delivered | Should -BeTrue
     }
     It 'control: a session taking the slot leaves a handover owed to another session untouched' {
-        $script:written = $null
-        Complete-GateHandover -SessionId 'other' -Handover ([pscustomobject]@{ from = 'a'; to = 'head'; since = 's'; delivered = $false })
+        Complete-GateHandover -SessionId (Get-Word) -Handover $script:handover
         $script:written | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Resolve-GateQueueHead' {
+    BeforeEach { $script:first, $script:second, $script:third = (Get-Word), (Get-Word), (Get-Word) }
     It 'must-keep: a head keeps its process while it is first, so its liveness is still read' {
-        $resolved = @(Resolve-GateQueueHead -Queue @(ConvertTo-Entry 'a' (Get-Ago 10)) -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)))
+        $resolved = @(Resolve-GateQueueHead -Queue @(ConvertTo-Entry $script:first (Get-Ago 0)) -Now $script:now -Expiry $script:expiry)
         $resolved[0].pid | Should -Be $PID
         $resolved[0].processStartedAt | Should -BeExactly $script:ownStart
     }
-    It 'stamps a head that has no headSince with now' {
-        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry 'a' $null), (ConvertTo-Entry 'b' $null)) -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)))
-        $resolved.sessionId | Should -Be @('a', 'b')
-        $resolved[0].headSince | Should -Be $script:now.ToString('o')
+    It 'must-stamp: a head that has no headSince with now, leaving the rest unstamped' {
+        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry $script:first $null), (ConvertTo-Entry $script:second $null)) -Now $script:now -Expiry $script:expiry)
+        $resolved.sessionId | Should -Be @($script:first, $script:second)
+        $resolved[0].headSince | Should -Be (Get-Moment)
         $resolved[1].headSince | Should -BeNullOrEmpty
     }
-    It 'keeps a head that has been first for no longer than the expiry' {
-        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry 'a' (Get-Ago 900)), (ConvertTo-Entry 'b' $null)) -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)))
-        $resolved.sessionId | Should -Be @('a', 'b')
+    It 'control: a head first for exactly the expiry is kept' {
+        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry $script:first (Get-Ago $script:expirySeconds)), (ConvertTo-Entry $script:second $null)) -Now $script:now -Expiry $script:expiry)
+        $resolved.sessionId | Should -Be @($script:first, $script:second)
     }
-    It 'drops a head past the expiry and stamps the next one' {
-        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry 'a' (Get-Ago 901)), (ConvertTo-Entry 'b' $null)) -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)))
-        $resolved.sessionId | Should -Be @('b')
-        $resolved[0].headSince | Should -Be $script:now.ToString('o')
+    It 'must-drop: a head past the expiry, stamping the next one' {
+        $resolved = @(Resolve-GateQueueHead -Queue @((ConvertTo-Entry $script:first (Get-Ago ($script:expirySeconds + 1))), (ConvertTo-Entry $script:second $null)) -Now $script:now -Expiry $script:expiry)
+        $resolved.sessionId | Should -Be @($script:second)
+        $resolved[0].headSince | Should -Be (Get-Moment)
     }
-    It 'drops every expired head in turn' {
-        $queue = @((ConvertTo-Entry 'a' (Get-Ago 5000)), (ConvertTo-Entry 'b' (Get-Ago 2000)), (ConvertTo-Entry 'c' (Get-Ago 10)))
-        @(Resolve-GateQueueHead -Queue $queue -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900))).sessionId | Should -Be @('c')
+    It 'must-drop: every expired head in turn' {
+        $queue = @((ConvertTo-Entry $script:first (Get-Ago ($script:expirySeconds + $script:expirySeconds))), (ConvertTo-Entry $script:second (Get-Ago ($script:expirySeconds + 1))), (ConvertTo-Entry $script:third (Get-Ago 0)))
+        @(Resolve-GateQueueHead -Queue $queue -Now $script:now -Expiry $script:expiry).sessionId | Should -Be @($script:third)
     }
-    It 'reads an unparseable headSince as none, so the head is stamped rather than dropped' {
-        $resolved = @(Resolve-GateQueueHead -Queue @(ConvertTo-Entry 'a' 'not a time') -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)))
-        $resolved[0].sessionId | Should -Be 'a'
-        $resolved[0].headSince | Should -Be $script:now.ToString('o')
+    It 'must-stamp: an unparseable headSince reads as none, so the head is stamped rather than dropped' {
+        $resolved = @(Resolve-GateQueueHead -Queue @(ConvertTo-Entry $script:first (Get-Word)) -Now $script:now -Expiry $script:expiry)
+        $resolved[0].sessionId | Should -Be $script:first
+        $resolved[0].headSince | Should -Be (Get-Moment)
     }
-    It 'returns an empty queue unchanged' {
-        @(Resolve-GateQueueHead -Queue @() -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900))).Count | Should -Be 0
+    It 'control: an empty queue comes back empty' {
+        @(Resolve-GateQueueHead -Queue @() -Now $script:now -Expiry $script:expiry).Count | Should -Be 0
     }
 }
 
 Describe 'Get-GateQueueRefusal' {
-    BeforeEach { Mock Set-GateQueue { } }
-    It 'lets the head take the slot' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'me' (Get-Ago 10)), (ConvertTo-Entry 'other' $null)) }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -BeNullOrEmpty
+    BeforeEach {
+        Mock Set-GateQueue { }
+        $script:me, $script:other = (Get-Word), (Get-Word)
+    }
+    It 'control: the head takes the slot' {
+        Mock Get-GateQueue { @((ConvertTo-Entry $script:me (Get-Ago 0)), (ConvertTo-Entry $script:other $null)) }
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -BeNullOrEmpty
     }
     It 'must-refuse: a session behind a live head that was woken but has not taken the slot, naming the head' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'head' (Get-Ago 10)), (ConvertTo-Entry 'me' $null)) }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -Match 'owner head is first'
+        $script:head = ConvertTo-Entry $script:other (Get-Ago 0)
+        Mock Get-GateQueue { @($script:head, (ConvertTo-Entry $script:me $null)) }
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -Be ($script:queueBehindRefusal -f $script:head.sessionId, $script:head.joinedAt, $script:head.headSince)
         Should -Invoke Set-GateQueue -Times 0
     }
     It 'must-refuse: a session that never joined, while another is queued' {
-        Mock Get-GateQueue { @(ConvertTo-Entry 'head' (Get-Ago 10)) }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -Match 'Join-GateQueue.ps1'
+        $script:head = ConvertTo-Entry $script:other (Get-Ago 0)
+        Mock Get-GateQueue { @($script:head) }
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -Be ($script:queueBehindRefusal -f $script:head.sessionId, $script:head.joinedAt, $script:head.headSince)
     }
-    It 'drops a head that never took the slot, so the next session takes it, and saves the queue' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'head' (Get-Ago 901)), (ConvertTo-Entry 'me' $null)) }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -BeNullOrEmpty
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { @($Entries).sessionId -join ',' -eq 'me' }
+    It 'must-drop: a head that never took the slot, so the next session takes it, and the queue is saved' {
+        Mock Get-GateQueue { @((ConvertTo-Entry $script:other (Get-Ago ($script:expirySeconds + 1))), (ConvertTo-Entry $script:me $null)) }
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -BeNullOrEmpty
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { "$(@($Entries).sessionId)" -eq $script:me }
     }
-    It 'stamps a head seen first with the slot free and saves it' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'me' $null), (ConvertTo-Entry 'other' $null)) }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -BeNullOrEmpty
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { $Entries[0].headSince -eq $script:now.ToString('o') }
+    It 'must-save: a head seen first with the slot free is stamped' {
+        Mock Get-GateQueue { @((ConvertTo-Entry $script:me $null), (ConvertTo-Entry $script:other $null)) }
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -BeNullOrEmpty
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { $Entries[0].headSince -eq (Get-Moment) }
     }
-    It 'never holds a gate with no session id' {
-        Mock Get-GateQueue { @(ConvertTo-Entry 'head' (Get-Ago 10)) }
-        Get-GateQueueRefusal -SessionId '' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -BeNullOrEmpty
+    It 'control: a gate with no session id is never held' {
+        Mock Get-GateQueue { @(ConvertTo-Entry $script:other (Get-Ago 0)) }
+        Get-GateQueueRefusal -SessionId $null -Now $script:now -Expiry $script:expiry | Should -BeNullOrEmpty
         Should -Invoke Get-GateQueue -Times 0
     }
-    It 'lets anyone take a slot when the queue is empty' {
+    It 'control: anyone takes the slot when the queue is empty' {
         Mock Get-GateQueue { @() }
-        Get-GateQueueRefusal -SessionId 'me' -Now $script:now -Expiry ([TimeSpan]::FromSeconds(900)) | Should -BeNullOrEmpty
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-GateQueueJoinRefusal' {
+    BeforeEach { $script:me = Get-Word }
     It 'must-refuse: a join while the slot is free and nobody is queued, telling the session to launch' {
-        Get-GateQueueJoinRefusal -Holder $null -Queue @() -SessionId 'me' | Should -BeLike '*launch your gate now*'
+        Get-GateQueueJoinRefusal -Holder $null -Queue @() -SessionId $script:me | Should -Be ($script:queueJoinRefusal -f $script:queueNobodyFirst)
     }
     It 'must-refuse: a join while the slot is free and this session is already first, telling it to launch' {
-        Get-GateQueueJoinRefusal -Holder $null -Queue @((ConvertTo-Entry 'me' $null), (ConvertTo-Entry 'a' $null)) -SessionId 'ME' | Should -BeLike '*is first in the queue*launch your gate now*'
+        Get-GateQueueJoinRefusal -Holder $null -Queue @((ConvertTo-Entry $script:me $null), (ConvertTo-Entry (Get-Word) $null)) -SessionId $script:me.ToUpperInvariant() |
+            Should -Be ($script:queueJoinRefusal -f $script:queueOwnerFirst)
     }
     It 'control: a join while a gate holds the slot is allowed' {
-        Get-GateQueueJoinRefusal -Holder ([pscustomobject]@{ owner = 'gate Tools'; pid = 1 }) -Queue @() -SessionId 'me' | Should -BeNullOrEmpty
+        Get-GateQueueJoinRefusal -Holder ([pscustomobject]@{ owner = Get-Word; pid = $PID }) -Queue @() -SessionId $script:me | Should -BeNullOrEmpty
     }
     It 'control: a join behind a queued session while the slot is free is allowed, since that session''s turn comes first' {
-        Get-GateQueueJoinRefusal -Holder $null -Queue @(ConvertTo-Entry 'a' $null) -SessionId 'me' | Should -BeNullOrEmpty
+        Get-GateQueueJoinRefusal -Holder $null -Queue @(ConvertTo-Entry (Get-Word) $null) -SessionId $script:me | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Join-GateQueue and Remove-FromGateQueue' {
-    BeforeEach { Mock Set-GateQueue { } }
-    It 'puts a new session at the back and returns its place' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'a' $null), (ConvertTo-Entry 'b' $null)) }
-        Join-GateQueue -SessionId 'c' -Repo 'Tools' -ProcessId $PID | Should -Be 3
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { @($Entries).sessionId -join ',' -eq 'a,b,c' }
+    BeforeEach {
+        Mock Set-GateQueue { }
+        $script:first, $script:second, $script:third = (Get-Word), (Get-Word), (Get-Word)
+        $script:queued = @((ConvertTo-Entry $script:first $null), (ConvertTo-Entry $script:second $null))
+        Mock Get-GateQueue { $script:queued }
+    }
+    It 'must-append: a new session goes at the back and is told its place' {
+        Join-GateQueue -SessionId $script:third -Repo (Get-Name) -ProcessId $PID | Should -Be ($script:queued.Count + 1)
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { "$(@($Entries).sessionId)" -eq "$(@($script:first, $script:second, $script:third))" }
     }
     It 'must-record: a new entry carries the owner process and the time that process started' {
-        Mock Get-GateQueue { @() }
-        Join-GateQueue -SessionId 'c' -Repo 'Tools' -ProcessId $PID | Should -Be 1
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { $Entries[0].pid -eq $PID -and $Entries[0].processStartedAt -eq $script:ownStart }
+        $script:queued = @()
+        Join-GateQueue -SessionId $script:third -Repo (Get-Name) -ProcessId $PID | Should -Be 1
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { $Entries[0].pid -eq $PID -and $Entries[0].processStartedAt -eq $script:ownStart }
     }
     It 'must-refuse: a join naming no owner process' {
-        Mock Get-GateQueue { @() }
-        { Join-GateQueue -SessionId 'c' -Repo 'Tools' } | Should -Throw '*GATE_OWNER_PROCESS_VARIABLE*'
+        { Join-GateQueue -SessionId $script:third -Repo (Get-Name) } |
+            Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:queueNoProcess -f $script:gateOwnerProcessVariable, $null)))
         Should -Invoke Set-GateQueue -Times 0
     }
     It 'must-refuse: a join naming a process that is not running' {
-        Mock Get-GateQueue { @() }
-        { Join-GateQueue -SessionId 'c' -Repo 'Tools' -ProcessId 2147483646 } | Should -Throw '*names none*'
+        { Join-GateQueue -SessionId $script:third -Repo (Get-Name) -ProcessId ([int]::MaxValue) } |
+            Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:queueNoProcess -f $script:gateOwnerProcessVariable, [int]::MaxValue)))
         Should -Invoke Set-GateQueue -Times 0
     }
-    It 'keeps a queued session in its place' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'a' $null), (ConvertTo-Entry 'b' $null)) }
-        Join-GateQueue -SessionId 'A' -Repo 'Tools' -ProcessId $PID | Should -Be 1
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { @($Entries).Count -eq 2 }
+    It 'control: a queued session keeps its place, whatever its case' {
+        Join-GateQueue -SessionId $script:first.ToUpperInvariant() -Repo (Get-Name) -ProcessId $PID | Should -Be 1
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { @($Entries).Count -eq $script:queued.Count }
     }
-    It 'refuses an entry with no session id' {
-        { Join-GateQueue -SessionId '' -Repo 'Tools' -ProcessId $PID } | Should -Throw '*needs its owner*'
+    It 'must-refuse: an entry with no session id' {
+        { Join-GateQueue -SessionId $null -Repo (Get-Name) -ProcessId $PID } |
+            Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:queueNoOwner -f $script:gateOwnerVariable)))
     }
-    It 'removes a leaving session and keeps the rest in order' {
-        Mock Get-GateQueuePath { 'queue.json' }
+    It 'must-remove: a leaving session, keeping the rest in order' {
+        $script:queuePath = Get-Folder
+        Mock Get-GateQueuePath { $script:queuePath }
         Mock Test-GateFile { $true }
-        Mock Get-GateQueue { @((ConvertTo-Entry 'a' $null), (ConvertTo-Entry 'me' $null), (ConvertTo-Entry 'c' $null)) }
-        Remove-FromGateQueue -SessionId 'ME'
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { @($Entries).sessionId -join ',' -eq 'a,c' }
+        $script:queued = @((ConvertTo-Entry $script:first $null), (ConvertTo-Entry $script:second $null), (ConvertTo-Entry $script:third $null))
+        Remove-FromGateQueue -SessionId $script:second.ToUpperInvariant()
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { "$(@($Entries).sessionId)" -eq "$(@($script:first, $script:third))" }
     }
 }
 
@@ -213,28 +235,31 @@ Describe 'Write-GateQueueNext' {
         Mock Set-GateQueue { }
         Mock Set-GateHandover { }
         Mock Publish-GateLine { }
+        $script:handoverPath = Get-Folder
+        Mock Get-GateHandoverPath { $script:handoverPath }
+        $script:head, $script:from = (Get-Word), (Get-Word)
     }
-    It 'names the head and restarts its time as head' {
-        Mock Get-GateQueue { @((ConvertTo-Entry 'head' (Get-Ago 5000)), (ConvertTo-Entry 'b' $null)) }
-        Write-GateQueueNext -Now $script:now -From 'me'
-        Should -Invoke Publish-GateLine -Times 1 -ParameterFilter { $Text -like 'GATE QUEUE NEXT: owner head is first in the queue*' }
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { $Entries[0].headSince -eq $script:now.ToString('o') }
+    It 'must-name: the head, restarting its time as head' {
+        Mock Get-GateQueue { @((ConvertTo-Entry $script:head (Get-Ago ($script:expirySeconds + $script:expirySeconds))), (ConvertTo-Entry (Get-Word) $null)) }
+        Write-GateQueueNext -Now $script:now -From $script:from
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:queueNextLine -f $script:head, $script:handoverPath) }
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { $Entries[0].headSince -eq (Get-Moment) }
     }
     It 'must-record: the handover to the head is written owed, from the releasing owner' {
-        Mock Get-GateQueue { @(ConvertTo-Entry 'head' $null) }
-        Write-GateQueueNext -Now $script:now -From 'me'
+        Mock Get-GateQueue { @(ConvertTo-Entry $script:head $null) }
+        Write-GateQueueNext -Now $script:now -From $script:from
         Should -Invoke Set-GateHandover -Times 1 -Exactly -ParameterFilter {
-            $Record.to -eq 'head' -and $Record.from -eq 'me' -and -not $Record.delivered -and $Record.since -eq $script:now.ToString('o')
+            $Record.to -eq $script:head -and $Record.from -eq $script:from -and -not $Record.delivered -and $Record.since -eq (Get-Moment)
         }
     }
     It 'must-keep: the handed head keeps its process, so its liveness is still read' {
-        Mock Get-GateQueue { @(ConvertTo-Entry 'head' $null) }
-        Write-GateQueueNext -Now $script:now -From 'me'
-        Should -Invoke Set-GateQueue -Times 1 -ParameterFilter { $Entries[0].pid -eq $PID -and $Entries[0].processStartedAt -eq $script:ownStart }
+        Mock Get-GateQueue { @(ConvertTo-Entry $script:head $null) }
+        Write-GateQueueNext -Now $script:now -From $script:from
+        Should -Invoke Set-GateQueue -Times 1 -Exactly -ParameterFilter { $Entries[0].pid -eq $PID -and $Entries[0].processStartedAt -eq $script:ownStart }
     }
     It 'control: with nobody queued no handover is recorded' {
         Mock Get-GateQueue { @() }
-        Write-GateQueueNext -Now $script:now -From 'me'
+        Write-GateQueueNext -Now $script:now -From $script:from
         Should -Invoke Set-GateHandover -Times 0
         Should -Invoke Publish-GateLine -Times 0
         Should -Invoke Set-GateQueue -Times 0
@@ -245,16 +270,15 @@ Describe 'Exit-GateSlot hands the slot over' {
     BeforeEach {
         Mock Write-GateQueueNext { }
         Mock Get-GateSlotHolder { $null }
-        $script:stream = [IO.MemoryStream]::new()
+        $script:slotDirectory = Get-Folder
+        Mock Get-GateSlotDirectory { $script:slotDirectory }
     }
     It 'must-hand-over: releasing the gate slot hands it to the queue' {
-        Exit-GateSlot -Slot ([pscustomobject]@{ Name = 'gate-slot'; token = 't'; Stream = $script:stream })
+        Exit-GateSlot -Slot ([pscustomobject]@{ Name = $script:gateSlotName; token = Get-Word; Stream = [IO.MemoryStream]::new() })
         Should -Invoke Write-GateQueueNext -Times 1 -Exactly
     }
     It 'control: releasing a session''s probe lock hands nothing over' {
-        $script:slotDirectory = "C:\w\$([Guid]::NewGuid().ToString('N'))"
-        Mock Get-GateSlotDirectory { $script:slotDirectory }
-        $lock = Enter-GateSlot -Owner 'probe' -TimeoutMinutes 0 -Name (Get-SessionProbeLockName -SessionId ([Guid]::NewGuid().ToString()))
+        $lock = Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 -Name (Get-SessionProbeLockName -SessionId (Get-Word))
         Exit-GateSlot -Slot $lock
         Should -Invoke Write-GateQueueNext -Times 0
     }
@@ -262,151 +286,148 @@ Describe 'Exit-GateSlot hands the slot over' {
 
 Describe 'Get-GateQueue' {
     BeforeEach {
-        $script:queueFile = "C:\w\$(Get-StateWord)\gate-queue.json"
+        $script:queueFile = Get-Folder
         Mock Get-GateQueuePath { $script:queueFile }
     }
-    It 'keeps only the sessions still alive, so one that ended never holds the line' {
-        $script:files[$script:queueFile] = ConvertTo-Json -InputObject @((ConvertTo-Entry 'dead' $null), (ConvertTo-Entry 'live' $null))
-        @(Get-GateQueue -IsLive { param($entry) $entry.sessionId -eq 'live' }).sessionId | Should -Be @('live')
+    It 'must-drop: a session no longer alive, so one that ended never holds the line' {
+        $dead, $live = (Get-Word), (Get-Word)
+        $script:files[$script:queueFile] = ConvertTo-FixtureJson -InputObject @((ConvertTo-Entry $dead $null), (ConvertTo-Entry $live $null))
+        @(Get-GateQueue -IsLive { param($entry) $entry.sessionId -eq $live }).sessionId | Should -Be @($live)
     }
-    It 'reads a missing queue as empty' {
-        @(Get-GateQueue -IsLive { throw 'IsLive consulted for a missing queue' }).Count | Should -Be 0
+    It 'control: a missing queue reads as empty, never asking who is alive' {
+        @(Get-GateQueue -IsLive { throw [InvalidOperationException]::new() }).Count | Should -Be 0
     }
 }
 
 Describe 'Test-GateQueueEntryLive' {
+    BeforeEach { $script:entry = ConvertTo-Entry (Get-Word) $null }
     It 'must-keep: an entry whose process runs and started when the entry says' {
-        Test-GateQueueEntryLive -Entry (ConvertTo-Entry 'a' $null) | Should -BeTrue
+        Test-GateQueueEntryLive -Entry $script:entry | Should -BeTrue
     }
     It 'must-drop: an entry whose pid now names a process started at another time' {
-        $entry = ConvertTo-Entry 'a' $null
-        $entry.processStartedAt = '2000-01-01T00:00:00.0000000Z'
-        Test-GateQueueEntryLive -Entry $entry | Should -BeFalse
+        $script:entry.processStartedAt = [DateTimeOffset]::MinValue.ToString($script:gateMomentFormat)
+        Test-GateQueueEntryLive -Entry $script:entry | Should -BeFalse
     }
-    It 'must-drop: an entry naming no process' {
-        $entry = ConvertTo-Entry 'a' $null
-        $entry.pid = $null
-        Test-GateQueueEntryLive -Entry $entry | Should -BeFalse
+    It 'must-keep: an entry naming no process is judged by its session alone, so a writer that records none never loses its place' {
+        $script:entry.pid = $null
+        $script:entry.processStartedAt = $null
+        Test-GateQueueEntryLive -Entry $script:entry | Should -BeTrue
+    }
+    It 'must-drop: an entry naming no session' {
+        $script:entry.sessionId = $null
+        Test-GateQueueEntryLive -Entry $script:entry | Should -BeFalse
     }
 }
 
 Describe 'Get-GateSlotDirectory' {
     BeforeEach {
-        $script:localAppData = "C:\w\profile-$(Get-StateWord)"
-        $script:variables = @{ LOCALAPPDATA = $script:localAppData }
+        $script:localAppData = Get-Folder
+        $script:variables = @{ $script:localAppDataVariable = $script:localAppData }
         $script:userVariables = @{}
-        $script:accountSlot = Join-Path $script:localAppData 'Temp\crgolden-gates'
     }
-    It 'lives in the account''s own temp folder, never a machine-wide one' {
-        $script:variables['TEMP'] = Join-Path $script:localAppData 'Temp'
-        Get-GateSlotDirectory | Should -Be $script:accountSlot
-    }
-    It 'is the same folder from a Remote Desktop session, whose TEMP is a numbered subfolder' {
-        $script:variables['TEMP'] = Join-Path $script:localAppData 'Temp\2'
-        Get-GateSlotDirectory | Should -Be $script:accountSlot
-    }
-    It 'follows GATE_STATE_ROOT when it is set' {
-        $script:variables['GATE_STATE_ROOT'] = "C:\w\named-$(Get-StateWord)"
-        Get-GateSlotDirectory | Should -Be $script:variables['GATE_STATE_ROOT']
+    It 'must-derive: the account''s own LOCALAPPDATA temp folder when no state root is named' {
+        Get-GateSlotDirectory | Should -Be (Join-Path (Join-Path $script:localAppData $script:accountTempFolder) $script:gateStateFolder)
     }
     It 'must-read: GATE_STATE_ROOT from the User environment when the process does not set it' {
-        $script:userVariables['GATE_STATE_ROOT'] = "C:\w\user-$(Get-StateWord)"
-        Get-GateSlotDirectory | Should -Be $script:userVariables['GATE_STATE_ROOT']
+        $script:userVariables[$script:gateStateVariable] = Get-Folder
+        Get-GateSlotDirectory | Should -Be $script:userVariables[$script:gateStateVariable]
     }
     It 'control: the process value of GATE_STATE_ROOT outranks the User value' {
-        $script:variables['GATE_STATE_ROOT'] = "C:\w\process-$(Get-StateWord)"
-        $script:userVariables['GATE_STATE_ROOT'] = "C:\w\user-$(Get-StateWord)"
-        Get-GateSlotDirectory | Should -Be $script:variables['GATE_STATE_ROOT']
+        $script:variables[$script:gateStateVariable] = Get-Folder
+        $script:userVariables[$script:gateStateVariable] = Get-Folder
+        Get-GateSlotDirectory | Should -Be $script:variables[$script:gateStateVariable]
     }
 }
 
 Describe 'Taking the slot' {
     BeforeEach {
         Mock Start-Sleep { }
-        $script:slotDirectory = "C:\w\$([Guid]::NewGuid().ToString('N'))"
+        $script:slotDirectory = Get-Folder
         Mock Get-GateSlotDirectory { $script:slotDirectory }
         Mock Get-GateQueueRefusal { $null }
         Mock Remove-FromGateQueue { }
         Mock Write-GateQueueNext { }
         $script:variables = @{}
+        $script:owner, $script:repo = (Get-Word), (Get-Name)
     }
-    It 'names its holder while held, and is free again once released' {
-        $first = Enter-GateSlot -Owner 'first' -TimeoutMinutes 0
-        (Get-GateSlotHolder).owner | Should -Be 'first'
+    It 'must-name: its holder while held, and is free again once released' {
+        $first = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        (Get-GateSlotHolder).owner | Should -Be $script:owner
         Exit-GateSlot -Slot $first
         Get-GateSlotHolder | Should -BeNullOrEmpty
-        $second = Enter-GateSlot -Owner 'second' -TimeoutMinutes 0
-        (Get-GateSlotHolder).owner | Should -Be 'second'
+        $second = Enter-GateSlot -Owner $script:repo -TimeoutMinutes 0
+        (Get-GateSlotHolder).owner | Should -Be $script:repo
         Exit-GateSlot -Slot $second
     }
-    It 'releases under ErrorActionPreference Stop' {
-        $ErrorActionPreference = 'Stop'
-        $held = Enter-GateSlot -Owner 'strict' -TimeoutMinutes 0
+    It 'must-release: under ErrorActionPreference Stop' {
+        $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
+        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
         { Exit-GateSlot -Slot $held } | Should -Not -Throw
         Get-GateSlotHolder | Should -BeNullOrEmpty
     }
-    It 'refuses a second holder while the first holds it' {
-        $held = Enter-GateSlot -Owner 'holder' -TimeoutMinutes 0
-        try { Enter-GateSlot -Owner 'contender' -TimeoutMinutes 0 | Should -BeNullOrEmpty }
+    It 'must-refuse: a second holder while the first holds it' {
+        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        try { Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 | Should -BeNullOrEmpty }
         finally { Exit-GateSlot -Slot $held }
     }
-    It 'refuses a gate while another holds it, naming the holder' {
-        $held = Enter-GateSlot -Owner 'holder' -TimeoutMinutes 0
+    It 'must-refuse: a gate while another holds it, naming the holder' {
+        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
         try {
-            $resolved = Resolve-GateSlotForGate -Repo 'probe'
+            $resolved = Resolve-GateSlotForGate -Repo $script:repo
             $resolved.Slot | Should -BeNullOrEmpty
-            $resolved.Refusal | Should -Match "gate slot is held by holder, pid $PID"
+            $resolved.Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $held.acquiredAt))
         }
         finally { Exit-GateSlot -Slot $held }
     }
     It 'must-name: a gate takes the free slot as its repo, its account and its owner' {
-        $repo, $account, $owner, $ownerVariable = @(1..4 | ForEach-Object { (New-Guid).ToString('N') })
-        $script:variables['USERNAME'] = $account
-        $script:variables['GATE_OWNER_VARIABLE'] = $ownerVariable
-        $script:variables[$ownerVariable] = $owner
-        $resolved = Resolve-GateSlotForGate -Repo $repo
-        try { (Get-GateSlotHolder).owner | Should -Be "gate $repo ($account, owner $owner)" }
+        $account, $owner, $ownerVariable = (Get-Word), (Get-Word), (Get-Name)
+        $script:variables = @{ $script:accountVariable = $account; $script:gateOwnerVariable = $ownerVariable; $ownerVariable = $owner }
+        $resolved = Resolve-GateSlotForGate -Repo $script:repo
+        try { (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $account, $owner) }
         finally { Exit-GateSlot -Slot $resolved.Slot }
     }
-    It 'lets the launching process''s own child gate run under its token' {
-        $held = Enter-GateSlot -Owner 'launcher' -TimeoutMinutes 0
-        $script:variables['CRGOLDEN_GATE_SLOT_TOKEN'] = $held.token
+    It 'must-run: the launching process''s own child gate under its token' {
+        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        $script:variables[$script:gateSlotTokenVariable] = $held.token
         try {
-            $resolved = Resolve-GateSlotForGate -Repo 'probe'
+            $resolved = Resolve-GateSlotForGate -Repo $script:repo
             $resolved.Refusal | Should -BeNullOrEmpty
-            $resolved.Note | Should -Be 'gate slot held by the launching process: launcher'
+            $resolved.Note | Should -Be ($script:launchingHolderNote -f $script:owner)
         }
         finally { Exit-GateSlot -Slot $held }
     }
-    It 'refuses a gate carrying another token' {
-        $held = Enter-GateSlot -Owner 'launcher' -TimeoutMinutes 0
-        $script:variables['CRGOLDEN_GATE_SLOT_TOKEN'] = [Guid]::NewGuid().ToString('N')
-        try { (Resolve-GateSlotForGate -Repo 'probe').Refusal | Should -Match 'gate slot is held by launcher' }
+    It 'must-refuse: a gate carrying another token' {
+        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        $script:variables[$script:gateSlotTokenVariable] = Get-Word
+        try { (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $held.acquiredAt)) }
         finally { Exit-GateSlot -Slot $held }
     }
-    It 'takes over from a holder record whose process is gone' {
-        $script:files[(Join-Path $script:slotDirectory 'gate-slot.json')] = @{ owner = 'dead holder'; token = 'stale'; pid = $PID; processStartedAt = '2000-01-01T00:00:00.0000000Z'; acquiredAt = '2000-01-01T00:00:00.0000000Z' } | ConvertTo-Json
+    It 'must-take: over from a holder record whose process is gone' {
+        $gone = [DateTimeOffset]::MinValue.ToString($script:gateMomentFormat)
+        $script:files[(Join-Path $script:slotDirectory ($script:gateSlotName + $script:slotRecordSuffix))] = ConvertTo-FixtureJson @{ owner = Get-Word; token = Get-Word; pid = $PID; processStartedAt = $gone; acquiredAt = $gone }
         Get-GateSlotHolder | Should -BeNullOrEmpty
-        $resolved = Resolve-GateSlotForGate -Repo 'probe'
-        try { (Get-GateSlotHolder).owner | Should -BeLike 'gate probe *' }
+        $resolved = Resolve-GateSlotForGate -Repo $script:repo
+        try { (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $null, $null) }
         finally { Exit-GateSlot -Slot $resolved.Slot }
     }
-    It 'refuses a gate when the lock cannot be opened, naming the folder' {
-        Mock Open-GateLockFile { throw [UnauthorizedAccessException]::new("Access to the path '$Path' is denied.") }
-        (Resolve-GateSlotForGate -Repo 'probe').Refusal | Should -BeLike "could not open this account's gate slot in $($script:slotDirectory)*"
+    It 'must-refuse: a gate when the lock cannot be opened, naming the folder' {
+        $script:failure = [UnauthorizedAccessException]::new((Get-Word))
+        Mock Open-GateLockFile { throw $script:failure }
+        (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:slotUnopenable -f $script:slotDirectory, $script:failure.Message)
     }
-    It 'refuses a free slot to a session behind the queue''s head, with the queue''s reason' {
-        Mock Get-GateQueueRefusal { 'session head is first in this account''s gate queue' }
-        $resolved = Resolve-GateSlotForGate -Repo 'probe'
+    It 'must-refuse: a free slot to a session behind the queue''s head, with the queue''s reason' {
+        $script:reason = Get-Word
+        Mock Get-GateQueueRefusal { $script:reason }
+        $resolved = Resolve-GateSlotForGate -Repo $script:repo
         $resolved.Slot | Should -BeNullOrEmpty
-        $resolved.Refusal | Should -Be 'the slot is free, but session head is first in this account''s gate queue'
+        $resolved.Refusal | Should -Be ($script:queueAheadRefusal -f $script:reason)
         Should -Invoke Open-GateLockFile -Times 0
     }
-    It 'lets the queue''s head take a free slot and leave the queue' {
-        $resolved = Resolve-GateSlotForGate -Repo 'probe'
+    It 'control: the queue''s head takes a free slot and leaves the queue' {
+        $resolved = Resolve-GateSlotForGate -Repo $script:repo
         try {
             $resolved.Slot | Should -Not -BeNullOrEmpty
-            Should -Invoke Remove-FromGateQueue -Times 1
+            Should -Invoke Remove-FromGateQueue -Times 1 -Exactly
         }
         finally { Exit-GateSlot -Slot $resolved.Slot }
     }
@@ -415,49 +436,48 @@ Describe 'Taking the slot' {
 Describe 'Invoke-SlotFreeStep' {
     BeforeEach {
         Mock Start-Sleep { }
-        $script:slotDirectory = "C:\w\$([Guid]::NewGuid().ToString('N'))"
+        $script:slotDirectory = Get-Folder
         Mock Get-GateSlotDirectory { $script:slotDirectory }
-        function Save-GateRun([string]$verdict) { }
+        function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
         Mock Save-GateRun { }
         Mock Write-GateQueueNext { }
         $script:gateSlotReleased = $false
+        $script:owner = Get-Word
+        $script:gateSlot = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
     }
     AfterEach {
         Exit-GateSlot -Slot $script:gateSlot
         $script:gateSlot = $null
     }
-    It 'frees the gate slot for the step, holds the mutation slot, and takes the gate slot back' {
-        $script:gateSlot = Enter-GateSlot -Owner 'gate Fixture' -TimeoutMinutes 0
+    It 'must-free: the gate slot for the step, holding the mutation slot, and takes the gate slot back' {
         $script:seen = $null
         Invoke-SlotFreeStep -Step {
             $script:seen = [pscustomobject]@{
                 Gate     = Get-GateSlotHolder
-                Mutation = Get-GateSlotHolder -Name 'mutation-slot'
+                Mutation = Get-GateSlotHolder -Name $script:mutationSlotName
                 Released = $script:gateSlotReleased
             }
         }
         $script:seen.Gate | Should -BeNullOrEmpty
-        $script:seen.Mutation.owner | Should -Be 'mutation step of gate Fixture'
+        $script:seen.Mutation.owner | Should -Be ($script:mutationOwnerFormat -f $script:owner)
         $script:seen.Released | Should -BeTrue
-        (Get-GateSlotHolder).owner | Should -Be 'gate Fixture'
-        Get-GateSlotHolder -Name 'mutation-slot' | Should -BeNullOrEmpty
+        (Get-GateSlotHolder).owner | Should -Be $script:owner
+        Get-GateSlotHolder -Name $script:mutationSlotName | Should -BeNullOrEmpty
         $script:gateSlotReleased | Should -BeFalse
         Should -Invoke Write-GateQueueNext -Times 1 -Exactly
     }
-    It 'takes the gate slot back when the step throws' {
-        $script:gateSlot = Enter-GateSlot -Owner 'gate Fixture' -TimeoutMinutes 0
-        { Invoke-SlotFreeStep -Step { throw 'step failed' } } | Should -Throw 'step failed'
-        (Get-GateSlotHolder).owner | Should -Be 'gate Fixture'
-        Get-GateSlotHolder -Name 'mutation-slot' | Should -BeNullOrEmpty
+    It 'must-take: the gate slot back when the step throws' {
+        { Invoke-SlotFreeStep -Step { throw [OperationCanceledException]::new() } } | Should -Throw -ExceptionType ([OperationCanceledException])
+        (Get-GateSlotHolder).owner | Should -Be $script:owner
+        Get-GateSlotHolder -Name $script:mutationSlotName | Should -BeNullOrEmpty
     }
-    It 'refuses to run the step while another holds the mutation slot' {
-        $script:gateSlot = Enter-GateSlot -Owner 'gate Fixture' -TimeoutMinutes 0
-        $other = Enter-GateSlot -Owner 'other mutation' -TimeoutMinutes 0 -Name 'mutation-slot'
+    It 'must-refuse: to run the step while another holds the mutation slot' {
+        $other = Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 -Name $script:mutationSlotName
         try {
             $script:ran = $false
-            { Invoke-SlotFreeStep -TimeoutMinutes 0 -Step { $script:ran = $true } } | Should -Throw "*mutation slot stayed held*"
+            { Invoke-SlotFreeStep -TimeoutMinutes 0 -Step { $script:ran = $true } } | Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:mutationSlotHeld -f 0)))
             $script:ran | Should -BeFalse
-            (Get-GateSlotHolder).owner | Should -Be 'gate Fixture'
+            (Get-GateSlotHolder).owner | Should -Be $script:owner
         }
         finally { Exit-GateSlot -Slot $other }
     }
@@ -466,33 +486,33 @@ Describe 'Invoke-SlotFreeStep' {
 Describe 'Enter-SessionProbeLock' {
     BeforeEach {
         $script:variables = @{}
-        $script:session = "$(New-Guid)"
-        $script:lock = [pscustomobject]@{ token = "$(New-Guid)" }
+        $script:session = Get-Word
+        $script:lock = [pscustomobject]@{ token = Get-Word }
         Mock Publish-GateLine { }
     }
-    It 'waits for an earlier probe of the same session, then holds the lock named for the session' {
+    It 'must-wait: for an earlier probe of the same session, then holds the lock named for the session' {
+        $script:tries = Get-GeneratedNumber -Maximum $script:gateSlotProbeAttempts
         $script:attempts = 0
-        Mock Get-GateSlotHolder { [pscustomobject]@{ owner = 'earlier probe' } }
-        Mock Enter-GateSlot { $script:attempts++; if ($script:attempts -ge 3) { $script:lock } }
+        Mock Get-GateSlotHolder { [pscustomobject]@{ owner = Get-Word } }
+        Mock Enter-GateSlot { $script:attempts++; if ($script:attempts -ge $script:tries) { $script:lock } }
         Enter-SessionProbeLock $script:session | Should -Be $script:lock
-        $script:attempts | Should -Be 3
-        Should -Invoke Enter-GateSlot -Times 3 -ParameterFilter { $Name -eq "probe-$($script:session)" }
-        Should -Invoke Publish-GateLine -Times 1 -ParameterFilter { $Text -like "*waiting for this session's earlier probe*" }
-        $script:variables['CRGOLDEN_PROBE_LOCK_HELD'] | Should -Be '1'
+        Should -Invoke Enter-GateSlot -Times $script:tries -Exactly -ParameterFilter { $Name -eq ($script:probeLockPrefix + $script:session) }
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:probeWaitLine }
+        $script:variables[$script:probeLockHeldVariable] | Should -Be $script:probeLockHeldValue
     }
-    It 'takes a free lock at once and says nothing' {
+    It 'control: a free lock is taken at once, saying nothing' {
         Mock Get-GateSlotHolder { $null }
         Mock Enter-GateSlot { $script:lock }
         Enter-SessionProbeLock $script:session | Should -Be $script:lock
         Should -Invoke Publish-GateLine -Times 0
     }
-    It 'takes no lock outside a session' {
+    It 'control: no lock is taken outside a session' {
         Mock Enter-GateSlot { $script:lock }
-        Enter-SessionProbeLock '' | Should -BeNullOrEmpty
+        Enter-SessionProbeLock $null | Should -BeNullOrEmpty
         Should -Invoke Enter-GateSlot -Times 0
     }
-    It 'takes no lock inside a probe that already holds it, so its own tests never wait on it' {
-        $script:variables['CRGOLDEN_PROBE_LOCK_HELD'] = '1'
+    It 'control: no lock is taken inside a probe that already holds it, so its own tests never wait on it' {
+        $script:variables[$script:probeLockHeldVariable] = $script:probeLockHeldValue
         Mock Enter-GateSlot { $script:lock }
         Enter-SessionProbeLock $script:session | Should -BeNullOrEmpty
         Should -Invoke Enter-GateSlot -Times 0
@@ -500,43 +520,41 @@ Describe 'Enter-SessionProbeLock' {
 }
 
 Describe 'Format-GateSlotLine' {
-    It 'names the holder, its process and since when' {
-        $holder = [pscustomobject]@{ owner = "session-$(New-Guid)"; pid = (Get-Random -Minimum 1000 -Maximum 99999); acquiredAt = [DateTimeOffset]::UtcNow.ToString('o') }
-        Format-GateSlotLine -Holder $holder | Should -BeExactly "slot: held by $($holder.owner), pid $($holder.pid), since $($holder.acquiredAt)"
+    It 'must-name: the holder, its process and since when' {
+        $holder = [pscustomobject]@{ owner = Get-Word; pid = Get-GeneratedNumber; acquiredAt = Get-Moment }
+        Format-GateSlotLine -Holder $holder | Should -BeExactly ($script:slotHeldLine -f $holder.owner, $holder.pid, $holder.acquiredAt)
     }
-    It 'says free when nothing holds the slot' {
-        Format-GateSlotLine -Holder $null | Should -BeExactly 'slot: free'
+    It 'control: free when nothing holds the slot' {
+        Format-GateSlotLine -Holder $null | Should -BeExactly $script:slotFreeLine
     }
 }
 
 Describe 'Format-GateQueue' {
-    It 'numbers each entry in queue order' {
-        $first = [pscustomobject]@{ sessionId = "$(New-Guid)"; repo = "repo-$(New-Guid)"; joinedAt = [DateTimeOffset]::UtcNow.ToString('o') }
-        $second = [pscustomobject]@{ sessionId = "$(New-Guid)"; repo = "repo-$(New-Guid)"; joinedAt = [DateTimeOffset]::UtcNow.ToString('o') }
-        Format-GateQueue -Entries @($first, $second) | Should -BeExactly @(
-            "  1. session $($first.sessionId) for $($first.repo), joined $($first.joinedAt)"
-            "  2. session $($second.sessionId) for $($second.repo), joined $($second.joinedAt)"
+    It 'must-number: each entry in queue order' {
+        $entries = @((ConvertTo-Entry (Get-Word) $null), (ConvertTo-Entry (Get-Word) $null))
+        Format-GateQueue -Entries $entries | Should -BeExactly @(
+            ($script:queueEntryLine -f 1, $entries[0].sessionId, $entries[0].repo, $entries[0].joinedAt)
+            ($script:queueEntryLine -f $entries.Count, $entries[-1].sessionId, $entries[-1].repo, $entries[-1].joinedAt)
         )
     }
-    It 'says empty when no session is queued' {
-        Format-GateQueue -Entries @() | Should -BeExactly '  (queue empty)'
+    It 'control: empty when no session is queued' {
+        Format-GateQueue -Entries @() | Should -BeExactly $script:queueEmptyLine
     }
 }
 
 Describe 'Get-GateQueueHeadExpiry and Set-GateQueue' {
     It 'must-read: the queue head''s expiry from the settings file' {
-        $seconds = Get-Random -Minimum 60 -Maximum 3600
-        $settings = "C:\w\settings-$((New-Guid).Guid).json"
-        $script:files[$settings] = @{ queueHeadExpirySeconds = $seconds } | ConvertTo-Json
+        $seconds = Get-GeneratedNumber
+        $settings = Get-Folder
+        $script:files[$settings] = ConvertTo-FixtureJson @{ queueHeadExpirySeconds = $seconds }
         Get-GateQueueHeadExpiry -Path $settings | Should -Be ([TimeSpan]::FromSeconds($seconds))
     }
     It 'must-write: the queue''s entries in order, to the account''s queue file' {
-        $script:queueFolder = "C:\w\slot-$((New-Guid).Guid)"
+        $script:queueFolder = Get-Folder
         Mock Get-GateSlotDirectory { $script:queueFolder }
-        Mock Get-GateQueuePath { Join-Path $script:queueFolder 'gate-queue.json' }
-        $first, $second = (New-Guid).Guid, (New-Guid).Guid
+        $first, $second = (Get-Word), (Get-Word)
         Set-GateQueue -Entries @((ConvertTo-Entry $first $null), (ConvertTo-Entry $second $null))
-        @($script:files[(Join-Path $script:queueFolder 'gate-queue.json')] | ConvertFrom-Json).sessionId | Should -Be @($first, $second)
+        @($script:files[(Join-Path $script:queueFolder $script:gateQueueFile)] | ConvertFrom-Json).sessionId | Should -Be @($first, $second)
         Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq $script:queueFolder }
     }
 }

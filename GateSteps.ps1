@@ -4,14 +4,20 @@ $script:gateVolatileSteps = @()
 $script:gateProbeSteps = $null
 $script:gateOriginStep = 'Current with origin'
 $script:gateDependencyOrderStep = 'Dependency order'
-$script:gateCatalogSteps = @('Code-style catalog', 'Comment catalog')
+$script:gateCodeStyleCatalogStep = 'Code-style catalog'
+$script:gateCommentCatalogStep = 'Comment catalog'
+$script:gateCatalogSteps = @($script:gateCodeStyleCatalogStep, $script:gateCommentCatalogStep)
+$script:gateStepRegisteredTwice = "Gate step '{0}' is already registered"
+$script:gateStepInputsStep = 'Step inputs declared'
+$script:gateInputExcludeMark = '!'
+$script:gateEveryInput = '*'
 . (Join-Path $PSScriptRoot 'Shared\ScanScopeHelper.ps1')
 
 function Register-GateStep {
     param([Parameter(Mandatory, Position = 0, ValueFromPipeline)][string[]]$Name)
     process {
         foreach ($step in $Name) {
-            if (@($script:gateDeclaredSteps) -ccontains $step) { throw "Gate step '$step' is already registered" }
+            if (@($script:gateDeclaredSteps) -ccontains $step) { throw ($script:gateStepRegisteredTwice -f $step) }
             $script:gateDeclaredSteps = @($script:gateDeclaredSteps) + $step
         }
     }
@@ -34,8 +40,8 @@ function Register-StepInput {
 function Test-StepInputMatch([string]$file, [string[]]$patterns) {
     $included = $false
     foreach ($pattern in $patterns) {
-        if ($pattern.StartsWith('!')) {
-            if ($file -like $pattern.Substring(1)) { return $false }
+        if ($pattern.StartsWith($script:gateInputExcludeMark)) {
+            if ($file -like $pattern.Substring($script:gateInputExcludeMark.Length)) { return $false }
         } elseif ($file -like $pattern) {
             $included = $true
         }
@@ -51,7 +57,7 @@ function Get-StepInputPattern([string]$name) {
     $declared = Get-LongestStepPrefix -Name $name -candidates @($script:gateStepInputs.Keys)
     if ($declared) { return $script:gateStepInputs[$declared] }
     if ($script:gateCatalogSteps -contains $name) { return Get-CatalogInputPattern -Catalog $name }
-    return @('*')
+    return @($script:gateEveryInput)
 }
 
 function Test-ProbedStep([string]$name) {

@@ -1,5 +1,50 @@
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path $PSScriptRoot 'SelectorRules.ps1')
+$script:selectionRule = 10
+$script:testDataRule = 11
+$script:sqlSelect = 'SELECT'
+$script:sqlInsertInto = 'INSERT INTO'
+$script:sqlUpdate = 'UPDATE'
+$script:sqlDeleteFrom = 'DELETE FROM'
+$script:sqlFrom = 'FROM'
+$script:sqlWith = 'WITH'
+$script:sqlCommandLeads = @($script:sqlSelect, $script:sqlInsertInto, $script:sqlUpdate, $script:sqlDeleteFrom, $script:sqlWith)
+$script:sqlStatementLeads = @($script:sqlSelect, $script:sqlInsertInto, $script:sqlUpdate, $script:sqlDeleteFrom, $script:sqlFrom, $script:sqlWith)
+$script:pageTextTargets = @('body', 'html')
+$script:nameofKeyword = 'nameof'
+$script:guidGeneratorCall = 'Guid.NewGuid()'
+$script:csharpConstantsName = 'Constants'
+$script:tsConstantsName = 'constants'
+$script:pyConstantsSuffix = '_constants'
+$script:syntheticFolder = 'synthetic'
+$script:undescriptiveLocalCategory = 'undescriptive-local-{0}'
+$script:inlineDataCategory = 'inlinedata-{0}'
+$script:magicStringCategory = 'magic-string'
+$script:magicNumberCategory = 'magic-number'
+$script:httpStatusCategory = 'http-status-code'
+$script:copiedProductionCategory = 'copied-production-text'
+$script:copyAssertionCategory = 'copy-assertion'
+$script:pageTextReadCategory = 'page-text-read'
+$script:knownAnswerCategory = 'known-answer-or-wire-constant'
+$script:hexVectorCategory = 'hex-vector'
+$script:cryptoTestCategory = 'in-crypto-or-digest-test'
+$script:emptyStringCategory = 'empty-string-literal'
+$script:boundaryCategory = 'boundary-or-sentinel'
+$script:odataNameCategory = 'odata-system-name'
+$script:prodIdentifierCategory = 'prod-owned-identifier'
+$script:perFileGeneratorCategory = 'per-file-generator'
+$script:inlineGeneratedCategory = 'inline-generated-value'
+$script:rawStringCategory = 'raw-string-block'
+$script:verbatimStringCategory = 'verbatim-string-block'
+$script:generateDisposition = 'generate'
+$script:borrowDisposition = 'borrow-from-production'
+$script:assertIdDisposition = 'assert-id-or-url'
+$script:keepKatDisposition = 'keep-kat'
+$script:keepBoundaryDisposition = 'keep-boundary'
+$script:sutConstantDisposition = 'move-to-sut-constant'
+$script:moveToGeneratedDisposition = 'move-to-generated'
+$script:extractLocalDisposition = 'extract-to-named-local'
+$script:renameLocalDisposition = 'rename-local'
 
 function ConvertTo-CodeStyleRow($repo, $relPath, $lineNum, $area, $ruleNum, $category, $disposition, $snippet) {
     [pscustomobject]@{
@@ -14,13 +59,27 @@ function ConvertTo-CodeStyleRow($repo, $relPath, $lineNum, $area, $ruleNum, $cat
     }
 }
 
-$prodIdentifierPattern = '^(sub|iss|aud|exp|iat|jti|nbf|scope|scp|azp|amr|acr|Bearer|Basic|Negotiate|' +
-    'Authorization|Content-Type|Accept|User-Agent|WWW-Authenticate|X-[\w-]+|application/json|text/plain|' +
-    'text/event-stream|application/x-www-form-urlencoded|' +
-    'client_id|client_secret|grant_type|refresh_token|access_token|authorization_code|code_verifier|' +
-    'openid|offline_access|given_name|family_name)$'
+$script:protocolIdentifiers = @('sub', 'iss', 'aud', 'exp', 'iat', 'jti', 'nbf', 'scope', 'scp', 'azp', 'amr', 'acr', 'Bearer', 'Basic', 'Negotiate',
+    'Authorization', 'Content-Type', 'Accept', 'User-Agent', 'WWW-Authenticate')
+$script:protocolIdentifierShapes = @('X-[\w-]+')
+$script:mediaTypes = @('application/json', 'text/plain', 'text/event-stream', 'application/x-www-form-urlencoded')
+$script:oauthParameters = @('client_id', 'client_secret', 'grant_type', 'refresh_token', 'access_token', 'authorization_code', 'code_verifier',
+    'openid', 'offline_access', 'given_name', 'family_name')
+$prodIdentifierPattern = '^(' + ((@($script:protocolIdentifiers) + $script:protocolIdentifierShapes + $script:mediaTypes + $script:oauthParameters) -join '|') + ')$'
+$script:configKeySuffixes = @('ConnectionString', 'Endpoint', 'Uri', 'Url', 'Host', 'Port', 'Key', 'Secret')
+$script:configKeyPattern = '^[\w.]+(' + ($script:configKeySuffixes -join '|') + ')$'
+$script:numericBoundaries = @('0', '1', '2147483647', '-2147483648', '9223372036854775807')
+$script:numericBoundaryPattern = '^-?(' + ($script:numericBoundaries -join '|') + ')$'
+$script:numericSuffixes = 'dmfLuUL'
+$script:numericSuffixPattern = '[' + $script:numericSuffixes + ']+$'
+$script:odataOptionMark = '$'
+$script:odataSystemOptions = @('filter', 'orderby', 'top', 'skip', 'count', 'select', 'expand', 'search', 'apply', 'format')
+$script:odataOptionPattern = '^' + [regex]::Escape($script:odataOptionMark) + '(' + ($script:odataSystemOptions -join '|') + ')$'
+$script:odataAnnotationPrefix = '@odata.'
+$script:odataAnnotationPattern = '^' + [regex]::Escape($script:odataAnnotationPrefix) + '\w+$'
 
-$katFilePattern = '(TokenCrypto|Fingerprint|Crypto|Signature|Digest)'
+$script:knownAnswerFileWords = @('TokenCrypto', 'Fingerprint', 'Crypto', 'Signature', 'Digest')
+$katFilePattern = '(' + ($script:knownAnswerFileWords -join '|') + ')'
 $vectorLiteralPattern = '^([0-9a-fA-F]{16,}|[A-Za-z0-9+/]{24,}={0,2})$'
 
 $frameworkAttributePattern = '^\s*\[\s*(Trait|Fact|Theory|Collection|CollectionDefinition|MemberData|ClassData|TestCaseOrderer|Obsolete|SuppressMessage|assembly:|(?:Given|When|Then|StepDefinition|StepArgumentTransformation)\s*\()'
@@ -124,11 +183,11 @@ function Search-TsTestLiteralLine($repo, $relPath, $lineNum, $area, $raw) {
     if (Test-TsExpectMessageLine -code $code -previousTrimmed $previousTrimmed) { return }
     $wrappedPrefix = if ($script:TsPreviousCode) { $previousTrimmed + ' ' } else { '' }
     if (Test-TsLineHasDataLiteral -code $code -wrappedPrefix $wrappedPrefix -previousTrimmed $previousTrimmed -relPath $relPath) {
-        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 11 -category 'magic-string' -disposition 'generate' -snippet $raw
+        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $script:magicStringCategory -disposition $script:generateDisposition -snippet $raw
         return
     }
     $finding = Get-TsNumberFinding -code $code
-    if ($finding) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 11 -category $finding.Category -disposition $finding.Disposition -snippet $raw }
+    if ($finding) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $finding.Category -disposition $finding.Disposition -snippet $raw }
 }
 
 function Step-TsLineState([string]$raw) {
@@ -174,6 +233,7 @@ function Test-TsLiteralPositionIsData([string]$body, [string]$before, [string]$a
     if ($before -match $tsStructuralLiteralPrefix) { return $false }
     if ($before.Trim() -eq '' -and $wrappedPrefix -match $tsStructuralLiteralPrefix) { return $false }
     if (Test-TsTitleOrMessagePosition -before $before -previousTrimmed $previousTrimmed -relPath $relPath) { return $false }
+    if (Test-TsRuleTesterSourcePosition -before $before) { return Test-TsSourceHasDataLiteral -body $body }
     if (Test-TsRuleTesterPosition -before $before) { return $false }
     if ($body -match '^\.\.?/' -and $before -match '\bnew\s+URL\s*\(\s*$' -and
         $after -match '^\s*,\s*import\.meta\.url\s*\)') { return $false }
@@ -185,12 +245,24 @@ function Test-TsTitleOrMessagePosition([string]$before, [string]$previousTrimmed
         $before -match ('\b(?:' + (($script:TsTestTitleAliases | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?:\.\w+)*\s*\(\s*$')) { return $true }
     if ($before -match '(?:\bexpect(?:\.soft)?|\.poll)\s*\(.*\{\s*message\s*:\s*$') { return $true }
     if ($before -match '^\s*message\s*:\s*$' -and $previousTrimmed -match '(?:\bexpect(?:\.soft)?|\.poll)\s*\(.*\{$') { return $true }
-    return [bool]($relPath -match '[\\/]synthetic[\\/]' -and $before -match '^\s*name\s*:\s*$')
+    return [bool]($relPath -match ('[\\/]' + [regex]::Escape($script:syntheticFolder) + '[\\/]') -and $before -match '^\s*name\s*:\s*$')
+}
+
+function Test-TsRuleTesterSourcePosition([string]$before) {
+    [bool]($script:TsFileUsesRuleTester -and $before -match '\bcode\s*:(?:(?!\b\w+\s*:).)*$')
+}
+
+function Test-TsSourceHasDataLiteral([string]$body) {
+    $source = [regex]::Replace($body, '\\(.)', '$1')
+    foreach ($inner in $tsQuotedLiteral.Matches($source)) {
+        if (Test-TsLiteralBodyIsData -body $inner.Value.Substring(1, $inner.Value.Length - 2)) { return $true }
+    }
+    return $false
 }
 
 function Test-TsRuleTesterPosition([string]$before) {
     if (-not $script:TsFileUsesRuleTester) { return $false }
-    if ($before -match '(?:\b(?:code|name|options|ecmaVersion|sourceType)\s*:.*|\.run\s*\(\s*)$') { return $true }
+    if ($before -match '(?:\b(?:name|options|ecmaVersion|sourceType)\s*:.*|\.run\s*\(\s*)$') { return $true }
     if ($before -notmatch '^\s*const\s+(\w+)\s*=\s*$') { return $false }
     $scaffoldName = [regex]::Escape($Matches[1])
     return [bool]($script:TsFileText -match "(?:\+\s*$scaffoldName\b|\b$scaffoldName\s*\+)")
@@ -208,9 +280,9 @@ function Get-TsNumberFinding([string]$code) {
         if (Test-TsNumberPositionIsAllowed -before $blanked.Substring(0, $m.Index)) { continue }
         $statusCode = 0
         if ([int]::TryParse($m.Value, [ref]$statusCode) -and $statusCode -ge 100 -and $statusCode -le 599 -and $code -match '(?i)status') {
-            return @{ Category = 'http-status-code'; Disposition = 'borrow-from-production' }
+            return @{ Category = $script:httpStatusCategory; Disposition = $script:borrowDisposition }
         }
-        return @{ Category = 'magic-number'; Disposition = 'generate' }
+        return @{ Category = $script:magicNumberCategory; Disposition = $script:generateDisposition }
     }
 }
 
@@ -224,7 +296,7 @@ function Test-TsNumberPositionIsAllowed([string]$before) {
 }
 
 $generatedTarget = '(?:\b(?:const|let|var)\s+(?<name>\w+)|(?<![\w.])(?<name>\w+\.\w+))'
-$generatedLocalPattern = "(?m)$generatedTarget\s*=\s*(?:await\s+)?(?:crypto\.)?(?:randomUUID\(\)|randomInt\(|Guid\.NewGuid\(\)|Generated\.New\w*\(|Random\.Shared\.Next)"
+$generatedLocalPattern = "(?m)$generatedTarget\s*=\s*(?:await\s+)?(?:crypto\.)?(?:randomUUID\(\)|randomInt\(|$([regex]::Escape($script:guidGeneratorCall))|Generated\.New\w*\(|Random\.Shared\.Next)"
 
 function Get-GeneratedLocalNameSet([string]$text, [Collections.Generic.HashSet[string]]$generatorNames) {
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -239,13 +311,17 @@ function Get-GeneratedLocalNameSet([string]$text, [Collections.Generic.HashSet[s
 }
 
 $script:RoutedNpmScopeCache = @{}
+$script:npmrcFile = '.npmrc'
+$script:npmRegistryKey = 'registry'
+$script:publicNpmRegistry = 'registry.npmjs.org'
+$script:generatorEntry = 'testing'
 
 function Get-NearestNpmrc([string]$FullName, [string]$RepoRoot) {
     if ([string]::IsNullOrWhiteSpace($FullName) -or [string]::IsNullOrWhiteSpace($RepoRoot)) { return $null }
     $root = $RepoRoot.TrimEnd('\', '/')
     $dir = Split-Path -Parent $FullName
     while ($dir -and $dir.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
-        $candidate = Join-Path $dir '.npmrc'
+        $candidate = Join-Path $dir $script:npmrcFile
         if (Test-GateFile -Path $candidate) { return $candidate }
         if ($dir.Length -le $root.Length) { break }
         $dir = Split-Path -Parent $dir
@@ -260,7 +336,7 @@ function Get-RoutedNpmScope([string]$Npmrc) {
     $npmrc = $Npmrc
     if (Test-GateFile -Path $npmrc) {
         $scopes = @(foreach ($line in Read-GateFileLine -Path $npmrc) {
-                if ($line -match '^\s*(@[\w.-]+):registry\s*=\s*(\S+)' -and $Matches[2] -notmatch 'registry\.npmjs\.org') { $Matches[1] }
+                if ($line -match ('^\s*(@[\w.-]+):' + $script:npmRegistryKey + '\s*=\s*(\S+)') -and $Matches[2] -notmatch [regex]::Escape($script:publicNpmRegistry)) { $Matches[1] }
             })
     }
     $script:RoutedNpmScopeCache[$Npmrc] = $scopes
@@ -277,7 +353,7 @@ function Get-TsGeneratorImportNameSet([string]$text, [string[]]$Scopes = @()) {
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     if (-not $Scopes.Count) { return , $names }
     $scopePattern = ($Scopes | ForEach-Object { [regex]::Escape($_) }) -join '|'
-    foreach ($m in [regex]::Matches($text, "import\s*\{([^}]*)\}\s*from\s*['""](?:$scopePattern)/[\w.-]+/testing['""]")) {
+    foreach ($m in [regex]::Matches($text, "import\s*\{([^}]*)\}\s*from\s*['""](?:$scopePattern)/[\w.-]+/$([regex]::Escape($script:generatorEntry))['""]")) {
         foreach ($part in $m.Groups[1].Value -split ',') {
             $name = ($part -split '\s+as\s+')[-1].Trim()
             if ($name -match '^\w+$') { [void]$names.Add($name) }
@@ -295,56 +371,56 @@ function Search-CopyAssertionLine($repo, $relPath, $lineNum, $area, $raw) {
     if ($code -match '(?i)\.\s*(toHaveText|toContainText|toHaveTitle|ToHaveTextAsync|ToContainTextAsync|ToHaveTitleAsync)\s*\(' -or
         $code -cmatch '\b(textContent|innerText)\b[^;]*\)\s*\.\s*(toBe|toEqual|toContain|toMatch)\s*\(' -or
         $code -cmatch '\bAssert\.(Equal|Contains|StartsWith|EndsWith)\s*\([^;]*\b(TextContentAsync|InnerTextAsync)\s*\(') {
-        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 10 -category 'copy-assertion' -disposition 'assert-id-or-url' -snippet $raw
+        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:selectionRule -category $script:copyAssertionCategory -disposition $script:assertIdDisposition -snippet $raw
         return
     }
-    if ($code -match '(?i)\b(TextContentAsync|InnerTextAsync|InnerHTMLAsync|textContent|innerText|innerHTML)\s*\(\s*[$@]?["''](body|html)["'']' -or
-        $code -match '(?i)\blocator\s*\(\s*[$@]?["''](body|html)["'']\s*\)\s*\.\s*(textContent|innerText|innerHTML|allInnerTexts|allTextContents|TextContentAsync|InnerTextAsync|InnerHTMLAsync|AllInnerTextsAsync|AllTextContentsAsync)\s*\(' -or
+    if ($code -match '(?i)\b(TextContentAsync|InnerTextAsync|InnerHTMLAsync|textContent|innerText|innerHTML)\s*\(\s*[$@]?["''](' + ($script:pageTextTargets -join '|') + ')["'']' -or
+        $code -match '(?i)\blocator\s*\(\s*[$@]?["''](' + ($script:pageTextTargets -join '|') + ')["'']\s*\)\s*\.\s*(textContent|innerText|innerHTML|allInnerTexts|allTextContents|TextContentAsync|InnerTextAsync|InnerHTMLAsync|AllInnerTextsAsync|AllTextContentsAsync)\s*\(' -or
         $code -cmatch '\bpage\s*\.\s*(content|ContentAsync)\s*\(\s*\)') {
-        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 10 -category 'page-text-read' -disposition 'assert-id-or-url' -snippet $raw
+        ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:selectionRule -category $script:pageTextReadCategory -disposition $script:assertIdDisposition -snippet $raw
     }
 }
 
 function Get-LiteralDisposition([string]$literal, [bool]$isNumeric, [string]$relPath) {
     if ($relPath -match $katFilePattern) {
         if (-not $isNumeric -and $literal.Trim('"') -match $vectorLiteralPattern) {
-            return @('known-answer-or-wire-constant', 'keep-kat')
+            return @($script:knownAnswerCategory, $script:keepKatDisposition)
         }
-        return @('in-crypto-or-digest-test', 'needs-triage')
+        return @($script:cryptoTestCategory, $script:needsTriageDisposition)
     }
     if ($isNumeric) {
-        $bare = $literal -replace '[dmfLuUL]+$', '' -replace '^(-?\d+)\.0+$', '$1'
-        if ($bare -match '^-?(0|1|2147483647|-2147483648|9223372036854775807)$') {
-            return @('boundary-or-sentinel', 'keep-boundary')
+        $bare = $literal -replace $script:numericSuffixPattern, '' -replace '^(-?\d+)\.0+$', '$1'
+        if ($bare -match $script:numericBoundaryPattern) {
+            return @($script:boundaryCategory, $script:keepBoundaryDisposition)
         }
-        return @('magic-number', 'generate')
+        return @($script:magicNumberCategory, $script:generateDisposition)
     }
     $inner = $literal.Trim('"').Trim()
-    if ($inner -eq '') { return @('empty-string-literal', 'needs-triage') }
-    if ($inner -eq '/') { return @('boundary-or-sentinel', 'keep-boundary') }
-    if ($inner -cmatch '^\$(filter|orderby|top|skip|count|select|expand|search|apply|format)$' `
-            -or $inner -cmatch '^@odata\.\w+$') {
-        return @('odata-system-name', 'keep-boundary')
+    if ($inner -eq '') { return @($script:emptyStringCategory, $script:needsTriageDisposition) }
+    if ($inner -eq '/') { return @($script:boundaryCategory, $script:keepBoundaryDisposition) }
+    if ($inner -cmatch $script:odataOptionPattern -or $inner -cmatch $script:odataAnnotationPattern) {
+        return @($script:odataNameCategory, $script:keepBoundaryDisposition)
     }
-    if ($inner -match $prodIdentifierPattern) { return @('prod-owned-identifier', 'move-to-sut-constant') }
-    if ($inner -match '^(https?://|[A-Za-z]+://)' -or $inner -cmatch '^[\w.]+(ConnectionString|Endpoint|Uri|Url|Host|Port|Key|Secret)$') {
-        return @('prod-owned-identifier', 'move-to-sut-constant')
+    if ($inner -match $prodIdentifierPattern) { return @($script:prodIdentifierCategory, $script:sutConstantDisposition) }
+    if ($inner -match '^(https?://|[A-Za-z]+://)' -or $inner -cmatch $script:configKeyPattern) {
+        return @($script:prodIdentifierCategory, $script:sutConstantDisposition)
     }
-    if ($inner -match '^[0-9a-fA-F]{16,}$') { return @('hex-vector', 'keep-kat') }
-    return @('magic-string', 'generate')
+    if ($inner -match '^[0-9a-fA-F]{16,}$') { return @($script:hexVectorCategory, $script:keepKatDisposition) }
+    return @($script:magicStringCategory, $script:generateDisposition)
 }
 
-$weakLocalNamePattern = '^(guid|uuid|id|ident|str|s|n|num|number|value|val|v|x|y|z|i|random|rnd|rand|' +
-    'test|temp|tmp|result|res|item|obj|o|data|d|thing|foo|bar|baz|dummy|stub|input|output|expected|actual)\d*$'
+$script:weakLocalNames = @('guid', 'uuid', 'id', 'ident', 'str', 's', 'n', 'num', 'number', 'value', 'val', 'v', 'x', 'y', 'z', 'i', 'random', 'rnd', 'rand',
+    'test', 'temp', 'tmp', 'result', 'res', 'item', 'obj', 'o', 'data', 'd', 'thing', 'foo', 'bar', 'baz', 'dummy', 'stub', 'input', 'output', 'expected', 'actual')
+$weakLocalNamePattern = '^(' + ($script:weakLocalNames -join '|') + ')\d*$'
 
 $localDeclarationPattern = '^\s*(?:(?:private|internal|public|protected|static|readonly)\s+)*(?:(?:var|[A-Za-z_][\w.]*(?:<[^>]*>)?(?:\[\])?\??)\s+)?(\w+)\s*=(?![=>])'
 
 $generatorMethodPattern = '^\s*(?:(?:public|internal|private|protected|static)\s+)+[\w<>?\[\],\s]+?\s+\w+\s*\([^)]*\)\s*=>'
 
-$generatorCallPattern = 'Guid\.NewGuid\(\)|Random\.Shared\.Next(?:Double)?\([^)]*\)'
+$generatorCallPattern = [regex]::Escape($script:guidGeneratorCall) + '|Random\.Shared\.Next(?:Double)?\([^)]*\)'
 
 $perFileGeneratorHeadPattern = '^\s*(?:(?:private|internal|public|protected|static)\s+)+[\w<>\[\]?,.]+\s+New[A-Z]\w*\s*\('
-$perFileGeneratorPrimitivePattern = 'Guid\.NewGuid\(\)|Random\.Shared\.|RandomNumberGenerator\.'
+$perFileGeneratorPrimitivePattern = [regex]::Escape($script:guidGeneratorCall) + '|Random\.Shared\.|RandomNumberGenerator\.'
 $generatedPassThroughPattern = '=>\s*Generated\.New[A-Z]\w*\s*\(\s*\)\s*;\s*$'
 
 function Search-PerFileGenerator($repo, $relPath, $area, $lines) {
@@ -352,7 +428,7 @@ function Search-PerFileGenerator($repo, $relPath, $area, $lines) {
         if ((ConvertTo-CommentStrippedLine -line $lines[$i]) -notmatch $perFileGeneratorHeadPattern) { continue }
         $body = Get-GeneratorBodyText -lines $lines -i $i
         if ($body -match $perFileGeneratorPrimitivePattern -or $body -match $generatedPassThroughPattern) {
-            ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum ($i + 1) -area $area -ruleNum 11 -category 'per-file-generator' -disposition 'move-to-generated' -snippet $lines[$i]
+            ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum ($i + 1) -area $area -ruleNum $script:testDataRule -category $script:perFileGeneratorCategory -disposition $script:moveToGeneratedDisposition -snippet $lines[$i]
         }
     }
 }
@@ -469,7 +545,7 @@ function Read-TestStatement([string[]]$lines) {
 }
 
 $sqlReceiverPath = '[\w.?]*(?:(?:\[[^\]]*\]|\((?:[^()]|\([^()]*\))*\))[\w.?]*)*(?:[Ss]ql|CommandText)\b'
-$sqlStatementOpening = '^[$@]{0,2}"\s*(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|FROM|WITH)\s'
+$sqlStatementOpening = '^[$@]{0,2}"\s*(?:' + ($script:sqlStatementLeads -join '|') + ')\s'
 
 $urlReceiverPath =
     '[\w.?]*(?:(?:\[[^\]]*\]|\((?:[^()]|\([^()]*\))*\))[\w.?]*)*(?<!\w)(?:[Uu]rl|[Uu]ri|RequestUri)\b(?:\.\w+)*'
@@ -622,7 +698,7 @@ function Get-JsonPropertyHelperName([string[]]$lines) {
     Select-QualifyingHelper -helpers (Get-SingleStringParameterHelperTable -lines $lines) -direct $direct
 }
 
-$constantsFilePattern = 'Constants\.cs$'
+$constantsFilePattern = [regex]::Escape($script:csharpConstantsName + $script:csharpSourceExtension) + '$'
 $script:ConstantsFileCache = @{}
 
 function Test-ConstantsOnlyFile([string]$fullPath) {
@@ -640,8 +716,7 @@ function Test-ConstantsOnlyFile([string]$fullPath) {
     return $verdict
 }
 
-$tsConstantsFilePattern = '(?i)(?:^|[\\/.-])constants\.(?:tsx?|mts|cts)$'
-$typeScriptExtensions = @('.ts', '.tsx', '.mts', '.cts')
+$tsConstantsFilePattern = '(?i)(?:^|[\\/.-])' + [regex]::Escape($script:tsConstantsName) + '\.(?:tsx?|mts|cts)$'
 
 function Test-TsConstantsOnlyFile([string]$fullPath) {
     if ($script:ConstantsFileCache.ContainsKey($fullPath)) { return $script:ConstantsFileCache[$fullPath] }
@@ -662,7 +737,7 @@ function Test-TsConstantsOnlyFile([string]$fullPath) {
     return $verdict
 }
 
-$pyConstantsFilePattern = '(?i)(?:^|[\\/])\w*_constants\.py$'
+$pyConstantsFilePattern = '(?i)(?:^|[\\/])\w*' + [regex]::Escape($script:pyConstantsSuffix) + '\.py$'
 
 function Test-PyConstantsOnlyFile([string]$fullPath) {
     if ($script:ConstantsFileCache.ContainsKey($fullPath)) { return $script:ConstantsFileCache[$fullPath] }
@@ -692,7 +767,7 @@ function Test-OwnerConstantsFile([System.IO.FileInfo]$file, [string]$relPath) {
     }
 }
 
-$generatorHeadsRhsPattern = '^(?:Guid\.NewGuid\(\)|Random\.Shared\.Next(?:Double)?\([^)]*\))(?:\s*\.\w+\([^)]*\))*(?:\s*[-+*/%]\s*[\w.]+)*\s*[;,]?\s*$'
+$generatorHeadsRhsPattern = '^(?:' + [regex]::Escape($script:guidGeneratorCall) + '|Random\.Shared\.Next(?:Double)?\([^)]*\))(?:\s*\.\w+\([^)]*\))*(?:\s*[-+*/%]\s*[\w.]+)*\s*[;,]?\s*$'
 
 function Search-GeneratedValueLine($repo, $relPath, $lineNum, $area, $raw) {
     if ($script:RawStringInside -and $script:RawStringInside.Contains($lineNum)) { return }
@@ -707,16 +782,16 @@ function Search-GeneratedValueLine($repo, $relPath, $lineNum, $area, $raw) {
     $findings = if ($code -match $localDeclarationPattern) {
         @(Get-BoundGeneratorFinding -Name $Matches[1] -rhs $code.Substring($Matches[0].Length) -generatorCount $generators.Count)
     }
-    else { @(@{ Category = 'inline-generated-value'; Disposition = 'extract-to-named-local' }) }
-    foreach ($finding in $findings) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 11 -category $finding.Category -disposition $finding.Disposition -snippet $raw }
+    else { @(@{ Category = $script:inlineGeneratedCategory; Disposition = $script:extractLocalDisposition }) }
+    foreach ($finding in $findings) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $finding.Category -disposition $finding.Disposition -snippet $raw }
 }
 
 function Get-BoundGeneratorFinding([string]$name, [string]$rhs, [int]$generatorCount) {
     $headsRhs = $rhs.TrimStart() -match $generatorHeadsRhsPattern
     $inInterpolation = @([regex]::Matches($rhs, '\$@?"(?:[^"\\]|\\.)*"') | Where-Object { $_.Value -match $generatorCallPattern }).Count -gt 0
-    if (-not ($headsRhs -or $inInterpolation)) { return @{ Category = 'inline-generated-value'; Disposition = 'extract-to-named-local' } }
-    if ($name -match $weakLocalNamePattern) { @{ Category = "undescriptive-local-$name"; Disposition = 'rename-local' } }
-    if ($generatorCount -gt 1 -and -not $inInterpolation) { @{ Category = 'inline-generated-value'; Disposition = 'extract-to-named-local' } }
+    if (-not ($headsRhs -or $inInterpolation)) { return @{ Category = $script:inlineGeneratedCategory; Disposition = $script:extractLocalDisposition } }
+    if ($name -match $weakLocalNamePattern) { @{ Category = ($script:undescriptiveLocalCategory -f $name); Disposition = $script:renameLocalDisposition } }
+    if ($generatorCount -gt 1 -and -not $inInterpolation) { @{ Category = $script:inlineGeneratedCategory; Disposition = $script:extractLocalDisposition } }
 }
 
 function Test-VerbatimStringClose([string]$text, [int]$from) {
@@ -837,7 +912,7 @@ function Initialize-TsFileState([string]$FullName, [string]$Extension, [string]$
     $script:TsExpectDepth = 0
     $script:TsPreviousWasExpectMessage = $false
     $script:TsTemplateStack = [Collections.Generic.List[string]]::new()
-    $script:CurrentFileIsTsConstantsOwner = ($typeScriptExtensions -contains $Extension) -and
+    $script:CurrentFileIsTsConstantsOwner = ($script:typeScriptExtensions -contains $Extension) -and
         $Rel -match $tsConstantsFilePattern -and (Test-TsConstantsOnlyFile -fullPath $FullName)
 }
 
@@ -871,13 +946,13 @@ function Search-TestLiteralLine($repo, $relPath, $lineNum, $area, $raw, $stateme
     $code = Get-SweepableCode -code $code -statementPrefix $statementPrefix -continuation $continuation
     if ($null -eq $code) { return }
     $isAttribute = $code -match '^\s*\['
-    $withoutNameof = [regex]::Replace($code, 'nameof\s*\([^)]*\)', 'N')
+    $withoutNameof = [regex]::Replace($code, ([regex]::Escape($script:nameofKeyword) + '\s*\([^)]*\)'), 'N')
     $withoutNameof = ConvertTo-LabelBlankedLine -withoutNameof $withoutNameof -statementPrefix $statementPrefix -continuation $continuation
     $withoutNameof = ConvertTo-HelperArgumentBlankedLine -withoutNameof $withoutNameof
     $withoutNameof = ConvertTo-WrappedLabelBlankedLine -withoutNameof $withoutNameof -statementPrefix $statementPrefix
     $withoutNameof = ConvertTo-ContractArgumentBlankedLine -withoutNameof $withoutNameof -statementPrefix $statementPrefix
     $findings = @(Get-TestStringLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath) + @(Get-TestNumberLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath)
-    foreach ($finding in $findings) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum 11 -category $finding.Category -disposition $finding.Disposition -snippet $raw }
+    foreach ($finding in $findings) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $finding.Category -disposition $finding.Disposition -snippet $raw }
 }
 
 function Test-ExemptLiteralLine($relPath, $lineNum) {
@@ -1058,7 +1133,7 @@ function Test-GlueLiteral([string]$withoutNameof, $m) {
 
 function ConvertTo-LiteralFinding($disp, [bool]$isAttribute) {
     if ($disp[1] -like 'keep-*') { return }
-    $cat = if ($isAttribute) { "inlinedata-$($disp[0])" } else { $disp[0] }
+    $cat = if ($isAttribute) { ($script:inlineDataCategory -f $disp[0]) } else { $disp[0] }
     @{ Category = $cat; Disposition = $disp[1] }
 }
 
@@ -1071,7 +1146,7 @@ function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute
     }
 }
 
-$script:copyScanExtensions = @('.cs', '.py') + $typeScriptExtensions
+$script:copyScanExtensions = @($script:csharpSourceExtension, $script:pythonModuleExtension) + $script:typeScriptExtensions
 $copyHole = [string][char]0
 $copyMinimumLength = 6
 $moduleSpecifierPrefix = '(?:\bfrom|\bimport|\brequire\s*\(|\bvi\.(?:mock|doMock|importActual)\s*\(|\bjest\.mock\s*\(|\bdeclare\s+module)\s*$'
@@ -1079,7 +1154,7 @@ $moduleSpecifierPrefix = '(?:\bfrom|\bimport|\brequire\s*\(|\bvi\.(?:mock|doMock
 function Get-CopyScanArea([string]$relPath) {
     if ($relPath -match '\.py$') {
         if ($relPath -match '\\tests?\\' -or $relPath -match '(^|\\)(test_\w+|\w+_test|conftest)\.py$') {
-            return 'test-unit'
+            return $script:scanUnitArea
         }
         return 'prod'
     }
@@ -1301,7 +1376,7 @@ $copyConstantPath = @{
     '.ts' = '(?:[A-Z][A-Z0-9_]*|[A-Z]\w*(?:\.\w+)+)'
     '.py' = '(?:_?[A-Z][A-Z0-9_]*|\w+\._?[A-Z][A-Z0-9_]*)'
 }
-foreach ($typeScriptExtension in $typeScriptExtensions) { $copyConstantPath[$typeScriptExtension] = $copyConstantPath['.ts'] }
+foreach ($tsVariant in $script:typeScriptExtensions) { $copyConstantPath[$tsVariant] = $copyConstantPath[$script:typeScriptExtension] }
 
 $typeofComparison = '\btypeof\s+[\w$.?\[\]]+\s*[!=]==?\s*$'
 
@@ -1401,7 +1476,7 @@ function Get-CopiedTextRow($testFile, $index) {
         if (-not (Test-CopiedTestLiteral -literal $literal -pinnedLines $pinnedLines -Index $index)) { continue }
         $lineText = $testFile.Lines[$literal.Line - 1]
         if (Test-CopyExcused -testFile $testFile -literal $literal -lineText $lineText) { continue }
-        ConvertTo-CodeStyleRow -repo $testFile.Repo -relPath $testFile.Rel -lineNum $literal.Line -area $testFile.Area -ruleNum 11 -category 'copied-production-text' -disposition 'borrow-from-production' -snippet $lineText
+        ConvertTo-CodeStyleRow -repo $testFile.Repo -relPath $testFile.Rel -lineNum $literal.Line -area $testFile.Area -ruleNum $script:testDataRule -category $script:copiedProductionCategory -disposition $script:borrowDisposition -snippet $lineText
     }
 }
 
@@ -1527,7 +1602,7 @@ function Search-PyTestLiteral($Repo, [string]$Rel, [string]$Area, [string[]]$Lin
         }
         if (-not (Test-PyDataLiteral -Literal $literal -Lines $Lines -LineText $lineText)) { continue }
         $category, $disposition = Get-LiteralDisposition -literal ('"' + $literal.Text + '"') -isNumeric $false -relPath $Rel
-        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $literal.Line -area $Area -ruleNum 11 -category $category -disposition $disposition -snippet $lineText
+        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $literal.Line -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $lineText
     }
     Search-PyTestNumber -Repo $Repo -Rel $Rel -Area $Area -Lines $Lines -TripleLines $tripleLines
 }
@@ -1537,7 +1612,7 @@ function Search-PyFixtureSourceLiteral($Repo, [string]$Rel, [string]$Area, [stri
         if (-not (Test-TsLiteralBodyIsData -body $inner.Text.Replace($copyHole, ''))) { continue }
         $lineNum = $Block.Line + $inner.Line - 1
         $category, $disposition = Get-LiteralDisposition -literal ('"' + $inner.Text + '"') -isNumeric $false -relPath $Rel
-        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $lineNum -area $Area -ruleNum 11 -category $category -disposition $disposition -snippet $Lines[$lineNum - 1]
+        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $lineNum -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$lineNum - 1]
     }
 }
 
@@ -1548,8 +1623,8 @@ function Search-PyTestNumber($Repo, [string]$Rel, [string]$Area, [string[]]$Line
         foreach ($m in [regex]::Matches($code, '(?<![\w.])-?\d[\d_]*(?:\.\d+)?(?![\w.])')) {
             if ($m.Value -in @('0', '1', '-1')) { continue }
             $category, $disposition = Get-LiteralDisposition -literal $m.Value -isNumeric $true -relPath $Rel
-            if ($disposition -eq 'keep-boundary') { continue }
-            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum 11 -category $category -disposition $disposition -snippet $Lines[$i]
+            if ($disposition -eq $script:keepBoundaryDisposition) { continue }
+            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$i]
             break
         }
     }
@@ -1562,7 +1637,7 @@ function Invoke-TestDataFileScan($Repo, [string]$Rel, [string]$Area, [string]$Ex
         Get-RawBlockRow -Repo $Repo -Rel $Rel -Area $Area -Lines $Lines -RawMap $RawMap
         Search-PerFileGenerator -repo $Repo -relPath $Rel -area $Area -lines $Lines
     }
-    $sweepsTypeScript = ($typeScriptExtensions -contains $Extension) -and ($Area -eq 'test-unit' -or $Area -eq 'test-e2e')
+    $sweepsTypeScript = ($script:typeScriptExtensions -contains $Extension) -and ($Area -eq $script:scanUnitArea -or $Area -eq $script:scanE2EArea)
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
         if ($raw.Trim() -eq '') { continue }
@@ -1582,15 +1657,15 @@ function Search-E2ECopyLine($Repo, [string]$Rel, [string]$Area, [string]$Extensi
         $raw = $Lines[$i]
         if ([string]::IsNullOrWhiteSpace($raw)) { continue }
         foreach ($finding in @(Get-SelectorFinding -Raw $raw -Extension $Extension)) {
-            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum 10 -category $finding.Category -disposition $finding.Disposition -snippet $raw
+            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum $script:selectionRule -category $finding.Category -disposition $finding.Disposition -snippet $raw
         }
         Search-CopyAssertionLine -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -Raw $raw
     }
 }
 
 function Get-TestDataFileFinding($Repo, [string]$Rel, [string]$Area, [string]$Extension, [string[]]$Lines, $RawMap, $Contexts, [int[]]$Rules) {
-    if (($Rules -contains 10) -and $Area -eq 'test-e2e') { Search-E2ECopyLine -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $Lines }
-    if ($Rules -contains 11) { Invoke-TestDataFileScan -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $Lines -RawMap $RawMap -Contexts $Contexts }
+    if (($Rules -contains $script:selectionRule) -and $Area -eq $script:scanE2EArea) { Search-E2ECopyLine -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $Lines }
+    if ($Rules -contains $script:testDataRule) { Invoke-TestDataFileScan -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $Lines -RawMap $RawMap -Contexts $Contexts }
 }
 
 function ConvertTo-CopyScanFile([IO.FileInfo]$File, $Repo, [string]$Rel, [string]$Text) {
@@ -1603,11 +1678,11 @@ function Get-RawBlockRow($Repo, [string]$Rel, [string]$Area, [string[]]$Lines, $
         $firstBodyLine = if ($start -lt $Lines.Count) { $Lines[$start] } else { '' }
         $namedSql = $opening -match '\bconst\s+string\s+\w*Sql\s*=\s*\$*"{3,}\s*$' -and
             $opening -cmatch 'Sql\s*=' -and
-            $firstBodyLine -cmatch '^\s*(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|WITH)\s'
+            $firstBodyLine -cmatch ('^\s*(?:' + ($script:sqlCommandLeads -join '|') + ')\s')
         if ($namedSql -or (Test-BrowserScriptBlock -lines $Lines -start $start)) { continue }
-        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $start -area $Area -ruleNum 11 -category 'raw-string-block' -disposition 'needs-triage' -snippet $opening
+        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $start -area $Area -ruleNum $script:testDataRule -category $script:rawStringCategory -disposition $script:needsTriageDisposition -snippet $opening
     }
     foreach ($start in @($RawMap.VerbatimStarts | Where-Object { -not (Test-BrowserScriptBlock -lines $Lines -start $_) })) {
-        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $start -area $Area -ruleNum 11 -category 'verbatim-string-block' -disposition 'needs-triage' -snippet $Lines[$start - 1]
+        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $start -area $Area -ruleNum $script:testDataRule -category $script:verbatimStringCategory -disposition $script:needsTriageDisposition -snippet $Lines[$start - 1]
     }
 }

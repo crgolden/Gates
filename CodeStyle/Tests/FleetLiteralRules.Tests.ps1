@@ -34,14 +34,20 @@ BeforeAll {
     }
 
     function Get-FleetUrl($World, [string]$Path) {
-        "https://$($World.Name).example/$Path"
+        $builder = [UriBuilder]::new([Uri]::UriSchemeHttps, $World.Name)
+        $builder.Path = $Path
+        $builder.Uri.AbsoluteUri
+    }
+
+    function Get-FleetProfileRoot {
+        "$(Get-UppercaseToken -Length 1):\$script:fleetProfileFolder"
     }
 }
 
 Describe 'Get-FleetLiteralLine' {
     It 'must-fire: a path into a fleet repo the judged repo does not hold' {
         $world = Get-FleetWorld
-        (Get-FleetCategory $world @("see $($world.Repo)/$($world.File)")).Category | Should -Be @($script:fleetPathCategory)
+        (Get-FleetCategory $world @("$($world.Name) $($world.Repo)/$($world.File)")).Category | Should -Be @($script:fleetPathCategory)
     }
     It 'must-fire: a backslash path into a fleet repo' {
         $world = Get-FleetWorld
@@ -93,7 +99,7 @@ Describe 'Get-FleetLiteralLine' {
     }
     It 'must-fire: a URL into a fleet repo under a private prefix' {
         $world = Get-FleetWorld
-        $line = "https://$($world.Url)$($world.Repo)/$($world.File)"
+        $line = "$([Uri]::UriSchemeHttps)$([Uri]::SchemeDelimiter)$($world.Url)$($world.Repo)/$($world.File)"
         (Get-FleetCategory $world @($line)).Category | Should -Be @($script:fleetUrlCategory)
     }
     It 'must-fire: a path after a URL on the same line' {
@@ -115,7 +121,7 @@ Describe 'Get-FleetLiteralLine' {
     }
     It 'control: a workflow action reference into a fleet repo is judged by the private URLs alone' {
         $world = Get-FleetWorld
-        $line = "      uses: $($world.Name)/$($world.Repo)/$($world.Folder)/$($world.File)@$($world.Name)"
+        $line = "      $($script:fleetActionKey): $($world.Name)/$($world.Repo)/$($world.Folder)/$($world.File)@$($world.Name)"
         Get-FleetCategory $world @($line) | Should -BeNullOrEmpty
     }
     It 'must-fire: a workflow action reference into a repo under a private prefix' {
@@ -123,12 +129,12 @@ Describe 'Get-FleetLiteralLine' {
         $prefix = $script:fleetActionHost + $world.Name + $script:fleetSeparator + $world.Repo + $script:fleetSeparator
         $row = Get-FleetRow -Repo $world.Repo -Visibility $script:fleetPublicVisibility -Guide $world.Guide
         $world.Terms = ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = $world.Host }) -Urls @($prefix))
-        $line = "      uses: '$($world.Name)/$($world.Repo)/$($world.Folder)@$($world.File)'"
+        $line = "      $($script:fleetActionKey): '$($world.Name)/$($world.Repo)/$($world.Folder)@$($world.File)'"
         (Get-FleetCategory $world @($line)).Category | Should -Be @($script:fleetUrlCategory)
     }
     It 'must-fire: a path after a workflow action reference on the same line' {
         $world = Get-FleetWorld
-        $line = "uses: $($world.Name)/$($world.Folder)@$($world.File) $($world.Repo)/$($world.File)"
+        $line = "$($script:fleetActionKey): $($world.Name)/$($world.Folder)@$($world.File) $($world.Repo)/$($world.File)"
         (Get-FleetCategory $world @($line)).Category | Should -Be @($script:fleetPathCategory)
     }
     It 'control: a JSON escape after a repo name is no separator' {
@@ -153,11 +159,11 @@ Describe 'Get-FleetLiteralLine' {
     }
     It 'must-fire: a profile path' {
         $world = Get-FleetWorld
-        (Get-FleetCategory $world @("C:\Users\$($world.Name)\$($world.File)")).Category | Should -Be @($script:fleetProfileCategory)
+        (Get-FleetCategory $world @("$(Get-FleetProfileRoot)\$($world.Name)\$($world.File)")).Category | Should -Be @($script:fleetProfileCategory)
     }
     It 'control: a profile path through a variable' {
         $world = Get-FleetWorld
-        Get-FleetCategory $world @("C:\Users\`$$($world.Name)\$($world.File)", "C:\Users\%$($world.Name)%") | Should -BeNullOrEmpty
+        Get-FleetCategory $world @("$(Get-FleetProfileRoot)\`$$($world.Name)\$($world.File)", "$(Get-FleetProfileRoot)\%$($world.Name)%") | Should -BeNullOrEmpty
     }
     It 'must-fire: one finding a line, the path before the host' {
         $world = Get-FleetWorld
@@ -166,8 +172,9 @@ Describe 'Get-FleetLiteralLine' {
     It 'must-fire: the finding names its line, trimmed, and the disposition' {
         $world = Get-FleetWorld
         $line = "$($world.Repo)/$($world.File)"
-        $finding = Get-FleetCategory $world @($world.Name, " $line ")
-        ($finding.Line, $finding.Raw, $finding.Disposition) | Should -Be @(2, $line, $script:fleetDisposition)
+        $lines = @($world.Name, " $line ")
+        $finding = Get-FleetCategory $world $lines
+        ($finding.Line, $finding.Raw, $finding.Disposition) | Should -Be @($lines.Count, $line, $script:fleetDisposition)
     }
 }
 
@@ -205,19 +212,19 @@ Describe 'ConvertTo-FleetTerm' {
         $world.Terms.Roots | Should -Be @(@($world.Repo, $world.Guide) | Sort-Object)
     }
     It 'refuses a manifest with no repos' {
-        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @() -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw '*no repos*'
+        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @() -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw $script:fleetNoReposRefusal
     }
     It 'refuses a repos row with no agentGuide' {
         $row = Get-FleetRow -Repo (Get-UppercaseToken) -Visibility $script:fleetPublicVisibility -Guide ([string]::Empty)
-        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw '*agentGuide*'
+        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw $script:fleetRowFieldsRefusal
     }
     It 'refuses a manifest with no machines' {
         $row = Get-FleetRow -Repo (Get-UppercaseToken) -Visibility $script:fleetPublicVisibility -Guide (Get-UppercaseToken)
-        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @() -Urls @()) } | Should -Throw '*machines*'
+        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @() -Urls @()) } | Should -Throw $script:fleetMachinesRefusal
     }
     It 'refuses a manifest with no privateUrls' {
         $row = Get-FleetRow -Repo (Get-UppercaseToken) -Visibility $script:fleetPublicVisibility -Guide (Get-UppercaseToken)
-        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls $null) } | Should -Throw '*privateUrls*'
+        { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls $null) } | Should -Throw $script:fleetNoUrlsRefusal
     }
 }
 
@@ -233,7 +240,7 @@ Describe 'Test-FleetPublicRepo' {
     }
     It 'refuses a repo the manifest has no row for' {
         $world = Get-FleetWorld
-        { Test-FleetPublicRepo -Terms $world.Terms -Repo $world.Name } | Should -Throw "*$($world.Name)*"
+        { Test-FleetPublicRepo -Terms $world.Terms -Repo $world.Name } | Should -Throw ($script:fleetNoRowRefusal -f $world.Name)
     }
 }
 
@@ -241,22 +248,22 @@ Describe 'Get-FleetFileFinding' {
     It 'must-fire: a JSON escape in a script file is read as written' {
         $world = Get-FleetWorld
         $line = "`"$($world.Name) $($world.Repo)\n$($world.File)`""
-        (Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension '.ts' -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
+        (Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
     }
     It 'control: the same escape in a JSON file is decoded' {
         $world = Get-FleetWorld
         $line = "`"$($world.Name) $($world.Repo)\n$($world.File)`""
-        Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension '.json' -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
     It 'control: a path the repo holds beside the file, its folder spelled with backslashes' {
         $world = Get-FleetWorld
         $folder = "$($world.Folder)\$($world.Name)"
         $paths = Get-FleetRepoPath -Paths @("$folder\$($world.Repo.ToLowerInvariant())\$($world.File)")
-        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)") -Terms $world.Terms -RelativeFolder $folder -Extension '.ps1' -RepoPaths $paths | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)") -Terms $world.Terms -RelativeFolder $folder -Extension ".$(Get-LowercaseToken)" -RepoPaths $paths | Should -BeNullOrEmpty
     }
     It 'control: a file holding a NUL character is read as no text' {
         $world = Get-FleetWorld
-        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)" + [char]0) -Terms $world.Terms -RelativeFolder $world.Folder -Extension '.ps1' -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)" + [char]0) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
 }
 

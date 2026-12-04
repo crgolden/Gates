@@ -1,13 +1,26 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\WhereItRunsRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LineText.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
+    function Get-Word { Get-LowercaseToken }
+    function Get-Name { Get-UppercaseToken }
+    function Get-FolderChain([string]$Separator) {
+        $count = Get-GeneratedNumber -Minimum 2 -Maximum 9
+        [pscustomobject]@{ Count = $count; Path = (@(1..$count | ForEach-Object { Get-Word }) -join $Separator) }
+    }
+    function Get-MachineVariable { Get-Random -InputObject $script:machineVariables }
+    function Get-Climb([string]$Line, [string]$Extension) { @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension) }
+    function Get-Branch([string]$Line, [string]$Extension) { @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension) }
 }
 
 Describe 'Get-FolderDepth' {
     It 'counts each folder of a backslash path' {
-        Get-FolderDepth -RelativeFolder 'a\b\c' | Should -Be 3
+        $folders = Get-FolderChain -Separator '\'
+        Get-FolderDepth -RelativeFolder $folders.Path | Should -Be $folders.Count
     }
     It 'counts each folder of a forward-slash path' {
-        Get-FolderDepth -RelativeFolder 'a/b' | Should -Be 2
+        $folders = Get-FolderChain -Separator '/'
+        Get-FolderDepth -RelativeFolder $folders.Path | Should -Be $folders.Count
     }
     It 'control: the repo root itself is no depth' {
         Get-FolderDepth -RelativeFolder '.' | Should -Be 0
@@ -16,124 +29,128 @@ Describe 'Get-FolderDepth' {
 
 Describe 'Get-RepoClimbFinding' {
     It 'must-fire: a PowerShell path two folders up from one folder deep' {
-        $Extension = '.ps1'
-        $Line = '$hooks = Join-Path $PSScriptRoot ''..\..\Other\Hooks'''
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+`$$(Get-Word) = Join-Path `$PSScriptRoot '..\..\$(Get-Name)\$(Get-Name)'
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'must-fire: a Split-Path chain past the repo root' {
-        $Extension = '.ps1'
-        $Line = '$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+`$$(Get-Word) = Split-Path -Parent (Split-Path -Parent `$PSScriptRoot)
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'must-fire: a Python dirname chain past the repo root' {
-        $Extension = '.py'
-        $Line = 'ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsPython -Line @"
+$(Get-Name) = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'must-fire: a pathlib parents index past the repo root' {
-        $Extension = '.py'
-        $Line = 'ROOT = Path(__file__).resolve().parents[2]'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsPython -Line @"
+$(Get-Name) = Path(__file__).resolve().parents[$(Get-GeneratedNumber -Minimum 2)]
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'must-fire: a sys.path entry into a sibling folder' {
-        $Extension = '.py'
-        $Line = 'sys.path.insert(0, os.path.join(os.path.dirname(__file__), ''..'', ''..'', ''Other''))'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsPython -Line @"
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '$(Get-Name)'))
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'must-fire: a TypeScript path past the repo root' {
-        $Extension = '.ts'
-        $Line = 'const other = path.resolve(__dirname, ''../../other'');'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Category | Should -Be @('path-leaves-the-repo')
+        (Get-Climb -Extension $script:whereItRunsTypeScript -Line @"
+const $(Get-Word) = path.resolve(__dirname, '../../$(Get-Word)');
+"@).Category | Should -Be @($script:repoClimbCategory)
     }
     It 'control: a PowerShell path up to the repo root' {
-        $Extension = '.ps1'
-        $Line = '$manifest = Join-Path $PSScriptRoot ''..\gate.steps.psd1'''
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+`$$(Get-Word) = Join-Path `$PSScriptRoot '..\$(Get-Word).$(Get-Word)'
+"@ | Should -HaveCount 0
     }
     It 'control: a Python dirname chain up to the repo root' {
-        $Extension = '.py'
-        $Line = 'ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPython -Line @"
+$(Get-Name) = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+"@ | Should -HaveCount 0
     }
     It 'control: a pathlib parent up to the repo root' {
-        $Extension = '.py'
-        $Line = 'ROOT = Path(__file__).parent.parent'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPython -Line @"
+$(Get-Name) = Path(__file__).parent.parent
+"@ | Should -HaveCount 0
     }
     It 'control: a Split-Path of a variable the caller set' {
-        $Extension = '.ps1'
-        $Line = '& (Join-Path (Split-Path -Parent $env:GATE_LIBRARY) ''Invoke-RepoGate.ps1'') -RepoPath $PSScriptRoot'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+& (Join-Path (Split-Path -Parent `$env:$(Get-Name)) '$(Get-Name)$($script:whereItRunsPowerShell)') -$(Get-Name) `$PSScriptRoot
+"@ | Should -HaveCount 0
     }
     It 'control: a parent step not anchored on the script''s own location' {
-        $Extension = '.ps1'
-        $Line = '$sibling = Join-Path $Root ''..\..\Other'''
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+`$$(Get-Word) = Join-Path `$$(Get-Name) '..\..\$(Get-Name)'
+"@ | Should -HaveCount 0
     }
     It 'control: a comment line naming a climb' {
-        $Extension = '.ps1'
-        $Line = '# Join-Path $PSScriptRoot ''..\..\Other'''
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsPowerShell -Line @"
+$($script:hashCommentMark) Join-Path `$PSScriptRoot '..\..\$(Get-Name)'
+"@ | Should -HaveCount 0
     }
     It 'control: a C# file, which has no script-location anchor' {
-        $Extension = '.cs'
-        $Line = 'var other = Path.Combine(AppContext.BaseDirectory, "..", "..", "..");'
-        @(Get-RepoClimbFinding -Lines @($Line) -Depth 1 -Extension $Extension).Count | Should -Be 0
+        Get-Climb -Extension $script:whereItRunsCSharp -Line @"
+var $(Get-Word) = Path.Combine(AppContext.BaseDirectory, "..", "..", "..");
+"@ | Should -HaveCount 0
     }
     It 'must-fire: a file at the repo root climbing one folder, on its own line' {
-        @(Get-RepoClimbFinding -Lines @('param()', '$other = Join-Path $PSScriptRoot ''..\Other''') -Depth 0 -Extension '.ps1').Line | Should -Be @(2)
+        $climb = @"
+`$$(Get-Word) = Join-Path `$PSScriptRoot '..\$(Get-Name)'
+"@
+        $lines = @("`$$(Get-Word) = $(Get-GeneratedNumber)", $climb)
+        @(Get-RepoClimbFinding -Lines $lines -Depth 0 -Extension $script:whereItRunsPowerShell).Line | Should -Be @([array]::IndexOf($lines, $climb) + 1)
     }
 }
 
 Describe 'Get-MachineBranchFinding' {
     It 'must-fire: a PowerShell comparison of the machine name' {
-        $Extension = '.ps1'
-        $Line = 'if ($env:COMPUTERNAME -eq $server) { }'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsPowerShell -Line @"
+if (`$env:$(Get-MachineVariable) -eq `$$(Get-Word)) { }
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'must-fire: a PowerShell switch on the account name' {
-        $Extension = '.ps1'
-        $Line = 'switch ($env:USERNAME) {'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsPowerShell -Line @"
+switch (`$env:$(Get-MachineVariable)) {
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'must-fire: a Python comparison of the host name' {
-        $Extension = '.py'
-        $Line = 'if socket.gethostname() == MASTER_HOST:'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsPython -Line @"
+if socket.gethostname() == $(Get-Name):
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'must-fire: a Python membership test of the account name' {
-        $Extension = '.py'
-        $Line = 'if os.environ["USERNAME"] in (TRIAGE, OPERATOR):'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsPython -Line @"
+if os.environ["$(Get-MachineVariable)"] in ($(Get-Name), $(Get-Name)):
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'must-fire: a C# comparison of the machine name' {
-        $Extension = '.cs'
-        $Line = 'if (Environment.MachineName.Equals(server, StringComparison.Ordinal))'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsCSharp -Line @"
+if (Environment.MachineName.Equals($(Get-Word), StringComparison.Ordinal))
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'must-fire: a TypeScript comparison of the host name' {
-        $Extension = '.ts'
-        $Line = 'const onServer = os.hostname() === server;'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Category | Should -Be @('branches-on-the-machine')
+        (Get-Branch -Extension $script:whereItRunsTypeScript -Line @"
+const $(Get-Word) = os.hostname() === $(Get-Word);
+"@).Category | Should -Be @($script:machineBranchCategory)
     }
     It 'control: a PowerShell read of the machine name with no comparison' {
-        $Extension = '.ps1'
-        $Line = '$machine = $env:COMPUTERNAME'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Count | Should -Be 0
+        Get-Branch -Extension $script:whereItRunsPowerShell -Line @"
+`$$(Get-Word) = `$env:$(Get-MachineVariable)
+"@ | Should -HaveCount 0
     }
     It 'control: a C# telemetry attribute carrying the machine name' {
-        $Extension = '.cs'
-        $Line = 'attributes["host.name"] = Environment.MachineName;'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Count | Should -Be 0
+        Get-Branch -Extension $script:whereItRunsCSharp -Line @"
+$(Get-Word)["$(Get-Word).$(Get-Word)"] = Environment.MachineName;
+"@ | Should -HaveCount 0
     }
     It 'control: a comparison of a value the caller passed' {
-        $Extension = '.ps1'
-        $Line = 'if ($ComputerName -eq $Target) { }'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Count | Should -Be 0
+        Get-Branch -Extension $script:whereItRunsPowerShell -Line @"
+if (`$$(Get-Name) -eq `$$(Get-Name)) { }
+"@ | Should -HaveCount 0
     }
     It 'control: a comment line naming the host' {
-        $Extension = '.py'
-        $Line = '# if socket.gethostname() == MASTER_HOST:'
-        @(Get-MachineBranchFinding -Lines @($Line) -Extension $Extension).Count | Should -Be 0
+        Get-Branch -Extension $script:whereItRunsPython -Line @"
+$($script:hashCommentMark) if socket.gethostname() == $(Get-Name):
+"@ | Should -HaveCount 0
     }
 }

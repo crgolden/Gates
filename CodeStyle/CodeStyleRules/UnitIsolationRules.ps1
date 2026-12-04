@@ -1,9 +1,41 @@
-$script:pythonEscapeHatch = '(?<![\w.])__import__\s*\(|(?<![\w.])getattr\s*\(\s*(?:os|os\.path|builtins)\s*,'
-$script:csharpUnitIo = '(?<![\w.])(?:System\.IO\.)?(?:File|Directory)\.\w+\s*\(|(?<![\w.])Process\.Start\s*\(|\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\('
-$script:typeScriptIo = '\bfrom\s+[''"](?:node:)?(?:fs|fs/promises|child_process)[''"]|\brequire\s*\(\s*[''"](?:node:)?(?:fs|fs/promises|child_process)[''"]\s*\)|\bimport\s*\(\s*[''"](?:node:)?(?:fs|fs/promises|child_process)[''"]\s*\)'
-$script:typeScriptIoExtensions = @('.ts', '.tsx', '.mts', '.cts')
-$script:powerShellExtensions = @('.ps1', '.psm1')
-$script:realDependencyAreas = @('test-integration', 'test-e2e')
+. (Join-Path $PSScriptRoot 'TestTierRules.ps1')
+. (Join-Path $PSScriptRoot 'LocalRunRules.ps1')
+
+$script:unitIsolationRule = 24
+$script:powerShellKindPrefix = 'powershell-'
+$script:pythonKindPrefix = 'python-'
+$script:powerShellUnitTestKind = $script:powerShellKindPrefix + 'unit-test'
+$script:powerShellLogicKind = $script:powerShellKindPrefix + 'logic'
+$script:pythonUnitTestKind = $script:pythonKindPrefix + 'unit-test'
+$script:pythonLogicKind = $script:pythonKindPrefix + 'logic'
+$script:csharpUnitTestKind = 'csharp-unit-test'
+$script:typeScriptUnitTestKind = 'typescript-unit-test'
+$script:typeScriptLogicKind = 'typescript-logic'
+$script:pythonImportHatch = '__import__'
+$script:pythonAttributeHatch = 'getattr'
+$script:pythonHatchModules = @('os', 'os.path', 'builtins')
+$script:pythonEscapeHatch = '(?<![\w.])' + [regex]::Escape($script:pythonImportHatch) + '\s*\(|(?<![\w.])' + [regex]::Escape($script:pythonAttributeHatch) + '\s*\(\s*(?:' + (@($script:pythonHatchModules | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\s*,'
+$script:pythonTemporaryFixtures = @('tmp_path_factory', 'tmp_path', 'tmpdir_factory', 'tmpdir')
+$script:pythonTemporaryModule = 'tempfile'
+$script:pythonFixtureByNameCalls = @('getfixturevalue', 'usefixtures')
+$script:pythonUnitTestIo = '(?<![\w.])(?:' + (@($script:pythonTemporaryFixtures + $script:pythonTemporaryModule) -join '|') + ')(?!\w)'
+$script:pythonFixtureByName = '(?<!\w)(?:' + ($script:pythonFixtureByNameCalls -join '|') + ')\s*\(\s*[''"](?:' + ($script:pythonTemporaryFixtures -join '|') + ')[''"]'
+$script:pythonLauncherPrefix = 'launch_'
+$script:csharpIoTypes = @('File', 'Directory')
+$script:csharpUnitIo = '(?<![\w.])(?:System\.IO\.)?(?:' + ($script:csharpIoTypes -join '|') + ')\.\w+\s*\(|(?<![\w.])Process\.Start\s*\(|\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\('
+$script:nodeModulePrefix = 'node:'
+$script:typeScriptIoModules = @('fs', 'fs/promises', 'child_process')
+$script:typeScriptIoModule = '[''"](?:' + [regex]::Escape($script:nodeModulePrefix) + ')?(?:' + (@($script:typeScriptIoModules | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')[''"]'
+$script:typeScriptIo = '\bfrom\s+' + $script:typeScriptIoModule + '|\brequire\s*\(\s*' + $script:typeScriptIoModule + '\s*\)|\bimport\s*\(\s*' + $script:typeScriptIoModule + '\s*\)'
+$script:typeScriptAdapterMark = '.io'
+$script:powerShellExtensions = @($script:powerShellScriptExtension, $script:powerShellModuleExtension)
+$script:gateRunFolders = @('scripts', 'gate')
+$script:gateRunScriptPattern = '(?:^|[\\/])' + (@($script:gateRunFolders | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]') + '[\\/][^\\/]+' + [regex]::Escape($script:powerShellScriptExtension) + '$'
+$script:unitIsolationExtensions = @($script:pythonModuleExtension, $script:csharpSourceExtension) + $script:typeScriptExtensions + $script:powerShellExtensions
+$script:realDependencyAreas = @($script:scanIntegrationArea, $script:scanE2EArea)
+$script:mockIoCheck = @{ Category = 'unit-test-mocks-io'; Disposition = 'fake-the-adapter' }
+$script:adapterReachCheck = @{ Category = 'unit-test-reaches-adapter'; Disposition = 'mock-the-adapter' }
+$script:adapterReachFormat = '{0} ({1})'
 $script:powerShellIoCommands = @(
     'Get-Content', 'Set-Content', 'Add-Content', 'Clear-Content', 'Out-File', 'Test-Path', 'Get-ChildItem', 'Get-Item',
     'New-Item', 'Remove-Item', 'Copy-Item', 'Move-Item', 'Rename-Item', 'Resolve-Path', 'Import-Csv', 'Export-Csv',
@@ -24,20 +56,22 @@ $script:powerShellIoTypes = @(
     'System.Diagnostics.Process', 'Net.WebClient', 'System.Net.WebClient', 'Net.Http.HttpClient',
     'System.Net.Http.HttpClient'
 )
-$script:powerShellIoMembers = @(
-    'Management.Automation.Language.Parser::ParseFile', 'System.Management.Automation.Language.Parser::ParseFile'
-)
+$script:powerShellParserTypes = @('Management.Automation.Language.Parser', 'System.Management.Automation.Language.Parser')
+$script:powerShellParseFileMember = 'ParseFile'
+$script:powerShellIoMembers = @($script:powerShellParserTypes | ForEach-Object { "${_}::$script:powerShellParseFileMember" })
+$script:providerDrives = @('env', 'function', 'variable', 'alias')
+$script:providerPathPattern = '^(?:' + ($script:providerDrives -join '|') + '):'
 
 function Test-PythonAdapterFile([string]$Name) {
-    $Name -like '*_io.py' -or $Name -like 'launch_*.py'
+    $Name -like "*$script:pythonAdapterSuffix$script:pythonModuleExtension" -or $Name -like "$script:pythonLauncherPrefix*$script:pythonModuleExtension"
 }
 
 function Test-TypeScriptAdapterFile([string]$Name) {
-    $Name -match '\.io\.(?:tsx?|mts|cts)$'
+    @($script:typeScriptExtensions | Where-Object { $Name.EndsWith("$script:typeScriptAdapterMark$_", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 }
 
 function Test-PowerShellAdapterFile([string]$Name, [string]$RelPath) {
-    ($Name -cmatch 'IO\.ps1$') -or ($Name -eq 'gate.ps1') -or ($RelPath -match '(?:^|[\\/])scripts[\\/]gate[\\/][^\\/]+\.ps1$')
+    $Name.EndsWith("$script:powerShellAdapterSuffix$script:powerShellScriptExtension", [StringComparison]::Ordinal) -or ($Name -eq $script:gateScriptName) -or ($RelPath -match $script:gateRunScriptPattern)
 }
 
 function Test-PowerShellNativeName([string]$Name) {
@@ -60,7 +94,7 @@ function Test-PowerShellProviderPathCommand([System.Management.Automation.Langua
     $strings = @($Node.CommandElements | Select-Object -Skip 1 | Where-Object {
             $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
             $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst] })
-    return @($strings | Where-Object { $_.Value -match '^(?:env|function|variable|alias):' }).Count -gt 0
+    return @($strings | Where-Object { $_.Value -match $script:providerPathPattern }).Count -gt 0
 }
 
 function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Functions) {
@@ -95,17 +129,17 @@ function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind) {
                 $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] })[0]
         if ($target -and (Test-PowerShellIoCommandName -Name $target.Value)) {
             $seen[$mock.Extent.StartLineNumber] = $true
-            [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - 1].Trim(); Category = 'unit-test-mocks-io'; Disposition = 'fake-the-adapter' }
+            [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - 1].Trim(); Category = $script:mockIoCheck.Category; Disposition = $script:mockIoCheck.Disposition }
         }
     }
-    if ($Kind -eq 'powershell-unit-test') { return }
+    if ($Kind -eq $script:powerShellUnitTestKind) { return }
     foreach ($node in $ast.FindAll({ $true }, $true)) {
         $name = Get-PowerShellIoName -Node $node -Functions $functions
         if (-not $name) { continue }
         $line = $node.Extent.StartLineNumber
         if ($seen.ContainsKey($line)) { continue }
         $seen[$line] = $true
-        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = 'io-outside-adapter'; Disposition = 'move-to-an-adapter' }
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $script:logicIoCheck.Category; Disposition = $script:logicIoCheck.Disposition }
     }
 }
 
@@ -161,54 +195,84 @@ function Get-PowerShellAdapterReachFinding([string[]]$Lines, [hashtable]$Sources
     foreach ($function in $adapters.Keys) {
         if (-not $called.Contains($function) -or $replaced -contains $function) { continue }
         $source = $adapters[$function]
-        [pscustomobject]@{ Line = $source.Line; Raw = "$function ($($source.Name))"; Category = 'unit-test-reaches-adapter'; Disposition = 'mock-the-adapter' }
+        [pscustomobject]@{ Line = $source.Line; Raw = $script:adapterReachFormat -f $function, $source.Name; Category = $script:adapterReachCheck.Category; Disposition = $script:adapterReachCheck.Disposition }
     }
 }
 
 function Get-PowerShellIsolationKind([string]$Name, [string]$Area, [bool]$IsTest, [string]$RelPath) {
     if ((Test-PowerShellAdapterFile -Name $Name -RelPath $RelPath) -or $script:realDependencyAreas -contains $Area) { return $null }
-    return $(if ($IsTest) { 'powershell-unit-test' } else { 'powershell-logic' })
+    return $(if ($IsTest) { $script:powerShellUnitTestKind } else { $script:powerShellLogicKind })
 }
 
 function Get-PythonIsolationKind([string]$Name, [string]$Area, [bool]$IsTest) {
-    $exempt = $IsTest -or $script:realDependencyAreas -contains $Area -or (Test-PythonAdapterFile -Name $Name)
-    return $(if ($exempt) { $null } else { 'python-logic' })
+    if ($script:realDependencyAreas -contains $Area) { return $null }
+    if ($IsTest -or $Area -eq $script:scanUnitArea) { return $script:pythonUnitTestKind }
+    return $(if (Test-PythonAdapterFile -Name $Name) { $null } else { $script:pythonLogicKind })
 }
 
 function Get-TypeScriptIsolationKind([string]$Name, [string]$Area) {
     if (Test-TypeScriptAdapterFile -Name $Name) { return $null }
-    return @{ 'test-unit' = 'typescript-unit-test'; 'prod' = 'typescript-logic' }[$Area]
+    return @{ $script:scanUnitArea = $script:typeScriptUnitTestKind; $script:scanProductionArea = $script:typeScriptLogicKind }[$Area]
 }
 
 function Get-UnitIsolationKind([string]$Extension, [string]$Name, [string]$Area, [bool]$IsTest, [string]$RelPath) {
     if ($script:powerShellExtensions -contains $Extension) { return Get-PowerShellIsolationKind -Name $Name -Area $Area -IsTest $IsTest -RelPath $RelPath }
-    if ($Extension -eq '.py') { return Get-PythonIsolationKind -Name $Name -Area $Area -IsTest $IsTest }
-    if ($Extension -eq '.cs') { return $(if ($Area -eq 'test-unit') { 'csharp-unit-test' } else { $null }) }
-    if ($script:typeScriptIoExtensions -contains $Extension) { return Get-TypeScriptIsolationKind -Name $Name -Area $Area }
+    if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonIsolationKind -Name $Name -Area $Area -IsTest $IsTest }
+    if ($Extension -eq $script:csharpSourceExtension) { return $(if ($Area -eq $script:scanUnitArea) { $script:csharpUnitTestKind } else { $null }) }
+    if ($script:typeScriptExtensions -contains $Extension) { return Get-TypeScriptIsolationKind -Name $Name -Area $Area }
     return $null
 }
 
 function Get-UnitIsolationCodeLineIndex([string]$Kind, [string[]]$Lines) {
-    if ($Kind -eq 'python-logic') { return Get-PythonCodeLineIndex -Lines $Lines }
+    if ($Kind.StartsWith($script:pythonKindPrefix)) { return Get-PythonCodeLineIndex -Lines $Lines }
     for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
 }
 
-function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines) {
-    if ($Kind -like 'powershell-*') { return Get-PowerShellIoFinding -Lines $Lines -Kind $Kind }
-    $pattern, $category, $disposition = switch ($Kind) {
-        'python-logic' { $script:pythonEscapeHatch, 'escape-hatch-outside-adapter', 'move-to-an-adapter' }
-        'csharp-unit-test' { $script:csharpUnitIo, 'unit-test-reaches-io', 'fake-the-adapter' }
-        'typescript-unit-test' { $script:typeScriptIo, 'unit-test-reaches-io', 'fake-the-adapter' }
-        'typescript-logic' { $script:typeScriptIo, 'io-outside-adapter', 'move-to-an-adapter' }
-        default { return }
+$script:escapeHatchCheck = @{ Category = 'escape-hatch-outside-adapter'; Disposition = 'move-to-an-adapter' }
+$script:unitTestIoCheck = @{ Category = 'unit-test-reaches-io'; Disposition = 'fake-the-adapter' }
+$script:logicIoCheck = @{ Category = 'io-outside-adapter'; Disposition = 'move-to-an-adapter' }
+
+function ConvertTo-UnitIsolationCheck([string]$Pattern, [hashtable]$Verdict, [switch]$InStrings) {
+    [pscustomobject]@{ Pattern = $Pattern; Category = $Verdict.Category; Disposition = $Verdict.Disposition; InStrings = [bool]$InStrings }
+}
+
+function Get-UnitIsolationCheck([string]$Kind) {
+    switch ($Kind) {
+        { $_ -eq $script:pythonLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck }
+        { $_ -eq $script:pythonUnitTestKind } {
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonUnitTestIo -Verdict $script:unitTestIoCheck
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonFixtureByName -Verdict $script:unitTestIoCheck -InStrings
+        }
+        { $_ -eq $script:csharpUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:csharpUnitIo -Verdict $script:unitTestIoCheck }
+        { $_ -eq $script:typeScriptUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:unitTestIoCheck -InStrings }
+        { $_ -eq $script:typeScriptLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:logicIoCheck -InStrings }
     }
-    $comment = if ($Kind -eq 'python-logic') { '^\s*#' } else { '^\s*//' }
+}
+
+function Get-UnitIsolationCode([string]$Kind, [string]$Line) {
+    $code = ConvertTo-StringBlankedLine -Line $Line
+    if ($Kind.StartsWith($script:pythonKindPrefix)) { $code = $code -replace '#.*$', '' }
+    $code
+}
+
+function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines) {
+    if ($Kind.StartsWith($script:powerShellKindPrefix)) { return Get-PowerShellIoFinding -Lines $Lines -Kind $Kind }
+    $checks = @(Get-UnitIsolationCheck -Kind $Kind)
+    if (-not $checks.Count) { return }
+    $comment = if ($Kind.StartsWith($script:pythonKindPrefix)) { '^\s*#' } else { '^\s*//' }
     foreach ($index in @(Get-UnitIsolationCodeLineIndex -Kind $Kind -Lines $Lines)) {
         $line = $Lines[$index]
         if ($line -match $comment) { continue }
-        $code = if ($Kind -like 'typescript-*') { $line } else { ConvertTo-StringBlankedLine -Line $line }
-        if ($code -match $pattern) {
-            [pscustomobject]@{ Line = $index + 1; Raw = $line.Trim(); Category = $category; Disposition = $disposition }
+        Get-UnitIsolationCheckFinding -Checks $checks -Index $index -Line $line -Code (Get-UnitIsolationCode -Kind $Kind -Line $line)
+    }
+}
+
+function Get-UnitIsolationCheckFinding($Checks, [int]$Index, [string]$Line, [string]$Code) {
+    foreach ($check in $Checks) {
+        $text = if ($check.InStrings) { $Line } else { $Code }
+        if ($text -match $check.Pattern) {
+            [pscustomobject]@{ Line = $Index + 1; Raw = $Line.Trim(); Category = $check.Category; Disposition = $check.Disposition }
         }
     }
 }

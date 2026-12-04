@@ -303,20 +303,22 @@ if ($Rule -contains 14) {
 . (Join-Path $PSScriptRoot 'CodeStyleRules\WhereItRunsRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\FleetLiteralRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\HostOutputRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\PowerShellTestDataRules.ps1')
 
-if ($Rule -contains 29) {
+if ($Rule -contains $script:fleetLiteralRule) {
     if (-not $FleetManifest) { $FleetManifest = Get-FleetManifestPath }
     if ([string]::IsNullOrWhiteSpace($FleetManifest)) { throw "rule 29 reads the fleet manifest -FleetManifest or $script:fleetManifestVariable names, and neither names one" }
-    if (-not (Test-GateFile -Path $FleetManifest)) { throw "rule 29 reads the fleet manifest $FleetManifest, which is absent" }
+    if (-not (Test-GateFile -Path $FleetManifest)) { throw ($script:fleetManifestAbsent -f $FleetManifest) }
     $fleetTerms = ConvertTo-FleetTerm (Read-GateFileText -Path $FleetManifest | ConvertFrom-Json)
     Get-FleetLiteralRow -Entries (Get-RuleEntry -EveryFile) -RepoEntries (Get-RuleEntry -EveryFile -WholeRepo) -Terms $fleetTerms -ReadLines $readLines | Add-Row
 }
 
-$defaultEntries = if (@(22, 24, 25, 27, 28, 30) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
+$defaultEntries = if (@(11, 22, 24, 25, 27, 28, 30) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
 $directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
 
 if ($Rule -contains 30) { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 27 -or $Rule -contains 28) { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines | Add-Row }
+if ($Rule -contains 11) { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
+if ($Rule -contains $script:repoClimbRule -or $Rule -contains $script:machineBranchRule) { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines | Add-Row }
 if ($Rule -contains 26) { Get-RetiredWordRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }
 if ($Rule -contains 25) { Get-PesterParallelRow -Entries $defaultEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }
 if ($Rule -contains 24) { Get-UnitIsolationRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }

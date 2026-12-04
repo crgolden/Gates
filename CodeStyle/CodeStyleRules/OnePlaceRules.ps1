@@ -1,10 +1,13 @@
 $script:onePlaceExtensions = @('.py', '.ps1', '.psm1', '.psd1', '.md', '.txt', '.mmd')
 $script:onePlaceSettingsFile = 'code-style.psd1'
+$script:onePlaceRefusal = 'Every OnePlace entry of {0} names its Name, its Owners and its Spellings.'
+$script:onePlaceCategory = '{0}-spelled-out'
+$script:onePlaceDisposition = 'call-the-owner'
 
 function ConvertTo-OnePlaceValue($Settings) {
     foreach ($value in @($Settings.OnePlace | Where-Object { $null -ne $_ })) {
         if (-not $value.Name -or -not $value.Owners -or -not $value.Spellings) {
-            throw "Every OnePlace entry of $script:onePlaceSettingsFile names its Name, its Owners and its Spellings."
+            throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
         }
         [pscustomobject]@{
             Name      = [string]$value.Name
@@ -24,7 +27,7 @@ function Get-OnePlaceSpellingLine([string[]]$Lines, $Value) {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if (@($Value.Spellings | Where-Object { $line -match $_ }).Count) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line.Trim(); Category = "$($Value.Name)-spelled-out"; Disposition = 'call-the-owner' }
+            [pscustomobject]@{ Line = $i + 1; Raw = $line.Trim(); Category = $script:onePlaceCategory -f $Value.Name; Disposition = $script:onePlaceDisposition }
         }
     }
 }
