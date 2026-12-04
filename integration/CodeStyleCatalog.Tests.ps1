@@ -7,6 +7,8 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\WhereItRunsRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\FleetLiteralRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\TestDataRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\ConstantAliasRules.ps1')
     $script:catalog = (Get-GateCatalogScriptMap)[$script:gateCodeStyleCatalogStep]
 
     function Write-Fixture([string]$Path, [string[]]$Lines) {
@@ -27,6 +29,10 @@ BeforeAll {
     $script:script = Get-ScriptName
     Write-Fixture (Join-Path (Join-Path (Join-Path $script:workspace $script:repo) $script:folder) $script:script) @"
 if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
+"@
+    $script:module = "$(Get-LowercaseToken)$script:pythonModuleExtension"
+    Write-Fixture (Join-Path (Join-Path (Join-Path $script:workspace $script:repo) $script:folder) $script:module) @"
+$(Get-UppercaseToken) = $(Get-LowercaseToken).$(Get-UppercaseToken)
 "@
 
     $script:manifest = Join-Path $TestDrive (Get-LowercaseToken)
@@ -62,6 +68,11 @@ Describe 'Get-CodeStyleCatalog.ps1 over a workspace' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:script
         @($script:rows | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Repo, $_.Path, $_.Line, $_.Rule }) |
             Should -Contain ('{0}|{1}|{2}|{3}' -f $script:repo, $path, 1, $script:machineBranchRule)
+    }
+    It 'must-write: a constant naming another name reaches the CSV under rule 31' {
+        $path = Join-Path (Join-Path $script:repo $script:folder) $script:module
+        @($script:rows | ForEach-Object { '{0}|{1}|{2}' -f $_.Path, $_.Rule, $_.Category }) |
+            Should -Contain ('{0}|{1}|{2}' -f $path, $script:constantAliasRule, $script:constantAliasCategory)
     }
 }
 

@@ -2,7 +2,7 @@
 param(
     [string]$WorkspaceRoot = (Get-Location).Path,
     [Parameter(Mandatory)][string]$OutputPath,
-    [int[]]$Rule = @(1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30),
+    [int[]]$Rule = @(1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
     [string]$Repo,
     [string]$RepoPath,
     [string]$Only,
@@ -88,6 +88,7 @@ $script:ruleScopeNotes = @(
     @{ Rule = 28; Text = 'rule 28 reads every non-test .ps1, .psm1, .py, .cs, .ts, .tsx, .mts, .cts, .js, .mjs and .cjs file outside the test areas.' }
     @{ Rule = 29; Text = 'rule 29 reads every text file of a repo whose fleet manifest row is PUBLIC, tests and fixtures included.' }
     @{ Rule = 30; Text = 'rule 30 reads every .ps1 and .psm1 file, tests included.' }
+    @{ Rule = 31; Text = 'rule 31 reads every .ps1, .psm1, .py, .cs, .ts, .tsx, .mts, .cts, .js, .mjs and .cjs file, tests included.' }
     @{ Rule = 14; Text = 'rule 14 reads every .css file, and the <style> blocks and style attributes of .html, .cshtml, .razor and .astro files.' }
 )
 
@@ -303,6 +304,7 @@ if ($Rule -contains 14) {
 . (Join-Path $PSScriptRoot 'CodeStyleRules\WhereItRunsRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\FleetLiteralRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\HostOutputRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\ConstantAliasRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\PowerShellTestDataRules.ps1')
 
 if ($Rule -contains $script:fleetLiteralRule) {
@@ -313,10 +315,11 @@ if ($Rule -contains $script:fleetLiteralRule) {
     Get-FleetLiteralRow -Entries (Get-RuleEntry -EveryFile) -RepoEntries (Get-RuleEntry -EveryFile -WholeRepo) -Terms $fleetTerms -ReadLines $readLines | Add-Row
 }
 
-$defaultEntries = if (@(11, 22, 24, 25, 27, 28, 30) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
+$defaultEntries = if (@(11, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
 $directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
 
 if ($Rule -contains 30) { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
+if ($Rule -contains $script:constantAliasRule) { Get-ConstantAliasRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
 if ($Rule -contains 11) { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
 if ($Rule -contains $script:repoClimbRule -or $Rule -contains $script:machineBranchRule) { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines | Add-Row }
 if ($Rule -contains 26) { Get-RetiredWordRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }

@@ -113,6 +113,13 @@ function Get-HostOutputRow([object[]]$Entries, [scriptblock]$ReadLines) {
     }
 }
 
+function Get-ConstantAliasRow([object[]]$Entries, [scriptblock]$ReadLines) {
+    foreach ($entry in $Entries) {
+        if ($script:constantAliasExtensions -notcontains $entry.File.Extension) { continue }
+        foreach ($finding in @(Get-ConstantAliasFinding -Lines @(& $ReadLines $entry) -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:constantAliasRule -Finding $finding }
+    }
+}
+
 function Get-PowerShellTestDataRow([object[]]$Entries, [scriptblock]$ReadLines, [string[]]$Extensions = $script:powerShellTestDataExtensions) {
     foreach ($entry in $Entries) {
         if ($Extensions -notcontains $entry.File.Extension -or -not (Test-TestDataArea -Area $entry.Area)) { continue }
