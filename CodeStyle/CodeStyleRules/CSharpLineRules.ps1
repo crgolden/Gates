@@ -23,6 +23,9 @@ $script:useOrdinalIgnoreCaseDisposition = 'use-ordinalignorecase'
 $script:stateOrdinalDisposition = 'state-ordinal'
 $script:consoleWriteCategory = 'console-write'
 $script:removeConsoleWriteDisposition = 'remove-console-write'
+$script:csharpConsoleType = 'Console'
+$script:csharpConsoleMembers = @('Write\w*', 'Out', 'Error', 'OpenStandardOutput', 'OpenStandardError')
+$script:csharpConsoleStreamPattern = '\b' + $script:csharpConsoleType + '\.(?:' + ($script:csharpConsoleMembers -join '|') + ')\b'
 $script:iLoggerFactoryCategory = 'iloggerfactory'
 $script:recordOnActivityDisposition = 'record-on-activity'
 $script:removeAdHocLoggingDisposition = 'remove-ad-hoc-logging'
@@ -184,7 +187,7 @@ function Get-UncomparedCallName([string]$noStr, [string]$noStrWithContinuation, 
 }
 
 function Get-AdHocLoggingFinding([string]$noStr, $MandatedLoggerParameters) {
-    if ($noStr -match '\bConsole\.(WriteLine|Write|Error)\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category $script:consoleWriteCategory -Disposition $script:removeConsoleWriteDisposition }
+    if ($noStr -match $script:csharpConsoleStreamPattern) { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category $script:consoleWriteCategory -Disposition $script:removeConsoleWriteDisposition }
     if ($noStr -match '\.Log(Information|Warning|Error|Debug|Trace|Critical)\s*\(') {
         $level = $Matches[1]
         if ($noStr -match '\b(ex|exception|error)\b') { return ConvertTo-CSharpLineFinding -Rule $script:adHocLoggingRule -Category "log$level-of-exception" -Disposition $script:recordOnActivityDisposition }

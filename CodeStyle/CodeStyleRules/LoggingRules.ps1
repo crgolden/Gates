@@ -15,7 +15,7 @@ $script:shellCommandLeads = @('then', 'do', 'else')
 $script:pythonPrintCall = 'print'
 $script:pythonSystemModule = 'sys'
 $script:standardStreams = @('stdout', 'stderr')
-$script:streamWriteMember = 'write'
+$script:pythonOriginalStreamMark = '__'
 $script:nodeProcessObject = 'process'
 $script:powerShellConsoleCommands = @('Write-Host', 'Write-Information')
 $script:loggingFileExtensions = @($script:pythonModuleExtension, $script:astroExtension, $script:shellExtension) + $script:powerShellExtensions + $script:scriptExtensions
@@ -24,9 +24,11 @@ $script:consoleCallPattern = '(?<![\w$.])' + [regex]::Escape($script:consoleObje
 $script:pythonLoggingPattern = '^\s*(?:import\s+' + $script:pythonLoggingModule + '\b|from\s+' + $script:pythonLoggingModule + '\s+import\b)|(?<![\w.])' + $script:pythonLoggingModule + '\.\w+\s*\(|\b\w*logger\.' + (Join-ScanAlternative $script:pythonLoggerMethods) + '\s*\(|\b' + $script:pythonLoggerFactory + '\s*\('
 $script:powerShellLoggingPattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellLoggingCommands) + '\b'
 $script:shellLoggingPattern = '(?:^|[;&|(]|\b' + (Join-ScanAlternative $script:shellCommandLeads) + '\s)\s*' + [regex]::Escape($script:shellLoggingCommand) + '\b'
-$script:streamWritePattern = '\.' + (Join-ScanAlternative $script:standardStreams) + '\.' + $script:streamWriteMember + '\s*\('
-$script:pythonConsoleWritePattern = '(?<![\w.])' + $script:pythonPrintCall + '\s*\(|(?<![\w.])' + $script:pythonSystemModule + $script:streamWritePattern
-$script:scriptConsoleWritePattern = '(?<![\w$.])' + $script:nodeProcessObject + $script:streamWritePattern
+$script:streamNamePattern = (Join-ScanAlternative $script:standardStreams) + '\b'
+$script:pythonStreamPattern = '(?:' + $script:pythonOriginalStreamMark + ')?' + (Join-ScanAlternative $script:standardStreams) + '(?:' + $script:pythonOriginalStreamMark + ')?\b'
+$script:pythonConsoleWritePattern = '(?<![\w.])' + $script:pythonPrintCall + '\s*\(|(?<![\w.])' + $script:pythonSystemModule + '\.' + $script:pythonStreamPattern +
+    '|^\s*from\s+' + $script:pythonSystemModule + '\s+import\b.*\b' + $script:pythonStreamPattern
+$script:scriptConsoleWritePattern = '(?<![\w$.])' + $script:nodeProcessObject + '\.' + $script:streamNamePattern
 $script:powerShellConsoleWritePattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellConsoleCommands) + '\b'
 
 function ConvertTo-LoggingFinding([int]$Line, [string]$Raw, [string]$Category, [string]$Disposition = $script:removeAdHocLoggingDisposition) {

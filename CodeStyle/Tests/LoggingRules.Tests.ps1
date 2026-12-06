@@ -10,7 +10,12 @@ BeforeAll {
     function Get-StreamWrite([string]$Object) {
         @'
 {0}.{1}.{2}({3});
-'@ -f $Object, (Get-Random -InputObject $script:standardStreams), $script:streamWriteMember, (Get-Local)
+'@ -f $Object, (Get-Random -InputObject $script:standardStreams), (Get-Local), (Get-Local)
+    }
+    function Get-StreamBinding([string]$Object) {
+        @'
+{0} = {1}.{2}
+'@ -f (Get-Local), $Object, (Get-Random -InputObject $script:standardStreams)
     }
 }
 
@@ -36,8 +41,16 @@ Describe 'Get-LoggingFinding: TypeScript and JavaScript' {
     It 'must-fire: the write asks for the console adapter' {
         (Get-Found -Extension (Get-Script) -Source (Get-StreamWrite $script:nodeProcessObject)).Disposition | Should -Be $script:consoleAdapterDisposition
     }
+    It 'must-fire: an output stream bound to a name outside an adapter' {
+        Get-Found -Extension (Get-Script) -Source (Get-StreamBinding $script:nodeProcessObject) | Should -HaveCount 1
+    }
     It 'control: a write to an output stream in an adapter' {
         Get-Found -Adapter $true -Extension (Get-Script) -Source (Get-StreamWrite $script:nodeProcessObject) | Should -HaveCount 0
+    }
+    It 'control: a process member that only starts with a stream name' {
+        Get-Found -Extension (Get-Script) -Source (@'
+{0} = {1}.{2}{3};
+'@ -f (Get-Local), $script:nodeProcessObject, (Get-Random -InputObject $script:standardStreams), (Get-UppercaseToken)) | Should -HaveCount 0
     }
     It 'control: a stream write on another object' {
         Get-Found -Extension (Get-Script) -Source (Get-StreamWrite (Get-Local)) | Should -HaveCount 0
@@ -82,6 +95,36 @@ import {0}
     }
     It 'must-fire: a write to a standard stream outside an adapter' {
         Get-Found -Extension $script:pythonModuleExtension -Source (Get-StreamWrite $script:pythonSystemModule) | Should -HaveCount 1
+    }
+    It 'must-fire: a standard stream bound to a name outside an adapter' {
+        Get-Found -Extension $script:pythonModuleExtension -Source (Get-StreamBinding $script:pythonSystemModule) | Should -HaveCount 1
+    }
+    It 'must-fire: an original standard stream outside an adapter' {
+        Get-Found -Extension $script:pythonModuleExtension -Source (@'
+{0}.{1}{2}{1}.{3}({4})
+'@ -f $script:pythonSystemModule, $script:pythonOriginalStreamMark, (Get-Random -InputObject $script:standardStreams), (Get-Local), (Get-Local)) | Should -HaveCount 1
+    }
+    It 'must-fire: a standard stream imported by name outside an adapter' {
+        Get-Found -Extension $script:pythonModuleExtension -Source (@'
+from {0} import {1}, {2}
+'@ -f $script:pythonSystemModule, (Get-Local), (Get-Random -InputObject $script:standardStreams)) | Should -HaveCount 1
+    }
+    It 'control: a system attribute that only starts with a stream name' {
+        Get-Found -Extension $script:pythonModuleExtension -Source (@'
+{0} = {1}.{2}_{3}
+'@ -f (Get-Local), $script:pythonSystemModule, (Get-Random -InputObject $script:standardStreams), (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: another name imported from the system module' {
+        Get-Found -Extension $script:pythonModuleExtension -Source (@'
+from {0} import {1}
+'@ -f $script:pythonSystemModule, (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a standard stream in a raw triple-quoted string' {
+        $write = Get-StreamWrite $script:pythonSystemModule
+        $open = @'
+{0} = r"""{1}
+'@ -f (Get-Local), $write.Trim()
+        Get-Found -Extension $script:pythonModuleExtension -Source (@($open, '"""') -join "`n") | Should -HaveCount 0
     }
     It 'control: a print in an adapter' {
         Get-Found -Adapter $true -Extension $script:pythonModuleExtension -Source (@'
@@ -201,7 +244,7 @@ Describe 'Test-ConsoleAdapterFile' {
         Test-ConsoleAdapterFile -Extension $script:powerShellScriptExtension -Name $script:gateScriptName | Should -BeTrue
     }
     It 'control: a PowerShell module' {
-        Test-ConsoleAdapterFile -Extension $script:powerShellScriptExtension -Name "$(Get-UppercaseToken)$script:powerShellScriptExtension" | Should -BeFalse
+        Test-ConsoleAdapterFile -Extension $script:powerShellScriptExtension -Name "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension" | Should -BeFalse
     }
     It 'must-hold: a script adapter' {
         $extension = Get-Script

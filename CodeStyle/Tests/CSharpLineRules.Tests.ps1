@@ -291,6 +291,21 @@ Describe 'Get-CSharpLineFinding: rule 13, ad-hoc logging' {
     public void {0}() => Console.WriteLine("{1} {2}");
 '@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)) $script:adHocLoggingRule).Disposition | Should -Be $script:removeConsoleWriteDisposition
     }
+    It 'must-fire: a console stream written through its writer' {
+        (Get-CsRule (@'
+    public void {0}() => {1}.Out.Flush();
+'@ -f (Get-UppercaseToken), $script:csharpConsoleType) $script:adHocLoggingRule).Disposition | Should -Be $script:removeConsoleWriteDisposition
+    }
+    It 'must-fire: a console stream opened as a stream' {
+        (Get-CsRule (@'
+    public Stream {0}() => {1}.OpenStandardError();
+'@ -f (Get-UppercaseToken), $script:csharpConsoleType) $script:adHocLoggingRule).Disposition | Should -Be $script:removeConsoleWriteDisposition
+    }
+    It 'control: a console member that writes nothing' {
+        Get-CsRule (@'
+    public bool {0}() => {1}.IsOutputRedirected;
+'@ -f (Get-UppercaseToken), $script:csharpConsoleType) $script:adHocLoggingRule | Should -HaveCount 0
+    }
     It 'must-fire: an ordinary ILoggerFactory dependency' {
         (Get-CsRule (@'
     public void {0}(ILoggerFactory {1})

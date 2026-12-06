@@ -370,7 +370,7 @@ def {1}({2}):
 Describe 'Get-PowerShellAdapterReachFinding' {
     BeforeAll {
         $script:adapterName = "$(Get-UppercaseToken)$script:powerShellAdapterSuffix$script:powerShellScriptExtension"
-        $script:logicName = "$(Get-UppercaseToken)$script:powerShellScriptExtension"
+        $script:logicName = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
         $script:readFunction = Get-FunctionName
         $script:removeFunction = Get-FunctionName
         $script:sources = @{
@@ -452,7 +452,7 @@ Describe 'Get-UnitIsolationKind' {
             Should -Be $script:powerShellLogicKind
     }
     It 'must-scan: a script outside the gate run folder' {
-        $name = "$(Get-UppercaseToken)$script:powerShellScriptExtension"
+        $name = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
         Get-UnitIsolationKind -Extension $script:powerShellScriptExtension -Name $name -Area $script:scanProductionArea -IsTest $false -RelPath (Join-Path -Path (Get-UppercaseToken) -ChildPath (Get-LowercaseToken) -AdditionalChildPath $name) |
             Should -Be $script:powerShellLogicKind
     }
@@ -466,7 +466,7 @@ Describe 'Get-UnitIsolationKind' {
             Should -Be $script:powerShellUnitTestKind
     }
     It 'must-scan: a support script beside the unit tests, which no real dependency excuses' {
-        $name = "$(Get-UppercaseToken)$script:powerShellScriptExtension"
+        $name = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
         Get-UnitIsolationKind -Extension $script:powerShellScriptExtension -Name $name -Area $script:scanOtherTestArea -IsTest $false -RelPath (Join-Path -Path (Get-UppercaseToken) -ChildPath $script:pesterTestFolder -AdditionalChildPath $name) |
             Should -Be $script:powerShellLogicKind
     }
