@@ -187,7 +187,7 @@ function Invoke-GateStep {
     }
     $script:gateStepDepth++
     try { . $Body }
-    catch [StepStopped] { Write-Verbose "step '$Name' failed and ended; the gate goes on: $($_.Exception.Message)" }
+    catch [StepStopped] { $null = $_ }
     finally { $script:gateStepDepth-- }
 }
 

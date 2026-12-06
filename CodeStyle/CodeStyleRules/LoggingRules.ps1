@@ -1,0 +1,85 @@
+. (Join-Path $PSScriptRoot 'CSharpLineRules.ps1')
+. (Join-Path $PSScriptRoot 'UnitIsolationRules.ps1')
+
+$script:loggingCallCategory = 'logging-call'
+$script:consoleCallCategory = 'console-call'
+$script:consoleAdapterDisposition = 'write-through-the-console-adapter'
+$script:consoleObject = 'console'
+$script:consoleMethods = @('log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'timeLog', 'count', 'assert')
+$script:pythonLoggingModule = 'logging'
+$script:pythonLoggerMethods = @('debug', 'info', 'warning', 'warn', 'error', 'exception', 'critical', 'log')
+$script:pythonLoggerFactory = 'getLogger'
+$script:powerShellLoggingCommands = @('Write-Verbose', 'Write-Debug')
+$script:shellLoggingCommand = 'logger'
+$script:shellCommandLeads = @('then', 'do', 'else')
+$script:pythonPrintCall = 'print'
+$script:pythonSystemModule = 'sys'
+$script:standardStreams = @('stdout', 'stderr')
+$script:streamWriteMember = 'write'
+$script:nodeProcessObject = 'process'
+$script:powerShellConsoleCommands = @('Write-Host', 'Write-Information')
+$script:loggingFileExtensions = @($script:pythonModuleExtension, $script:astroExtension, $script:shellExtension) + $script:powerShellExtensions + $script:scriptExtensions
+
+$script:consoleCallPattern = '(?<![\w$.])' + [regex]::Escape($script:consoleObject) + '\.' + (Join-ScanAlternative $script:consoleMethods) + '\s*\('
+$script:pythonLoggingPattern = '^\s*(?:import\s+' + $script:pythonLoggingModule + '\b|from\s+' + $script:pythonLoggingModule + '\s+import\b)|(?<![\w.])' + $script:pythonLoggingModule + '\.\w+\s*\(|\b\w*logger\.' + (Join-ScanAlternative $script:pythonLoggerMethods) + '\s*\(|\b' + $script:pythonLoggerFactory + '\s*\('
+$script:powerShellLoggingPattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellLoggingCommands) + '\b'
+$script:shellLoggingPattern = '(?:^|[;&|(]|\b' + (Join-ScanAlternative $script:shellCommandLeads) + '\s)\s*' + [regex]::Escape($script:shellLoggingCommand) + '\b'
+$script:streamWritePattern = '\.' + (Join-ScanAlternative $script:standardStreams) + '\.' + $script:streamWriteMember + '\s*\('
+$script:pythonConsoleWritePattern = '(?<![\w.])' + $script:pythonPrintCall + '\s*\(|(?<![\w.])' + $script:pythonSystemModule + $script:streamWritePattern
+$script:scriptConsoleWritePattern = '(?<![\w$.])' + $script:nodeProcessObject + $script:streamWritePattern
+$script:powerShellConsoleWritePattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellConsoleCommands) + '\b'
+
+function ConvertTo-LoggingFinding([int]$Line, [string]$Raw, [string]$Category, [string]$Disposition = $script:removeAdHocLoggingDisposition) {
+    [pscustomobject]@{ Line = $Line; Raw = $Raw.Trim(); Category = $Category; Disposition = $Disposition }
+}
+
+function Test-ConsoleAdapterFile([string]$Extension, [string]$Name, [string]$RelPath) {
+    if ($Extension -eq $script:shellExtension) { return $true }
+    if ($Extension -eq $script:pythonModuleExtension) { return Test-PythonAdapterFile -Name $Name }
+    if ($script:powerShellExtensions -contains $Extension) { return Test-PowerShellAdapterFile -Name $Name -RelPath $RelPath }
+    if ($script:scriptExtensions -contains $Extension) { return Test-TypeScriptAdapterFile -Name $Name }
+    $false
+}
+
+function Get-ConsoleWritePattern([string]$Extension) {
+    if ($Extension -eq $script:pythonModuleExtension) { return $script:pythonConsoleWritePattern }
+    if ($script:powerShellExtensions -contains $Extension) { return $script:powerShellConsoleWritePattern }
+    if ($script:scriptExtensions -contains $Extension) { return $script:scriptConsoleWritePattern }
+}
+
+function Get-LoggingPattern([string]$Extension) {
+    if ($Extension -eq $script:pythonModuleExtension) { return $script:pythonLoggingPattern }
+    if ($script:powerShellExtensions -contains $Extension) { return $script:powerShellLoggingPattern }
+    if ($Extension -eq $script:shellExtension) { return $script:shellLoggingPattern }
+}
+
+function Test-LoggingMatch([string]$Code, [string]$Pattern, [bool]$Caseless) {
+    if (-not $Pattern) { return $false }
+    if ($Caseless) { return $Code -match $Pattern }
+    $Code -cmatch $Pattern
+}
+
+function Get-ScriptLoggingFinding([string[]]$Lines, [string]$Writes) {
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $code = ConvertTo-TsLiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Lines[$i])
+        if ($code -cmatch $script:consoleCallPattern) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleCallCategory; continue }
+        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $false) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
+    }
+}
+
+function Get-HashLoggingFinding([string[]]$Lines, [string]$Extension, [string]$Logging, [string]$Writes) {
+    $caseless = $script:powerShellExtensions -contains $Extension
+    foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
+        $code = ConvertTo-QuoteBlankedCodeLine -Line $Lines[$i] -CommentMark $script:hashCommentMark
+        if (Test-LoggingMatch -Code $code -Pattern $Logging -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:loggingCallCategory; continue }
+        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
+    }
+}
+
+function Get-LoggingFinding([string[]]$Lines, [string]$Extension, [bool]$Adapter = $false) {
+    $writes = if ($Adapter) { $null } else { Get-ConsoleWritePattern -Extension $Extension }
+    if ($script:scriptExtensions -contains $Extension) { return Get-ScriptLoggingFinding -Lines $Lines -Writes $writes }
+    $logging = Get-LoggingPattern -Extension $Extension
+    if (-not $logging) { return }
+    Get-HashLoggingFinding -Lines $Lines -Extension $Extension -Logging $logging -Writes $writes
+}

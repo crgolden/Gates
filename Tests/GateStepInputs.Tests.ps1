@@ -3,6 +3,9 @@
 BeforeAll {
     $gates = Split-Path -Parent $PSScriptRoot
     . (Join-Path $gates 'GateOutput.ps1')
+    . (Join-Path $gates 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path $gates 'GateSteps.ps1')
     . (Join-Path $gates 'GateGitIO.ps1')
     . (Join-Path $gates 'GateCarry.ps1')
@@ -26,6 +29,16 @@ BeforeAll {
     function Get-Exclusion([string]$Folder) { "$($script:gateInputExcludeMark)$(Get-FolderPattern -Folder $Folder)" }
     function Get-DeadInputMessage([string]$Step, [string[]]$Patterns) {
         [Management.Automation.WildcardPattern]::Escape(($script:gateDeadInputFormat -f $Step, ($Patterns -join $script:gateDeadInputJoin)))
+    }
+    function Get-CatalogScanMismatch([string[]]$Extensions, [string]$Folder) {
+        foreach ($catalog in $script:gateCatalogSteps) {
+            foreach ($extension in @($Extensions | Sort-Object -Unique)) {
+                $name = "$(Get-Word)$extension"
+                $scanned = Test-CatalogScanFile -File ([IO.FileInfo]::new((Join-Path $TestDrive $name))) -Catalog $catalog
+                $owed = Test-StepInputMatch -file "$Folder/$name" -patterns (Get-StepInputPattern -Name $catalog)
+                if ($owed -ne $scanned) { "$catalog $name" }
+            }
+        }
     }
     function Get-GateScriptFingerprint([string]$Name, [string]$Text) {
         $script:gateScriptText = $Text
@@ -60,26 +73,15 @@ Describe 'Test-StepInputMatch' {
 Describe 'The catalogs'' inputs' {
     It 'must-skip: an extension neither catalog scans owes neither catalog' {
         $file = "$(Get-Name)/$(Get-Word).$(Get-Word)"
-        foreach ($catalog in $script:gateCatalogSteps) {
-            Test-StepInputMatch -file $file -patterns (Get-StepInputPattern -Name $catalog) | Should -BeFalse -Because $catalog
-        }
+        @($script:gateCatalogSteps | Where-Object { Test-StepInputMatch -file $file -patterns (Get-StepInputPattern -Name $_) }) | Should -BeNullOrEmpty
     }
     It 'control: a code edit owes both catalogs' {
         $code = "$(Get-Name)/$(Get-Word)$($script:pythonModuleExtension)"
-        foreach ($catalog in $script:gateCatalogSteps) {
-            Test-StepInputMatch -file $code -patterns (Get-StepInputPattern -Name $catalog) | Should -BeTrue -Because $catalog
-        }
+        @($script:gateCatalogSteps | Where-Object { -not (Test-StepInputMatch -file $code -patterns (Get-StepInputPattern -Name $_)) }) | Should -BeNullOrEmpty
     }
     It 'must-agree: a file owes a catalog exactly when that catalog''s own file selection scans it' {
         $extensions = @($script:gateCatalogSteps | ForEach-Object { Get-CatalogScanExtension -Catalog $_ }) + ".$(Get-Word)"
-        $folder = Get-Name
-        foreach ($catalog in $script:gateCatalogSteps) {
-            foreach ($extension in @($extensions | Sort-Object -Unique)) {
-                $name = "$(Get-Word)$extension"
-                $scanned = Test-CatalogScanFile -File ([IO.FileInfo]::new((Join-Path $TestDrive $name))) -Catalog $catalog
-                Test-StepInputMatch -file "$folder/$name" -patterns (Get-StepInputPattern -Name $catalog) | Should -Be $scanned -Because "$catalog $name"
-            }
-        }
+        Get-CatalogScanMismatch -Extensions $extensions -Folder (Get-Name) | Should -BeNullOrEmpty
     }
     It 'must-owe: a project file owes the code-style catalog, whose rule 2 reads every .csproj' {
         $project = "$(Get-Name)/$(Get-Name)$((Get-ProjectFileFilter).TrimStart($script:gateEveryInput))"

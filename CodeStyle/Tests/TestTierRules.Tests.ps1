@@ -111,6 +111,14 @@ subprocess.run([sys.executable])
 }
 
 Describe 'Get-ProcessLaunchLine in PowerShell' {
+    It 'must-fire: git in command position in a module file' {
+        Get-LaunchRaw $script:powerShellModuleExtension @((@'
+    git {0}
+'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+    }
+    It 'must-read: every script extension the node arm reads' {
+        @($script:scriptExtensions | Where-Object { Test-ProcessLaunchExtension -Extension $_ }) | Should -HaveCount $script:scriptExtensions.Count
+    }
     It 'must-fire: git in command position' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
 & git -C ${0} status --porcelain
@@ -262,13 +270,13 @@ def {0}():
 '@ -f (Get-PythonTestName))
         $script:integration = @($script:runnerDef, (@'
     return subprocess.run([sys.executable, {0}], input={1})
-'@ -f (Get-UppercaseToken), $payload), '', '', (@'
+'@ -f (Get-UppercaseToken), $payload), (Get-BlankLine), (Get-BlankLine), (@'
 def {0}({1}):
 '@ -f $decision, $payload), (@'
     return {0}({1}).stdout
-'@ -f $runner, $payload), '', '', $script:throughDef, (@'
+'@ -f $runner, $payload), (Get-BlankLine), (Get-BlankLine), $script:throughDef, (@'
     assert {0}("{1}") == "{2}"
-'@ -f $decision, (Get-LowercaseToken), (Get-LowercaseToken)), '', '', $script:inProcessDef, (@'
+'@ -f $decision, (Get-LowercaseToken), (Get-LowercaseToken)), (Get-BlankLine), (Get-BlankLine), $script:inProcessDef, (@'
     assert {0}("{1}") == "{2}"
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)))
         $launches = @(Get-ProcessLaunchLine -Extension $script:pythonModuleExtension -Lines $script:integration | ForEach-Object Line)

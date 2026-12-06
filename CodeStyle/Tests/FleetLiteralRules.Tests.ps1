@@ -25,7 +25,7 @@ BeforeAll {
         $world
     }
 
-    function Get-FleetCategory($World, [string[]]$Lines, [string[]]$Held = @(), [string]$Folder = [string]::Empty, [string[]]$Names = @(), [switch]$Json) {
+    function Get-FleetCategory($World, [string[]]$Lines, [string[]]$Held = @(), [string]$Folder, [string[]]$Names = @(), [switch]$Json) {
         $set = [Collections.Generic.HashSet[string]]::new([string[]]$Held, [StringComparer]::OrdinalIgnoreCase)
         $named = [Collections.Generic.HashSet[string]]::new([string[]]$Names, [StringComparer]::Ordinal)
         $holds = { $set.Contains($args[0]) }.GetNewClosure()
@@ -215,7 +215,7 @@ Describe 'ConvertTo-FleetTerm' {
         { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @() -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw $script:fleetNoReposRefusal
     }
     It 'refuses a repos row with no agentGuide' {
-        $row = Get-FleetRow -Repo (Get-UppercaseToken) -Visibility $script:fleetPublicVisibility -Guide ([string]::Empty)
+        $row = [pscustomobject]@{ name = Get-UppercaseToken; visibility = $script:fleetPublicVisibility; agentGuide = $null }
         { ConvertTo-FleetTerm (Get-FleetManifestData -Rows @($row) -Machines @([pscustomobject]@{ name = Get-UppercaseToken }) -Urls @()) } | Should -Throw $script:fleetRowFieldsRefusal
     }
     It 'refuses a manifest with no machines' {

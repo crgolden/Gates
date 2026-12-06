@@ -11,6 +11,66 @@ function Get-DotSourced($Ast) {
     }
 }
 
+function Get-TopLevelScriptName($Ast) {
+    foreach ($statement in @($Ast.EndBlock.Statements)) {
+        $target = if ($statement -is [Management.Automation.Language.AssignmentStatementAst]) { $statement.Left }
+        if ($target -is [Management.Automation.Language.VariableExpressionAst] -and $target.VariablePath.IsScript) {
+            ($target.VariablePath.UserPath -split ':', 2)[1]
+        }
+    }
+}
+
+function Get-FileByLeaf([Collections.IDictionary]$Parsed) {
+    $byLeaf = @{}
+    foreach ($path in $Parsed.Keys) {
+        $leaf = [IO.Path]::GetFileName($path)
+        if (-not $byLeaf.ContainsKey($leaf)) { $byLeaf[$leaf] = [Collections.Generic.List[string]]::new() }
+        $byLeaf[$leaf].Add($path)
+    }
+    return $byLeaf
+}
+
+function Get-LoadScope([string]$Path, [Collections.IDictionary]$Parsed, [hashtable]$ByLeaf) {
+    $scope = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    [void]$scope.Add($Path)
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $pending.Enqueue($Path)
+    while ($pending.Count) {
+        foreach ($leaf in @(Get-DotSourced $Parsed[$pending.Dequeue()])) {
+            foreach ($loaded in @(if ($ByLeaf.ContainsKey($leaf)) { $ByLeaf[$leaf] })) {
+                if ($scope.Add($loaded)) { $pending.Enqueue($loaded) }
+            }
+        }
+    }
+    return , @($scope)
+}
+
+function Get-ScopeNameOwner([string[]]$Scope, [hashtable]$Names) {
+    $owners = [Collections.Generic.Dictionary[string, Collections.Generic.SortedSet[string]]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $Scope) {
+        foreach ($name in $Names[$file]) {
+            if (-not $owners.ContainsKey($name)) { $owners[$name] = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            [void]$owners[$name].Add($file)
+        }
+    }
+    return , $owners
+}
+
+function Get-SharedScriptName([Collections.IDictionary]$Parsed) {
+    $names = @{}
+    foreach ($path in $Parsed.Keys) { $names[$path] = @(Get-TopLevelScriptName $Parsed[$path]) }
+    $byLeaf = Get-FileByLeaf $Parsed
+    $shared = [Collections.Generic.SortedDictionary[string, Collections.Generic.SortedSet[string]]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $Parsed.Keys) {
+        $owners = Get-ScopeNameOwner -Scope (Get-LoadScope -Path $path -Parsed $Parsed -ByLeaf $byLeaf) -Names $names
+        foreach ($name in @($owners.Keys | Where-Object { $owners[$_].Count -gt 1 })) {
+            if (-not $shared.ContainsKey($name)) { $shared[$name] = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+            $shared[$name].UnionWith($owners[$name])
+        }
+    }
+    foreach ($name in $shared.Keys) { [pscustomobject]@{ Name = $name; Files = @($shared[$name]) } }
+}
+
 function Get-DotSourceEdge([Collections.IDictionary]$Parsed) {
     $edges = @{}
     foreach ($path in $Parsed.Keys) {

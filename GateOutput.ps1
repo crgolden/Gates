@@ -34,17 +34,9 @@ class GateRow {
     }
 
     [string] ToString() {
-        $timing = if ($null -ne $this.Seconds) { [GateRow]::TimingFormat -f $this.Seconds } else { '' }
+        $timing = if ($null -ne $this.Seconds) { [GateRow]::TimingFormat -f $this.Seconds }
         return ([GateRow]::RowFormat -f $this.Name, $this.Verdict, $this.Detail, $timing)
     }
-}
-
-function Publish-GateRow([string]$Name, [string]$Verdict, [string]$Detail, $Seconds = $null) {
-    Write-Information -MessageData ([GateRow]::new($Name, $Verdict, $Detail, $Seconds)) -Tags $script:gateRowTag
-}
-
-function Publish-GateLine([AllowEmptyString()][string]$Text) {
-    Write-Information -MessageData $Text -Tags $script:gateLineTag
 }
 
 function Exit-GateFailure([string]$Text) {

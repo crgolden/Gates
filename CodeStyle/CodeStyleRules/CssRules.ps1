@@ -198,7 +198,7 @@ function Get-CssStatementFinding([string]$statement, [int]$at, [Collections.Gene
 
 function Test-SchemeRebinding([string]$statement, [string]$selector, [Collections.Generic.List[string]]$stack, $themeNames) {
     $name = ($statement -split ':', 2)[0].Trim()
-    $value = if ($statement.Contains(':')) { ($statement -split ':', 2)[1].Trim() } else { [string]::Empty }
+    $value = if ($statement.Contains(':')) { ($statement -split ':', 2)[1].Trim() }
     $inScheme = $stack | Where-Object { $_ -match $script:schemeMedia }
-    return [bool]($selector -eq $script:rootSelector -and $inScheme -and $themeNames.Contains($name) -and -not $value.StartsWith($script:varFunction))
+    return [bool]($selector -eq $script:rootSelector -and $inScheme -and $themeNames.Contains($name) -and -not ($value -and $value.StartsWith($script:varFunction)))
 }

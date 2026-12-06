@@ -17,6 +17,12 @@ function Read-GateFileText {
     Get-Content -LiteralPath $Path -Raw
 }
 
+function Read-GateSharedText([string]$Path) {
+    $reader = [IO.StreamReader]::new([IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try { $reader.ReadToEnd() }
+    finally { $reader.Dispose() }
+}
+
 function Get-GateFileHash([string]$Path) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path)))
 }
@@ -60,7 +66,35 @@ function Write-GateFileInPlace([string]$Path, [byte[]]$Bytes) {
 }
 
 function Open-GateLockFile([string]$Path) {
-    [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+}
+
+function Lock-GateFile($Stream) {
+    $Stream.Lock(0, 1)
+}
+
+function Wait-GateFileLock($Stream) {
+    if (-not ('GateFileLock' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class GateFileLock {
+    const uint ExclusiveLock = 0x2;
+    [StructLayout(LayoutKind.Sequential)]
+    struct Overlapped { public IntPtr Internal; public IntPtr InternalHigh; public uint Offset; public uint OffsetHigh; public IntPtr Event; }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool LockFileEx(SafeFileHandle handle, uint flags, uint reserved, uint lengthLow, uint lengthHigh, ref Overlapped overlapped);
+    public static void Take(FileStream stream) {
+        var overlapped = new Overlapped();
+        if (!LockFileEx(stream.SafeFileHandle, ExclusiveLock, 0, 1, 0, ref overlapped)) { throw new Win32Exception(Marshal.GetLastWin32Error()); }
+    }
+}
+'@
+    }
+    [GateFileLock]::Take($Stream)
 }
 
 function Get-GateChildName([string]$Path, [string]$Filter) {
@@ -73,6 +107,10 @@ function Copy-GateFile([string]$Path, [string]$Destination) {
 
 function Move-GateFile([string]$Path, [string]$Destination) {
     [IO.File]::Move($Path, $Destination, $true)
+}
+
+function Move-GateFileOver([string]$Path, [string]$Destination) {
+    [IO.File]::Replace($Path, $Destination, [NullString]::Value)
 }
 
 function Remove-GateFile {

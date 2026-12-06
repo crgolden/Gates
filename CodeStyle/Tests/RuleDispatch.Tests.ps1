@@ -21,6 +21,9 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestLanguageRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\PowerShellTestDataRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\EmptyStringRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LoggingRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LayerFolderRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleDispatch.ps1')
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
@@ -236,7 +239,7 @@ Describe 'Get-WhereItRunsRow' {
     It 'control: a test file of a production folder' {
         Get-WhereItRunsRow -Entries @(Get-TestEntry) -Rules $script:repoClimbRule, $script:machineBranchRule -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
-    It 'control: a file of an extension that holds no code' {
+    It 'control: a file of an extension that holds no code, for where it runs' {
         Get-WhereItRunsRow -Entries @(Get-ProductionEntry -Extension $script:unreadExtension) -Rules $script:repoClimbRule, $script:machineBranchRule -ReadLines $script:readLines |
             Should -BeNullOrEmpty
     }
@@ -261,7 +264,7 @@ Describe 'Get-RetiredWordRow' {
         Get-RetiredWordRow -Entries @(Get-ProductionEntry) -Exists { $false } -Read { } -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
     It 'control: a file the rule does not read' {
-        Get-RetiredWordRow -Entries @(Get-ProductionEntry -Extension $script:csharpSourceExtension) -Exists { $true } -Read { } -ReadLines $script:readLines | Should -BeNullOrEmpty
+        Get-RetiredWordRow -Entries @(Get-ProductionEntry -Extension ".$(Get-LowercaseToken)") -Exists { $true } -Read { } -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
 }
 
@@ -316,6 +319,94 @@ Describe 'Get-PowerShellTestDataRow' {
     }
 }
 
+Describe 'Get-EmptyStringRow' {
+    BeforeAll {
+        Mock Get-EmptyStringFileFinding { Get-Finding }
+    }
+    It 'must-row: a file of an extension rule 1 reads' {
+        (Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension (Get-Random -InputObject $script:emptyStringFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:emptyStringRule
+    }
+    It 'control: a file of an extension rule 1 does not read' {
+        Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension $script:unreadExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
+    }
+    It 'must-hand: the file''s own extension to the dispatcher' {
+        $extension = Get-Random -InputObject $script:emptyStringFileExtensions
+        $null = Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension $extension) -ReadLines $script:readLines
+        Should -Invoke Get-EmptyStringFileFinding -ParameterFilter { $Extension -eq $extension } -Times 1 -Exactly -Scope It
+    }
+}
+
+Describe 'Get-LoggingRow' {
+    BeforeAll {
+        Mock Get-LoggingFinding { Get-Finding }
+    }
+    It 'must-row: a file of an extension the logging arm reads' {
+        (Get-LoggingRow -Entries @(Get-ProductionEntry -Extension (Get-Random -InputObject $script:loggingFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:adHocLoggingRule
+    }
+    It 'control: a file the C# line arm reads' {
+        Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:csharpSourceExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
+    }
+    It 'must-hand: an Astro file to the arm as script code' {
+        $null = Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:astroExtension) -ReadLines $script:readLines
+        Should -Invoke Get-LoggingFinding -ParameterFilter { $Extension -eq $script:typeScriptExtension } -Times 1 -Exactly -Scope It
+    }
+    It 'must-hand: an adapter file to the arm as an adapter' {
+        $entry = Get-Entry -Rel "$(Get-LowercaseToken)$script:pythonAdapterSuffix$script:pythonModuleExtension"
+        $null = Get-LoggingRow -Entries @($entry) -ReadLines $script:readLines
+        Should -Invoke Get-LoggingFinding -ParameterFilter { $Adapter } -Times 1 -Exactly -Scope It
+    }
+    It 'control: a logic file goes to the arm as no adapter' {
+        $null = Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:pythonModuleExtension) -ReadLines $script:readLines
+        Should -Invoke Get-LoggingFinding -ParameterFilter { -not $Adapter } -Times 1 -Exactly -Scope It
+    }
+}
+
+Describe 'Get-LayerFolderRow' {
+    It 'must-row: a file under a layer folder of its repo' {
+        $entry = Get-ProductionEntry -Folder (Get-Random -InputObject $script:layerFolderNames)
+        (Get-LayerFolderRow -Entries @($entry)).Rule | Should -Be $script:layerFolderRule
+    }
+    It 'control: a repo named like a layer is no layer folder' {
+        $entry = Get-Entry -Rel (Join-Path (Get-LowercaseToken) (Get-LowercaseToken)) -Repo (Get-Random -InputObject $script:layerFolderNames)
+        Get-LayerFolderRow -Entries @($entry) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-TimeoutFileRow' {
+    BeforeAll {
+        Mock Get-TimeoutFileFinding { Get-Finding }
+    }
+    It 'must-row: a file of an extension the file arm reads' {
+        (Get-TimeoutFileRow -Entries @(Get-ProductionEntry -Extension (Get-Random -InputObject $script:timeoutFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:timeoutRule
+    }
+    It 'control: a file the line arms read' {
+        Get-TimeoutFileRow -Entries @(Get-ProductionEntry -Extension $script:csharpSourceExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
+    }
+    It 'must-hand: the entry''s area to the finding' {
+        $entry = Get-TestEntry
+        $null = Get-TimeoutFileRow -Entries @($entry) -ReadLines $script:readLines
+        Should -Invoke Get-TimeoutFileFinding -ParameterFilter { $Area -eq $entry.Area } -Times 1 -Exactly -Scope It
+    }
+}
+
+Describe 'Get-PesterTestLogicRow' {
+    BeforeAll {
+        Mock Get-TestBodyFinding { Get-Finding }
+        function Get-PesterEntry([string]$Extension = $script:powerShellScriptExtension) {
+            Get-Entry -Rel (Join-Path $script:pesterTestFolder "$(Get-UppercaseToken)$script:pesterSuiteMark$Extension")
+        }
+    }
+    It 'must-row: a Pester file in the unit area' {
+        (Get-PesterTestLogicRow -Entries @(Get-PesterEntry) -ReadLines $script:readLines).Rule | Should -Be $script:testLogicRule
+    }
+    It 'control: a PowerShell file in the production area' {
+        Get-PesterTestLogicRow -Entries @(Get-ProductionEntry) -ReadLines $script:readLines | Should -BeNullOrEmpty
+    }
+    It 'control: a unit-area file of another language' {
+        Get-PesterTestLogicRow -Entries @(Get-TestEntry) -ReadLines $script:readLines | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Get-UnitIsolationRow' {
     BeforeAll {
         $script:source = "$(Get-UppercaseToken)$script:powerShellScriptExtension"
@@ -335,7 +426,7 @@ Describe 'Get-UnitIsolationRow' {
         Mock Get-UnitIsolationKind { }
         Get-UnitIsolationRow -Entries @(Get-ProductionEntry) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
-    It 'control: a file of an extension that holds no code' {
+    It 'control: a file of an extension that holds no code, for unit isolation' {
         Get-UnitIsolationRow -Entries @(Get-ProductionEntry -Extension $script:unreadExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
     It 'must-hand: the lines of a dot-sourced file in the same repo' {

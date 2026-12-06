@@ -16,6 +16,25 @@ BeforeAll {
 function $script:function { }
 "@ }
     $script:definitions = Get-FunctionDefinitionTable $script:parsed
+    function Get-ModuleName { "$(Get-LowercaseToken)$script:dotSourcedSuffix" }
+    function Get-ScriptAssignment([string]$Name) {
+        @"
+`$script:$Name = $(Get-GeneratedNumber)
+"@
+    }
+    function Get-LocalAssignment([string]$Name) {
+        @"
+`$$Name = $(Get-GeneratedNumber)
+"@
+    }
+    function Get-FunctionAssignment([string]$Name) {
+        @"
+function $(Get-LowercaseToken) {
+    `$script:$Name = $(Get-GeneratedNumber)
+}
+"@
+    }
+    function Get-LoaderText([string[]]$Modules) { @($Modules | ForEach-Object { Get-DotSourceText $_ }) -join [Environment]::NewLine }
 }
 
 Describe 'Gate library load lists' {
@@ -33,5 +52,57 @@ Describe 'Gate library load lists' {
     }
     It 'finds the file each dot-source names' {
         @(Get-DotSourced (ConvertTo-Ast (Get-DotSourceText $script:module))) | Should -Be @($script:module)
+    }
+}
+
+Describe 'Get-SharedScriptName' {
+    BeforeEach {
+        $script:name = Get-LowercaseToken
+        $script:loader = Get-ModuleName
+        $script:first = Get-ModuleName
+        $script:second = Get-ModuleName
+    }
+    It 'must-report: a script name two files assign under two spellings, both loaded by one file' {
+        $parsed = [ordered]@{
+            $script:loader = ConvertTo-Ast (Get-LoaderText @($script:first, $script:second))
+            $script:first  = ConvertTo-Ast (Get-ScriptAssignment $script:name)
+            $script:second = ConvertTo-Ast (Get-ScriptAssignment $script:name.ToUpperInvariant())
+        }
+        $shared = @(Get-SharedScriptName -Parsed $parsed)
+        $shared.Name | Should -Be @($script:name)
+        $shared.Files | Should -HaveCount @($script:first, $script:second).Count
+        $shared.Files | Should -Contain $script:first
+        $shared.Files | Should -Contain $script:second
+    }
+    It 'must-report: a file a loaded file loads shares the loader''s scope' {
+        $parsed = [ordered]@{
+            $script:loader = ConvertTo-Ast (Get-LoaderText @($script:first))
+            $script:first  = ConvertTo-Ast (@((Get-DotSourceText $script:second), (Get-ScriptAssignment $script:name)) -join [Environment]::NewLine)
+            $script:second = ConvertTo-Ast (Get-ScriptAssignment $script:name)
+        }
+        @(Get-SharedScriptName -Parsed $parsed).Name | Should -Be @($script:name)
+    }
+    It 'control: two files assigning one script name that no file loads together' {
+        $parsed = [ordered]@{
+            $script:first  = ConvertTo-Ast (Get-ScriptAssignment $script:name)
+            $script:second = ConvertTo-Ast (Get-ScriptAssignment $script:name)
+        }
+        @(Get-SharedScriptName -Parsed $parsed) | Should -BeNullOrEmpty
+    }
+    It 'control: a script name assigned inside a function is no top-level name' {
+        $parsed = [ordered]@{
+            $script:loader = ConvertTo-Ast (Get-LoaderText @($script:first, $script:second))
+            $script:first  = ConvertTo-Ast (Get-ScriptAssignment $script:name)
+            $script:second = ConvertTo-Ast (Get-FunctionAssignment $script:name)
+        }
+        @(Get-SharedScriptName -Parsed $parsed) | Should -BeNullOrEmpty
+    }
+    It 'control: a plain variable both loaded files assign is no script name' {
+        $parsed = [ordered]@{
+            $script:loader = ConvertTo-Ast (Get-LoaderText @($script:first, $script:second))
+            $script:first  = ConvertTo-Ast (Get-LocalAssignment $script:name)
+            $script:second = ConvertTo-Ast (Get-LocalAssignment $script:name)
+        }
+        @(Get-SharedScriptName -Parsed $parsed) | Should -BeNullOrEmpty
     }
 }

@@ -28,10 +28,9 @@ $script:typeScriptIoModules = @('fs', 'fs/promises', 'child_process')
 $script:typeScriptIoModule = '[''"](?:' + [regex]::Escape($script:nodeModulePrefix) + ')?(?:' + (@($script:typeScriptIoModules | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')[''"]'
 $script:typeScriptIo = '\bfrom\s+' + $script:typeScriptIoModule + '|\brequire\s*\(\s*' + $script:typeScriptIoModule + '\s*\)|\bimport\s*\(\s*' + $script:typeScriptIoModule + '\s*\)'
 $script:typeScriptAdapterMark = '.io'
-$script:powerShellExtensions = @($script:powerShellScriptExtension, $script:powerShellModuleExtension)
 $script:gateRunFolders = @('scripts', 'gate')
 $script:gateRunScriptPattern = '(?:^|[\\/])' + (@($script:gateRunFolders | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]') + '[\\/][^\\/]+' + [regex]::Escape($script:powerShellScriptExtension) + '$'
-$script:unitIsolationExtensions = @($script:pythonModuleExtension, $script:csharpSourceExtension) + $script:typeScriptExtensions + $script:powerShellExtensions
+$script:unitIsolationExtensions = @($script:pythonModuleExtension, $script:csharpSourceExtension, $script:astroExtension) + $script:scriptExtensions + $script:powerShellExtensions
 $script:realDependencyAreas = @($script:scanIntegrationArea, $script:scanE2EArea)
 $script:mockIoCheck = @{ Category = 'unit-test-mocks-io'; Disposition = 'fake-the-adapter' }
 $script:adapterReachCheck = @{ Category = 'unit-test-reaches-adapter'; Disposition = 'mock-the-adapter' }
@@ -67,7 +66,7 @@ function Test-PythonAdapterFile([string]$Name) {
 }
 
 function Test-TypeScriptAdapterFile([string]$Name) {
-    @($script:typeScriptExtensions | Where-Object { $Name.EndsWith("$script:typeScriptAdapterMark$_", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    @($script:scriptExtensions | Where-Object { $Name.EndsWith("$script:typeScriptAdapterMark$_", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
 }
 
 function Test-PowerShellAdapterFile([string]$Name, [string]$RelPath) {
@@ -219,7 +218,7 @@ function Get-UnitIsolationKind([string]$Extension, [string]$Name, [string]$Area,
     if ($script:powerShellExtensions -contains $Extension) { return Get-PowerShellIsolationKind -Name $Name -Area $Area -IsTest $IsTest -RelPath $RelPath }
     if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonIsolationKind -Name $Name -Area $Area -IsTest $IsTest }
     if ($Extension -eq $script:csharpSourceExtension) { return $(if ($Area -eq $script:scanUnitArea) { $script:csharpUnitTestKind } else { $null }) }
-    if ($script:typeScriptExtensions -contains $Extension) { return Get-TypeScriptIsolationKind -Name $Name -Area $Area }
+    if ($script:scriptExtensions -contains $Extension) { return Get-TypeScriptIsolationKind -Name $Name -Area $Area }
     return $null
 }
 

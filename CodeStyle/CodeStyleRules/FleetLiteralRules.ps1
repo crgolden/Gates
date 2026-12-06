@@ -92,7 +92,7 @@ function Get-FleetRepoPath([string[]]$Paths) {
 
 function Test-FleetOwnPath([string]$Folder, [string]$Path, [string]$Root, [scriptblock]$Holds, [scriptblock]$Names) {
     if ($null -ne (Resolve-FleetPath -Folder $Folder -Path $Path) -and (& $Names $Root)) { return $true }
-    foreach ($base in @([string]::Empty, $Folder)) {
+    foreach ($base in @($null, $Folder)) {
         $resolved = Resolve-FleetPath -Folder $base -Path $Path
         if ($resolved -and (& $Holds $resolved)) { return $true }
     }

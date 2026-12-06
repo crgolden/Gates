@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
 . (Join-Path $PSScriptRoot 'GateGitIO.ps1')
 . (Join-Path $PSScriptRoot 'GateProcessIO.ps1')
+. (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GateSteps.ps1')
 . (Join-Path $PSScriptRoot 'GateCoverage.ps1')
 . (Join-Path $PSScriptRoot 'GatePester.ps1')

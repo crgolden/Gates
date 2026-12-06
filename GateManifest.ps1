@@ -171,6 +171,12 @@ function Read-GateManifest([string]$RepoPath) {
     return Read-GateDataFile -Path $path
 }
 
+function Test-ManifestUsesPowerShellModule($Manifest) {
+    if (@($Manifest.Steps | Where-Object { $_.ContainsKey('Pester') }).Count) { return $true }
+    $roots = $Manifest.Probe.Roots
+    return $roots -is [hashtable] -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
+}
+
 function Get-ManifestStepKind($Step) {
     $kinds = @($script:gateManifestStepKinds | Where-Object { $Step.ContainsKey($_) })
     if ([string]::Equals([string]$Step.Sonar, $script:sonarIssuesRole, [StringComparison]::Ordinal)) { $kinds += $script:sonarIssuesKind }

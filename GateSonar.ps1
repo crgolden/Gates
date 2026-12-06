@@ -174,7 +174,7 @@ function Assert-SonarScanExit([string]$name, [string]$projectKey, [string]$branc
     Use-GateModule $script:gateSonarModule
     $exitCode = $global:LASTEXITCODE
     if ($null -eq $exitCode) { Stop-GateRun $name $script:commandNeverRan }
-    if ($exitCode -eq 0) { Write-Row $name $script:gatePassVerdict ''; return }
+    if ($exitCode -eq 0) { Write-Row $name $script:gatePassVerdict $null; return }
     $headers = Get-SonarHeader
     $scope = Get-SonarAnalysisScope -Branch $branch
     try {

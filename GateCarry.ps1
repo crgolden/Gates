@@ -99,7 +99,7 @@ function Format-CarryDecision($decision) {
     $changed = @($decision[$script:decisionChangedInputsKey] | Where-Object { $_ })
     if (-not $changed.Count) { return $decision.reason }
     $shown = @($changed | Select-Object -First $script:gateCarryChangedInputsShown)
-    $more = if ($changed.Count -gt $shown.Count) { $script:gateMoreInputsFormat -f ($changed.Count - $shown.Count) } else { [string]::Empty }
+    $more = if ($changed.Count -gt $shown.Count) { $script:gateMoreInputsFormat -f ($changed.Count - $shown.Count) }
     return $script:gateReasonInputsFormat -f $decision.reason, ($shown -join $script:gateChangedInputsJoin), $more
 }
 

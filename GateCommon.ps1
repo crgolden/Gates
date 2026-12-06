@@ -8,6 +8,7 @@ foreach ($libraryFile in Get-GateChildFile -Path $PSScriptRoot -Filter 'Gate*.ps
 }
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')
+. (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 . (Join-Path $PSScriptRoot 'GateScratch.ps1')
 . (Join-Path $PSScriptRoot 'GateGitIO.ps1')

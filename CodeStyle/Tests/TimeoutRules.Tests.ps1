@@ -212,3 +212,240 @@ Describe 'Get-TimeoutFinding in a test config' {
 "@ | Should -Be $script:removeTimeoutDisposition
     }
 }
+
+Describe 'Get-TimeoutFinding in production code' {
+    It 'must-fire: a production Thread.Sleep is a wall-clock wait' {
+        Get-Disposition -Area $script:scanProductionArea -Extension $script:csharpSourceExtension -Raw @"
+        $(Get-Random -InputObject $script:csharpSleepCalls)($(Get-Number));
+"@ | Should -Be $script:awaitConditionDisposition
+    }
+    It 'must-fire: a production Task.Delay with no TimeProvider' {
+        Get-Disposition -Area $script:scanProductionArea -Extension $script:csharpSourceExtension -Raw @"
+        await $($script:taskDelayCall)($(Get-Number), $(Get-Word));
+"@ | Should -Be $script:awaitConditionDisposition
+    }
+    It 'control: a production Task.Delay driven by a TimeProvider' {
+        Get-Disposition -Area $script:scanProductionArea -Extension $script:csharpSourceExtension -Raw @"
+        await $($script:taskDelayCall)($(Get-Word), $(Get-Word)$(ConvertTo-PascalWord $script:timeProviderWord), $(Get-Word));
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: a production promise around setTimeout' {
+        Get-Disposition -Area $script:scanProductionArea -Extension (Get-TypeScript) -Raw @"
+  await $($script:newKeyword) $($script:promiseType)(($(Get-Word)) => $($script:setTimeoutCall)($(Get-Word), $(Get-Number)));
+"@ | Should -Be $script:awaitConditionDisposition
+    }
+    It 'control: a production setTimeout scheduling a callback' {
+        Get-Disposition -Area $script:scanProductionArea -Extension (Get-TypeScript) -Raw @"
+  $($script:setTimeoutCall)(() => $(Get-Word)(), $(Get-Number));
+"@ | Should -HaveCount 0
+    }
+}
+
+Describe 'Get-TimeoutFileFinding' {
+    BeforeAll {
+        function Get-FileCategory([string]$Source, [string]$Extension, [string]$Area = $script:scanProductionArea) {
+            @(Get-TimeoutFileFinding -Lines ($Source -split "`n") -Extension $Extension -Area $Area | ForEach-Object Category)
+        }
+    }
+    It 'must-fire: a Python sleep in production' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Source @"
+    $(Get-Random -InputObject $script:pythonSleepCalls)($(Get-Number))
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a Python timeout keyword in a test' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Area $script:scanUnitArea -Source @"
+    $(Get-Word)($(Get-Word), $($script:timeoutKey)=$(Get-Number))
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'must-fire: a Python timeout keyword on a continuation line of a call in a test' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Area $script:scanUnitArea -Source @"
+    $(Get-Word)(
+        $($script:timeoutKey)=$(Get-Number),
+    )
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'control: a Python variable named timeout at the start of a statement in a test' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Area $script:scanUnitArea -Source @"
+    $($script:timeoutKey) = $(Get-Word)($(Get-Word))
+"@ | Should -HaveCount 0
+    }
+    It 'control: a Python variable named timeout among the targets of a tuple assignment in a test' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Area $script:scanUnitArea -Source @"
+    $(Get-Word), $($script:timeoutKey) = $(Get-Word)(), $(Get-Number)
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: a Python sleep handed on by reference in production' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Source @"
+    $(Get-Word)($(Get-Word)=$(Get-Random -InputObject $script:pythonSleepCalls))
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a pytest timeout mark in a test' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Area $script:scanUnitArea -Source @"
+@$($script:pythonTimeoutMarker)($(Get-Number))
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'control: a Python timeout keyword in production is real I/O' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Source @"
+    $(Get-Word)($(Get-Word), $($script:timeoutKey)=$(Get-Number))
+"@ | Should -HaveCount 0
+    }
+    It 'control: a Python sleep inside a triple-quoted string' {
+        $sleep = @"
+    $(Get-Random -InputObject $script:pythonSleepCalls)($(Get-Number))
+"@
+        Get-FileCategory -Extension $script:pythonModuleExtension -Source (@('"""', $sleep, '"""') -join "`n") | Should -HaveCount 0
+    }
+    It 'control: a Python sleep in a comment' {
+        Get-FileCategory -Extension $script:pythonModuleExtension -Source @"
+    $($script:hashCommentMark) $(Get-Random -InputObject $script:pythonSleepCalls)($(Get-Number))
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: an indented Start-Sleep in production PowerShell' {
+        Get-FileCategory -Extension (Get-Random -InputObject $script:powerShellExtensions) -Source @"
+        $($script:powerShellSleepCommands[0]) -Seconds $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: the sleep alias after a pipe' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source @"
+    $(Get-Word) | $($script:powerShellSleepCommands[1]) $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: Thread.Sleep from PowerShell' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source @"
+    [System.$($script:powerShellThreadSleep)($(Get-Number))
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a timeout parameter in a Pester test' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Area $script:scanUnitArea -Source @"
+        Invoke-$(Get-Name) -Uri `$$(Get-Word) -$(Get-Random -InputObject $script:powerShellTimeoutParameters) $(Get-Number)
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'must-fire: WaitForExit with a bound in a Pester test' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Area $script:scanUnitArea -Source @"
+        `$$(Get-Word).$($script:waitForExitCall)($(Get-Number))
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'control: WaitForExit with no bound waits on the exit itself' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Area $script:scanUnitArea -Source @"
+        `$$(Get-Word).$($script:waitForExitCall)()
+"@ | Should -HaveCount 0
+    }
+    It 'control: a timeout parameter in production PowerShell is real I/O' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source @"
+        Invoke-$(Get-Name) -Uri `$$(Get-Word) -$(Get-Random -InputObject $script:powerShellTimeoutParameters) $(Get-Number)
+"@ | Should -HaveCount 0
+    }
+    It 'control: Start-Sleep inside a here-string' {
+        $sleep = @"
+$($script:powerShellSleepCommands[0]) -Seconds $(Get-Number)
+"@
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source (@("`$$(Get-Word) = @'", $sleep, "'@") -join "`n") | Should -HaveCount 0
+    }
+    It 'control: a hashtable key named like the sleep alias' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source @"
+    [pscustomobject]@{ $($script:powerShellSleepCommands[1]) = `$$(Get-Word) }
+"@ | Should -HaveCount 0
+    }
+    It 'control: a command whose name only starts with sleep' {
+        Get-FileCategory -Extension $script:powerShellScriptExtension -Source @"
+    $($script:powerShellSleepCommands[1])-$(Get-Name)
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: an indented shell sleep in production' {
+        Get-FileCategory -Extension $script:shellExtension -Source @"
+    $($script:shellSleepCommand) $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a shell sleep after then' {
+        Get-FileCategory -Extension $script:shellExtension -Source @"
+if $(Get-Word); then $($script:shellSleepCommand) `$$(Get-Name); fi
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'control: sleep infinity keeps a process alive and waits on nothing' {
+        Get-FileCategory -Extension $script:shellExtension -Source @"
+$($script:shellSleepCommand) infinity
+"@ | Should -HaveCount 0
+    }
+    It 'control: a shell sleep in a string' {
+        Get-FileCategory -Extension $script:shellExtension -Source @"
+echo "$($script:shellSleepCommand) $(Get-Number)"
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: the timeout command in a shell test' {
+        Get-FileCategory -Extension $script:shellExtension -Area $script:scanUnitArea -Source @"
+$($script:shellTimeoutCommand) $(Get-Number) $(Get-Word)
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'must-fire: a client timeout option in a shell test' {
+        Get-FileCategory -Extension $script:shellExtension -Area $script:scanUnitArea -Source @"
+$(Get-Word) $(Get-Random -InputObject $script:shellTimeoutOptions) $(Get-Number) $(Get-Word)
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'must-fire: a bounded read in a shell test' {
+        Get-FileCategory -Extension $script:shellExtension -Area $script:scanUnitArea -Source @"
+$($script:shellReadCommand) -r $($script:shellReadTimeoutOption) $(Get-Number) $(Get-Word)
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'must-fire: a SQL sleep call' {
+        Get-FileCategory -Extension $script:sqlExtension -Source @"
+SELECT $(Get-Random -InputObject $script:sqlSleepCalls)($(Get-Number));
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: WAITFOR DELAY in lower case' {
+        Get-FileCategory -Extension $script:sqlExtension -Source @"
+$(($script:sqlWaitWords -join ' ').ToLowerInvariant()) '$(Get-Word)';
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a statement timeout set in a SQL test' {
+        Get-FileCategory -Extension $script:sqlExtension -Area $script:scanUnitArea -Source @"
+$($script:sqlSetWord) $($script:sqlLocalWord) $(Get-Random -InputObject $script:sqlTimeoutSettings) = $(Get-Number);
+"@ | Should -Be $script:perCallTimeoutCategory
+    }
+    It 'control: a statement timeout set in production SQL' {
+        Get-FileCategory -Extension $script:sqlExtension -Source @"
+$($script:sqlSetWord) $(Get-Random -InputObject $script:sqlTimeoutSettings) = $(Get-Number);
+"@ | Should -HaveCount 0
+    }
+    It 'control: a SQL sleep in a line comment' {
+        Get-FileCategory -Extension $script:sqlExtension -Source @"
+$($script:sqlLineCommentMark) $(Get-Random -InputObject $script:sqlSleepCalls)($(Get-Number))
+"@ | Should -HaveCount 0
+    }
+    It 'must-fire: a workflow step that runs a sleep' {
+        Get-FileCategory -Extension (Get-Random -InputObject @($script:yamlExtension, $script:yamlLongExtension)) -Source @"
+      - $($script:yamlRunKey) $($script:shellSleepCommand) $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a sleep on a block scalar line' {
+        Get-FileCategory -Extension $script:yamlExtension -Source @"
+          $($script:shellSleepCommand) $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'must-fire: a PowerShell step that runs Start-Sleep' {
+        Get-FileCategory -Extension $script:yamlExtension -Source @"
+        $($script:yamlRunKey) $($script:powerShellSleepCommands[0].ToLowerInvariant()) -Seconds $(Get-Number)
+"@ | Should -Be $script:wallClockSleepCategory
+    }
+    It 'control: a job budget in a workflow' {
+        Get-FileCategory -Extension $script:yamlExtension -Area $script:scanUnitArea -Source @"
+    $($script:timeoutKey)-minutes: $(Get-Number)
+"@ | Should -HaveCount 0
+    }
+    It 'control: the word sleep in prose' {
+        Get-FileCategory -Extension $script:yamlExtension -Source @"
+    $(Get-Word): $($script:shellSleepCommand) $(Get-Word)
+"@ | Should -HaveCount 0
+    }
+    It 'must-read: the line of a sleep after earlier lines' {
+        $sleep = @"
+    $($script:shellSleepCommand) $(Get-Number)
+"@
+        $lines = @((Get-Word), (Get-Word), $sleep)
+        @(Get-TimeoutFileFinding -Lines $lines -Extension $script:shellExtension -Area $script:scanProductionArea).Line | Should -Be ($lines.IndexOf($sleep) + 1)
+    }
+    It 'control: an extension rule 17 reads through the line arms' {
+        Get-FileCategory -Extension $script:csharpSourceExtension -Source @"
+        $($script:taskDelayCall)($(Get-Number));
+"@ | Should -HaveCount 0
+    }
+}

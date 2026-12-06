@@ -2,36 +2,37 @@
 param(
     [string]$WorkspaceRoot = (Get-Location).Path,
     [Parameter(Mandatory)][string]$OutputPath,
-    [int[]]$Rule = @(1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
+    [int[]]$Rule = @(1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
     [string]$Repo,
     [string]$RepoPath,
     [string]$Only,
     [string]$PathsFile,
     [string]$FleetManifest
 )
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
-    Write-Host ("CODE-STYLE CATALOG: FAILED ({0})" -f $ErrorRecord.Exception.Message)
-    Write-Host $ErrorRecord.InvocationInfo.PositionMessage
-    Write-Host $ErrorRecord.ScriptStackTrace
+    Show-GateConsoleLine -Text ("CODE-STYLE CATALOG: FAILED ({0})" -f $ErrorRecord.Exception.Message)
+    Show-GateConsoleLine -Text $ErrorRecord.InvocationInfo.PositionMessage
+    Show-GateConsoleLine -Text $ErrorRecord.ScriptStackTrace
 }
 
 function Show-OnlyRuleRefusal([int[]]$Rules, [string]$Only) {
-    Write-Host "CODE-STYLE CATALOG: FAILED (-Only names one rule this catalog checks, one of $($Rules -join ', '); got '$Only')"
+    Show-GateConsoleLine -Text "CODE-STYLE CATALOG: FAILED (-Only names one rule this catalog checks, one of $($Rules -join ', '); got '$Only')"
 }
 
 function Show-ScanStart([string]$WorkspaceRoot, [int[]]$Rules) {
-    Write-Host "Scanning $WorkspaceRoot for CODE-STYLE.md rule violations (rules: $($Rules -join ', ')) ..."
+    Show-GateConsoleLine -Text "Scanning $WorkspaceRoot for CODE-STYLE.md rule violations (rules: $($Rules -join ', ')) ..."
 }
 
 function Show-ScanProgress([int]$Scanned, [int]$Total) {
-    Write-Host "  $Scanned / $Total files scanned..."
+    Show-GateConsoleLine -Text "  $Scanned / $Total files scanned..."
 }
 
 function Show-OnlyRuleResult([object[]]$Failing, [string]$Only, [string]$OutputPath) {
-    foreach ($row in $Failing) { Write-Host ("FAIL  {0}:{1} {2}/{3} {4}" -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim()) }
-    Write-Host '1 case(s)'
-    Write-Host "CODE-STYLE CATALOG: rule $Only, $($Failing.Count) failing row(s); the full CSV is $OutputPath"
+    foreach ($row in $Failing) { Show-GateConsoleLine -Text ("FAIL  {0}:{1} {2}/{3} {4}" -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim()) }
+    Show-GateConsoleLine -Text '1 case(s)'
+    Show-GateConsoleLine -Text "CODE-STYLE CATALOG: rule $Only, $($Failing.Count) failing row(s); the full CSV is $OutputPath"
 }
 
 function Show-CatalogSummary {
@@ -39,56 +40,41 @@ function Show-CatalogSummary {
         [int]$Total,
         [object[]]$Rows,
         [string]$OutputPath,
-        [object[]]$Unscanned,
-        [object[]]$InScope,
-        [hashtable]$ExtensionMap,
         [int[]]$Rules
     )
-    Write-Host ""
-    Write-Host "Scanned $Total files. Wrote $($Rows.Count) rows to $OutputPath"
-    Write-Host ""
-    Write-Host "=== by rule and disposition ==="
+    Show-GateConsoleLine
+    Show-GateConsoleLine -Text "Scanned $Total files. Wrote $($Rows.Count) rows to $OutputPath"
+    Show-GateConsoleLine
+    Show-GateConsoleLine -Text "=== by rule and disposition ==="
     $Rows | Group-Object Rule, Disposition |
         Sort-Object { [int]($_.Name -split ',')[0].Trim() }, Name |
         Select-Object @{n = 'Rule/Disposition'; e = { $_.Name } }, Count |
         Format-Table -AutoSize
-    Write-Host "=== by repo ==="
+    Show-GateConsoleLine -Text "=== by repo ==="
     $Rows | Group-Object Repo | Sort-Object Count -Descending |
         Select-Object Name, Count | Format-Table -AutoSize
-
-    Write-Host "=== IN SCOPE BUT NOT SCANNED - these languages have no rule scanner here ==="
-    Write-Host "Zero rows for a language below means no detector ran, NOT that the code complies."
-    if ($Unscanned.Count -eq 0) {
-        Write-Host "  (none - every in-scope file was scanned)"
-    }
-    else {
-        $tagged = foreach ($file in $Unscanned) { [pscustomobject]@{ Language = $ExtensionMap[$file.Extension]; FullName = $file.FullName } }
-        foreach ($group in @($tagged | Group-Object Language | Sort-Object Count -Descending)) {
-            Write-Host ('  {0}: {1} file(s), first {2}' -f $group.Name, $group.Count, $group.Group[0].FullName)
-        }
-        Write-Host "  $($Unscanned.Count) of $($InScope.Count) in-scope files were skipped for lack of a scanner."
+    foreach ($rule in $Rules) {
+        $extensions = @(Get-RuleArmExtension -Rule $rule | Sort-Object -Unique)
+        if ($extensions.Count) { Show-GateConsoleLine -Text ($script:ruleReadsFormat -f $rule, ($extensions -join $script:ruleReadsJoin)) }
     }
     foreach ($note in $script:ruleScopeNotes) {
-        if ($Rules -contains $note.Rule) { Write-Host "  Exception: $($note.Text)" }
+        if ($Rules -contains $note.Rule) { Show-GateConsoleLine -Text "  Exception: $($note.Text)" }
     }
 }
 
+$script:ruleReadsFormat = '  Reads: rule {0} reads {1}.'
+$script:ruleReadsJoin = ', '
 $script:ruleScopeNotes = @(
     @{ Rule = 11; Text = "rule 11's copied-production-text check also reads Python (.py) test and production code." }
-    @{ Rule = 12; Text = 'rule 12 also reads Python (.py) tests for logic in a test_ function body.' }
-    @{ Rule = 19; Text = 'rule 19 reads every test file in .py, .ps1, .ts, .tsx, .js, .mjs and .cs.' }
-    @{ Rule = 20; Text = 'rule 20 reads every test file outside the e2e area in .py, .ps1, .ts, .tsx, .js, .mjs and .cs, and judges an integration test that starts no process in .py and .ps1.' }
-    @{ Rule = 21; Text = 'rule 21 reads every test file in .py, .ps1, .ts, .tsx, .js, .mjs and .cs.' }
-    @{ Rule = 22; Text = 'rule 22 reads each repo-root gate.ps1 and gate.steps.psd1, every package.json and angular.json, and any environment.ci.ts, outside .github.' }
-    @{ Rule = 23; Text = "rule 23 reads every non-test .py, .ps1, .psm1, .psd1, .md, .txt and .mmd file of a repo whose code-style.psd1 declares a OnePlace value, but that value's owners." }
-    @{ Rule = 24; Text = 'rule 24 reads every non-test .py file but adapters (*_io.py) and entry bootstraps (launch_*.py), every .cs file of a unit test project, every .ts, .tsx, .mts and .cts file but adapters (*.io.ts) outside the e2e and integration areas, and every .ps1 and .psm1 file but adapters (*IO.ps1), gate.ps1 and scripts\gate entries outside the e2e and integration areas.' }
-    @{ Rule = 26; Text = 'rule 26 reads every .py, .ps1, .psm1, .psd1, .md, .txt, .mmd, .json, .yml and .yaml file of a repo whose code-style.psd1 declares a Retired word, tests included.' }
+    @{ Rule = 20; Text = 'rule 20 reads every test file outside the e2e area, and judges an integration test that starts no process in Python and PowerShell.' }
+    @{ Rule = 22; Text = 'rule 22 reads each repo-root gate.ps1 and gate.steps.psd1, every package.json and angular.json, any environment.ci.ts, and every playwright or vitest config, outside .github.' }
+    @{ Rule = 23; Text = "rule 23 reads every non-test file of the shared extension map and every non-test .psd1, .md, .txt and .mmd file of a repo whose code-style.psd1 declares a OnePlace value, but that value's owners." }
+    @{ Rule = 24; Text = 'rule 24 skips adapters (*_io.py, *.io.ts, *IO.ps1), entry bootstraps (launch_*.py), gate.ps1 and scripts\gate entries, reads C# only in a unit test project, and reads nothing in the e2e and integration areas.' }
+    @{ Rule = 26; Text = 'rule 26 also reads every .psd1, .md, .txt, .mmd and .json file of a repo whose code-style.psd1 declares a Retired word, tests included.' }
     @{ Rule = 25; Text = "rule 25 reads every *.Tests.ps1 file a Pester step of its repo's gate.steps.psd1 runs." }
-    @{ Rule = 27; Text = 'rule 27 reads every non-test .ps1, .psm1, .py, .ts, .tsx, .mts, .cts, .js, .mjs and .cjs file outside the test areas.' }
-    @{ Rule = 28; Text = 'rule 28 reads every non-test .ps1, .psm1, .py, .cs, .ts, .tsx, .mts, .cts, .js, .mjs and .cjs file outside the test areas.' }
+    @{ Rule = 27; Text = 'rule 27 reads only files outside the test areas.' }
+    @{ Rule = 28; Text = 'rule 28 reads only files outside the test areas.' }
     @{ Rule = 29; Text = 'rule 29 reads every text file of a repo whose fleet manifest row is PUBLIC, tests and fixtures included.' }
-    @{ Rule = 30; Text = 'rule 30 reads every .ps1 and .psm1 file, tests included.' }
-    @{ Rule = 31; Text = 'rule 31 reads every .ps1, .psm1, .py, .cs, .ts, .tsx, .mts, .cts, .js, .mjs and .cjs file, tests included.' }
     @{ Rule = 14; Text = 'rule 14 reads every .css file, and the <style> blocks and style attributes of .html, .cshtml, .razor and .astro files.' }
 )
 
@@ -192,24 +178,41 @@ function Add-Row {
 . (Join-Path $PSScriptRoot 'CodeStyleRules\TestBodyRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\CssRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\RuleDispatch.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\TestLanguageRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\TestTierRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\TestSkipRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\LocalRunRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\OnePlaceRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\UnitIsolationRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\PesterParallelRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\RetiredWordRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\WhereItRunsRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\FleetLiteralRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\HostOutputRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\ConstantAliasRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\PowerShellTestDataRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\EmptyStringRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\LoggingRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\LayerFolderRules.ps1')
+. (Join-Path $PSScriptRoot 'CodeStyleRules\RuleArms.ps1')
 
 Show-ScanStart -WorkspaceRoot $WorkspaceRoot -Rules $Rule
 
-$implementedLanguages = @('CSharp', 'TypeScript')
-$extMap = Get-ScanExtensionMap
 $scanRoot = if ($RepoPath) { $RepoPath } elseif ($Repo) { Join-Path $WorkspaceRoot $Repo } else { $WorkspaceRoot }
 if (-not (Test-GateDirectory -Path $scanRoot)) { throw "Repo '$Repo' is not a directory under $WorkspaceRoot." }
 $walked = @(Find-GateFileItem -Root $scanRoot |
     Where-Object {
         (Test-CatalogScanFile -File $_ -Catalog 'Code-style catalog') -and -not (Test-Excluded -file $_)
     })
+$extMap = Get-ScanExtensionMap
 $inScope = @($walked | Where-Object { $extMap.ContainsKey($_.Extension) })
+$bindings = @(Get-RuleBinding -Lines @(Read-GateFileLine -Path (Join-Path (Split-Path -Parent $PSScriptRoot) $script:codeStyleDocument)))
+$inTests = @($inScope | Where-Object { Test-TestFileName -Name $_.Name -Extension $_.Extension -Area (Get-Area -relPath $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')) })
+$checkedRules = if ($Only -or $PSBoundParameters.ContainsKey('Rule')) { $Rule } else { @($bindings | ForEach-Object Rule) }
+$armProblems = @(Get-RuleArmProblem -Bindings $bindings -Present @($inScope | ForEach-Object Extension) -PresentInTests @($inTests | ForEach-Object Extension) -Rules $checkedRules)
+if ($armProblems.Count) { throw ($armProblems -join $script:armProblemJoin) }
 $scanPaths = Add-RepoCSharpScanPath -PathSet (Get-ScanPathSet -Root $scanRoot -Paths $(if ($PathsFile) { @(Read-GateFileLine -Path $PathsFile) })) -Items $inScope
-$files = @(Select-ScanPath -Items @($inScope | Where-Object { $implementedLanguages -contains $extMap[$_.Extension] }) -PathSet $scanPaths)
-$scannedByRule14 = if ($Rule -contains 14) { @('Css') } else { @() }
-$unscanned = @($inScope | Where-Object {
-        $implementedLanguages -notcontains $extMap[$_.Extension] -and $scannedByRule14 -notcontains $extMap[$_.Extension]
-    })
+$files = @(Select-ScanPath -Items @($inScope | Where-Object { $script:lineScanExtensions -contains $_.Extension }) -PathSet $scanPaths)
 
 if ($Rule -contains 11) {
     $copyFiles = @($inScope | Where-Object { $script:copyScanExtensions -contains $_.Extension } | ForEach-Object {
@@ -268,8 +271,6 @@ foreach ($f in $files) {
 }
 Save-RowCache -Path $rowCachePath -Cache $keptRows
 
-. (Join-Path $PSScriptRoot 'CodeStyleRules\TestLanguageRules.ps1')
-
 function Get-RuleScanFile([scriptblock]$Include, [switch]$DirectoriesOnly, [switch]$EveryFile, [switch]$WholeRepo) {
     $mode = if ($EveryFile) { 'Every' } elseif ($DirectoriesOnly) { 'Directories' } else { 'Default' }
     $items = @(Find-GateFileItem -Root $scanRoot | Where-Object { (Test-RuleScanItem -FullName $_.FullName -Mode $mode -CatalogPath $PSCommandPath) -and (& $Include $_) })
@@ -294,19 +295,6 @@ if ($Rule -contains 14) {
     Get-StyleFileRow -Entries $styleEntries -ReadText { Read-GateFileText -Path $args[0].File.FullName -ErrorAction SilentlyContinue } | Add-Row
 }
 
-. (Join-Path $PSScriptRoot 'CodeStyleRules\TestTierRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\TestSkipRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\LocalRunRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\OnePlaceRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\UnitIsolationRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\PesterParallelRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\RetiredWordRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\WhereItRunsRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\FleetLiteralRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\HostOutputRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\ConstantAliasRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\PowerShellTestDataRules.ps1')
-
 if ($Rule -contains $script:fleetLiteralRule) {
     if (-not $FleetManifest) { $FleetManifest = Get-FleetManifestPath }
     if ([string]::IsNullOrWhiteSpace($FleetManifest)) { throw "rule 29 reads the fleet manifest -FleetManifest or $script:fleetManifestVariable names, and neither names one" }
@@ -315,9 +303,14 @@ if ($Rule -contains $script:fleetLiteralRule) {
     Get-FleetLiteralRow -Entries (Get-RuleEntry -EveryFile) -RepoEntries (Get-RuleEntry -EveryFile -WholeRepo) -Terms $fleetTerms -ReadLines $readLines | Add-Row
 }
 
-$defaultEntries = if (@(11, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
+$defaultEntries = if (@(1, 7, 11, 12, 13, 17, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
 $directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
 
+if ($Rule -contains $script:emptyStringRule) { Get-EmptyStringRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
+if ($Rule -contains $script:layerFolderRule) { Get-LayerFolderRow -Entries $defaultEntries | Add-Row }
+if ($Rule -contains $script:adHocLoggingRule) { Get-LoggingRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
+if ($Rule -contains $script:testLogicRule) { Get-PesterTestLogicRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
+if ($Rule -contains $script:timeoutRule) { Get-TimeoutFileRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
 if ($Rule -contains 30) { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
 if ($Rule -contains $script:constantAliasRule) { Get-ConstantAliasRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
 if ($Rule -contains 11) { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
@@ -341,4 +334,4 @@ if ($Only) {
     exit $(if ($failing.Count) { 1 } else { 0 })
 }
 
-Show-CatalogSummary -Total $total -Rows $rows.ToArray() -OutputPath $OutputPath -Unscanned $unscanned -InScope $inScope -ExtensionMap $extMap -Rules $Rule
+Show-CatalogSummary -Total $total -Rows $rows.ToArray() -OutputPath $OutputPath -Rules $Rule

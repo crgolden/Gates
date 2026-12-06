@@ -3,6 +3,7 @@
 BeforeAll {
     $library = Split-Path -Parent $PSScriptRoot
     . (Join-Path $library 'GateOutput.ps1')
+    . (Join-Path $library 'GateConsoleIO.ps1')
     . (Join-Path $library 'GateProcessIO.ps1')
     . (Join-Path $library 'GateCommand.ps1')
     . (Join-Path $library 'GateFileIO.ps1')
@@ -82,7 +83,7 @@ Describe 'A manifest repo''s gate.ps1 through the gate library' {
             GATE_STATE_ROOT             = $script:state
             GATE_FLEET_MANIFEST         = $script:fleet
             GATE_ENVIRONMENT_DIRECTORY  = $script:machineEnvironment
-            CRGOLDEN_GATE_SLOT_TOKEN    = $null
+            GATE_SLOT_TOKEN             = $null
             GATE_OWNER_VARIABLE         = $null
             GATE_OWNER_PROCESS_VARIABLE = $null
             GATE_RUN_KIND               = $null

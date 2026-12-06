@@ -4,12 +4,17 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
+    Mock Move-GateFileOver { throw [InvalidOperationException]::new() }
     Mock Read-GateCsv { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
+    Mock Read-GateSharedText { throw [InvalidOperationException]::new() }
     Mock Remove-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { throw [InvalidOperationException]::new() }

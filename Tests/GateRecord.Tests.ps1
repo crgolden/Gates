@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
@@ -36,6 +39,8 @@ BeforeAll {
     Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
     Mock Get-GateChildName { throw [InvalidOperationException]::new() }
     Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Lock-GateFile { throw [InvalidOperationException]::new() }
+    Mock Wait-GateFileLock { throw [InvalidOperationException]::new() }
     Mock Write-GateFileInPlace { throw [InvalidOperationException]::new() }
     Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
@@ -43,6 +48,7 @@ BeforeAll {
     Mock Test-GateFile { $script:files.ContainsKey($Path) }
     Mock Test-GatePath { $script:files.ContainsKey($Path) }
     Mock Read-GateFileText { $script:files[$Path] }
+    Mock Read-GateSharedText { $script:files[$Path] }
 }
 
 Describe 'Get-GateTreeId' {
@@ -414,41 +420,46 @@ Describe 'Read-PreviousGateRun' {
     }
 }
 
-Describe 'Write-GateStateFile' {
+Describe 'Write-GateStagedFile' {
     BeforeEach {
+        $script:files = @{}
         $script:path = Get-Folder
         $script:staging = $script:gateStagingFormat -f $script:path, $PID
         $script:text = Get-Word
-        $script:moveError = Get-Word
-        $script:failedMoves = 0
-        $script:movesToFail = 0
-        $script:moved = $false
-        $script:gateStateWriteRetryMilliseconds = 0
         Mock Write-GateFileText { }
         Mock Remove-GateFile { }
-        Mock Move-GateFile {
-            if ($script:failedMoves -lt $script:movesToFail) { $script:failedMoves++; throw [IO.IOException]::new($script:moveError) }
-            $script:moved = $true
-        }
+        Mock Move-GateFile { }
+        Mock Move-GateFileOver { }
     }
-    It 'must-stage: the record goes to a staging file, then moves over the record' {
-        Write-GateStateFile $script:path $script:text
+    It 'must-stage: a new record goes to a staging file, then moves to its name' {
+        Write-GateStagedFile -Path $script:path -Text $script:text
         Should -Invoke Write-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Text -eq $script:text }
         Should -Invoke Move-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Destination -eq $script:path }
+        Should -Invoke Move-GateFileOver -Times 0
     }
-    It 'must-retry: a move the record''s reader holds up is tried again until it lands' {
-        $script:movesToFail = Get-GeneratedNumber -Maximum $script:gateStateWriteAttempts
-        Write-GateStateFile $script:path $script:text
-        $script:failedMoves | Should -Be $script:movesToFail
-        $script:moved | Should -BeTrue
-        Should -Invoke Remove-GateFile -Times 0
+    It 'must-replace: a staging file replaces a record that exists, so a reader sharing it never blocks the write' {
+        $script:files[$script:path] = Get-Word
+        Write-GateStagedFile -Path $script:path -Text $script:text
+        Should -Invoke Move-GateFileOver -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Destination -eq $script:path }
+        Should -Invoke Move-GateFile -Times 0
     }
-    It 'must-fail: a move that never lands removes the staging file and stops the gate, naming the record' {
-        $script:movesToFail = $script:gateStateWriteAttempts
-        Mock Publish-GateLine { }
-        $expected = $script:gateWriteFailed -f $script:path, $script:gateStateWriteAttempts, $script:moveError
-        { Write-GateStateFile $script:path $script:text } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+    It 'must-remove: the staging file when the record cannot be replaced, and still fail' {
+        $script:files[$script:path] = Get-Word
+        $message = Get-Word
+        Mock Move-GateFileOver { throw [IO.IOException]::new($message) }
+        { Write-GateStagedFile -Path $script:path -Text $script:text } | Should -Throw -ExpectedMessage (Get-Escaped $message)
         Should -Invoke Remove-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging }
+    }
+}
+
+Describe 'Write-GateStateFile' {
+    It 'must-fail: a record that cannot be written stops the gate at once, naming it, with no second try' {
+        $path = Get-Folder
+        $message = Get-Word
+        Mock Write-GateStagedFile { throw [IO.IOException]::new($message) }
+        Mock Publish-GateLine { }
+        { Write-GateStateFile $path (Get-Word) } | Should -Throw -ExpectedMessage (Get-Escaped ($script:gateWriteFailed -f $path, $message))
+        Should -Invoke Write-GateStagedFile -Times 1 -Exactly
     }
 }
 

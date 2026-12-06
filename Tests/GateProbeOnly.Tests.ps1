@@ -4,6 +4,9 @@ BeforeAll {
     $gates = Split-Path -Parent $PSScriptRoot
     . (Join-Path $gates 'Testing\Generated.ps1')
     . (Join-Path $gates 'GateOutput.ps1')
+    . (Join-Path $gates 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path $gates 'GateGitIO.ps1')
     . (Join-Path $gates 'GateCarry.ps1')
     . (Join-Path $gates 'GateFileIO.ps1')

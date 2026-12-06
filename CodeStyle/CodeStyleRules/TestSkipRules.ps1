@@ -7,11 +7,9 @@ $script:testSkip = @{
     ($script:pythonModuleExtension)     = '\bpytest\.(?:skip|xfail|importorskip)\b|\bmark\.(?:skip|skipif|xfail)\b|\bunittest\.skip|\.skipTest\s*\('
     ($script:powerShellScriptExtension) = '^\s*(?:It|Describe|Context)\b.*\s-(?:Skip|Pending)\b|\bSet-ItResult\s+-(?:Skipped|Inconclusive|Pending)\b'
     ($script:csharpSourceExtension)     = '\bSkip\s*=|\bAssert\.Skip|\[Ignore\b'
-    ($script:typeScriptExtension) = $script:specSkip
-    '.tsx'                        = $script:specSkip
-    '.js'                         = $script:specSkip
-    '.mjs'                        = $script:specSkip
 }
+foreach ($extension in $script:scriptExtensions) { $script:testSkip[$extension] = $script:specSkip }
+$script:testSkip[$script:powerShellModuleExtension] = $script:testSkip[$script:powerShellScriptExtension]
 
 function Test-TestSkipExtension([string]$Extension) {
     $script:testSkip.ContainsKey($Extension)
@@ -24,7 +22,7 @@ function ConvertTo-StringBlankedLine([string]$Line) {
 function Get-TestSkipLine([string]$Extension, [string[]]$Lines) {
     $pattern = $script:testSkip[$Extension]
     if (-not $pattern) { return }
-    $mark = if ($Extension -in $script:pythonModuleExtension, $script:powerShellScriptExtension) { $script:hashCommentMark } else { $script:slashCommentMark }
+    $mark = if ($script:hashCommentExtensions -contains $Extension) { $script:hashCommentMark } else { $script:slashCommentMark }
     $comment = '^\s*' + [regex]::Escape($mark)
     foreach ($index in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $line = $Lines[$index]

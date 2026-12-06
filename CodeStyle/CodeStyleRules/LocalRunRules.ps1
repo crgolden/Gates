@@ -26,6 +26,11 @@ $script:useE2eConfigurationDisposition = 'use-e2e-configuration'
 $script:angularCiCategory = 'angular-configuration-named-ci'
 $script:environmentFileCiCategory = 'environment-file-named-ci'
 $script:useE2eEnvironmentDisposition = 'use-e2e-environment'
+$script:runnerStrictnessKeys = @('forbidOnly', 'reuseExistingServer')
+$script:runnerKeyedOnCiCategory = 'runner-strictness-keyed-on-ci'
+$script:useConstantDisposition = 'use-a-constant'
+$script:runnerConfigPattern = '^' + (Join-ScanAlternative $script:testRunnerConfigs) + [regex]::Escape($script:testRunnerConfigMark) + (Join-ScanAlternative $script:scriptExtensions) + '$'
+$script:runnerStrictnessPattern = '\b' + (Join-ScanAlternative $script:runnerStrictnessKeys) + '\b.*\bprocess\.env(?:\.' + [regex]::Escape($script:ciVariable) + '\b|\[\s*[''"]' + [regex]::Escape($script:ciVariable) + '[''"]\s*\])'
 
 $script:commentedLinePattern = '^\s*' + [regex]::Escape($script:hashCommentMark)
 $script:developmentValuePattern ='^([''"])' + [regex]::Escape($script:developmentEnvironment) + '\1$'
@@ -39,7 +44,16 @@ $script:ciConfigurationPattern = [regex]::Escape($script:configurationOption) + 
 $script:angularCiPattern = '^\s*"' + [regex]::Escape($script:ciConfiguration) + '"\s*:\s*\{'
 
 function Test-LocalRunFile([System.IO.FileInfo]$File) {
-    $script:localRunFileNames -contains $File.Name
+    $script:localRunFileNames -contains $File.Name -or $File.Name -match $script:runnerConfigPattern
+}
+
+function Get-RunnerStrictnessCiLine([string[]]$Lines) {
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $code = ConvertTo-CommentStrippedLine -line $Lines[$i]
+        if ($code -match $script:runnerStrictnessPattern) {
+            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:runnerKeyedOnCiCategory -Disposition $script:useConstantDisposition -Raw $Lines[$i]
+        }
+    }
 }
 
 function Test-WorkflowPath([string]$RelPath) {
@@ -118,6 +132,7 @@ function Get-LocalRunFinding([string]$Name, [string[]]$Lines, [bool]$AtRepoRoot)
     if ($Name -eq $script:gateManifestName) { if ($AtRepoRoot) { Get-GateManifestCiLine -Lines $Lines }; return }
     if ($Name -eq $script:packageManifestName) { Get-PackageScriptCiLine -Lines $Lines; return }
     if ($Name -eq $script:angularManifestName) { Get-AngularCiConfigurationLine -Lines $Lines; return }
+    if ($Name -match $script:runnerConfigPattern) { Get-RunnerStrictnessCiLine -Lines $Lines; return }
     if ($Name -eq $script:ciEnvironmentFileName) {
         ConvertTo-LocalRunFinding -Line 1 -Category $script:environmentFileCiCategory -Disposition $script:useE2eEnvironmentDisposition -Raw $(if ($Lines.Count) { $Lines[0] } else { $Name })
     }

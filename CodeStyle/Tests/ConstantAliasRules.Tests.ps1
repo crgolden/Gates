@@ -218,6 +218,37 @@ const $(Get-Lower) = $(Get-Lower).$(Get-Lower)();
     }
 }
 
+Describe 'Get-ConstantAliasFinding: Shell' {
+    BeforeAll {
+        function Get-ShellFound([string]$Line) { Get-Found -Lines @($Line) -Extension $script:shellExtension }
+    }
+    It 'must-flag: a readonly naming another variable' {
+        (Get-ShellFound (@'
+readonly {0}=${1}
+'@ -f (Get-Upper), (Get-Upper))).Category | Should -Be $script:constantAliasCategory
+    }
+    It 'must-flag: a declare -r naming a quoted, braced variable' {
+        Get-ShellFound (@'
+  declare -r {0}="${{{1}}}"
+'@ -f (Get-Upper), (Get-Upper)) | Should -HaveCount 1
+    }
+    It 'control: a readonly holding a literal' {
+        Get-ShellFound (@'
+readonly {0}={1}
+'@ -f (Get-Upper), (Get-Lower)) | Should -HaveCount 0
+    }
+    It 'control: a readonly built from a variable and text' {
+        Get-ShellFound (@'
+readonly {0}="${1}/{2}"
+'@ -f (Get-Upper), (Get-Upper), (Get-Lower)) | Should -HaveCount 0
+    }
+    It 'control: a plain assignment naming a variable' {
+        Get-ShellFound (@'
+{0}=${1}
+'@ -f (Get-Upper), (Get-Upper)) | Should -HaveCount 0
+    }
+}
+
 Describe 'Get-ConstantAliasFinding: dispatch' {
     It 'control: an extension no arm reads reports nothing' {
         (Get-Found -Extension ".$(Get-Lower)" -Lines @(@"

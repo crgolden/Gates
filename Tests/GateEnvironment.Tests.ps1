@@ -3,6 +3,9 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateEnvironment.ps1')

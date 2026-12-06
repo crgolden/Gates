@@ -5,8 +5,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$InformationPreference = 'Continue'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'XmlDocHelper.ps1')
 
 $files = Find-GateFileItem -Root $Path -Filter '*.cs' |
@@ -25,4 +25,4 @@ foreach ($f in $files) {
     }
 }
 
-Write-Information "Changed $changedCount files, removed $removedLines /// lines under $Path"
+Show-GateConsoleLine -Text "Changed $changedCount files, removed $removedLines /// lines under $Path"

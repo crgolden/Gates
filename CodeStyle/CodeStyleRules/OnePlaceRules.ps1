@@ -1,4 +1,6 @@
-$script:onePlaceExtensions = @('.py', '.ps1', '.psm1', '.psd1', '.md', '.txt', '.mmd')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+
+$script:onePlaceExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.md', '.txt', '.mmd')
 $script:onePlaceSettingsFile = 'code-style.psd1'
 $script:onePlaceRefusal = 'Every OnePlace entry of {0} names its Name, its Owners and its Spellings.'
 $script:onePlaceCategory = '{0}-spelled-out'

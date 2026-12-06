@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
@@ -18,6 +21,9 @@ BeforeAll {
     function Get-Changed([string]$Path, [string]$Kind = $script:gateInputChanged) { $script:gateChangedInputFormat -f $Path, $Kind }
     function Get-Owed([string[]]$Changed, [string]$Reason = $script:gateInputsChangedReason) {
         @{ decision = $script:gateOwedDecision; reason = $Reason; changedInputs = $Changed }
+    }
+    function Get-CodeStyleOwed([string]$Name, [string]$Changed) {
+        if ($Name -eq $script:codeStyle) { Get-Owed -Changed @(Get-Changed -Path $Changed) }
     }
     function Get-CatalogRow {
         [pscustomobject]@{ Path = (Get-SourceFile); Line = (Get-GeneratedNumber); Category = (Get-Word); Disposition = (Get-Word); Snippet = (Get-Word) }
@@ -165,7 +171,7 @@ Describe 'Invoke-GateCatalogStep' {
         Register-CatalogOutput
         Mock Test-StepCarried { $true }
         Mock Enter-AlwaysStep { }
-        foreach ($step in $script:gateCatalogSteps) { $script:gateCarryDecisions[$step] = @{ decision = $script:gateCarriedDecision } }
+        $script:gateCatalogSteps | ForEach-Object { $script:gateCarryDecisions[$_] = @{ decision = $script:gateCarriedDecision } }
         Mock Get-StepCarryDecision { @{ decision = $script:gateCarriedDecision } }
         Invoke-GateCatalogStep
         Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq $script:catalogRemovedOnly }
@@ -176,7 +182,7 @@ Describe 'Invoke-GateCatalogStep' {
     It 'must-pass: a catalog owed only by files changed since its PASS checks just those files' {
         Register-CatalogOutput
         $changed = Get-SourceFile
-        Mock Get-StepCarryDecision { if ($name -eq $script:codeStyle) { Get-Owed -Changed @(Get-Changed -Path $changed) } }
+        Mock Get-StepCarryDecision { Get-CodeStyleOwed -Name $name -Changed $changed }
         Invoke-GateCatalogStep
         $script:pathsWritten | Should -Be @($changed)
         Should -Invoke Write-GateFileLine -Times 1 -Exactly -ParameterFilter { $Path.EndsWith($script:catalogPathsSuffix) }

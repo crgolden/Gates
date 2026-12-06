@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
@@ -25,10 +28,14 @@ BeforeAll {
     Mock Get-GateChildName { throw [InvalidOperationException]::new() }
     Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Lock-GateFile { throw [InvalidOperationException]::new() }
+    Mock Wait-GateFileLock { throw [InvalidOperationException]::new() }
     Mock Write-GateFileInPlace { throw [InvalidOperationException]::new() }
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
+    Mock Move-GateFileOver { throw [InvalidOperationException]::new() }
+    Mock Read-GateSharedText { throw [InvalidOperationException]::new() }
     Mock Remove-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { $script:GateStubBoundParameters = $PSBoundParameters }

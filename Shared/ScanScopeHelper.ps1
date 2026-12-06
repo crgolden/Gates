@@ -6,6 +6,12 @@ $script:typeScriptExtension = '.ts'
 $script:typeScriptExtensions = @($script:typeScriptExtension, '.tsx', '.mts', '.cts')
 $script:javaScriptExtension = '.js'
 $script:javaScriptModuleExtension = '.mjs'
+$script:javaScriptExtensions = @($script:javaScriptExtension, $script:javaScriptModuleExtension, '.cjs')
+$script:scriptExtensions = $script:typeScriptExtensions + $script:javaScriptExtensions
+$script:astroExtension = '.astro'
+$script:powerShellExtensions = @($script:powerShellScriptExtension, $script:powerShellModuleExtension)
+$script:shellExtension = '.sh'
+$script:yamlLongExtension = '.yaml'
 $script:cssExtension = '.css'
 $script:sqlExtension = '.sql'
 $script:yamlExtension = '.yml'
@@ -39,29 +45,24 @@ function Join-ScanAlternative([string[]]$Literals) {
 }
 
 function Get-ScanExtensionMap {
-    return @{
+    $map = @{
         ($script:csharpSourceExtension) = 'CSharp'
-        ($script:typeScriptExtension) = 'TypeScript'
-        '.tsx'   = 'TypeScript'
-        '.mts'   = 'TypeScript'
-        '.cts'   = 'TypeScript'
-        ($script:javaScriptExtension) = 'JavaScript'
-        ($script:javaScriptModuleExtension) = 'JavaScript'
-        '.cjs'   = 'JavaScript'
-        '.astro' = 'Astro'
-        ($script:cssExtension) = 'Css'
+        ($script:astroExtension)        = 'Astro'
+        ($script:cssExtension)          = 'Css'
         ($script:pythonModuleExtension) = 'Python'
-        ($script:powerShellScriptExtension) = 'PowerShell'
-        ($script:powerShellModuleExtension) = 'PowerShell'
-        '.sh'    = 'Shell'
-        ($script:sqlExtension) = $script:sqlLanguage
-        ($script:yamlExtension) = 'Yaml'
-        '.yaml'  = 'Yaml'
+        ($script:shellExtension)        = 'Shell'
+        ($script:sqlExtension)          = $script:sqlLanguage
+        ($script:yamlExtension)         = 'Yaml'
+        ($script:yamlLongExtension)     = 'Yaml'
     }
+    foreach ($extension in $script:typeScriptExtensions) { $map[$extension] = 'TypeScript' }
+    foreach ($extension in $script:javaScriptExtensions) { $map[$extension] = 'JavaScript' }
+    foreach ($extension in $script:powerShellExtensions) { $map[$extension] = 'PowerShell' }
+    return $map
 }
 
 function Get-MarkupScanExtension {
-    return @($script:cssExtension, '.html', '.cshtml', '.razor', '.astro')
+    return @($script:cssExtension, '.html', '.cshtml', '.razor', $script:astroExtension)
 }
 
 function Get-CatalogScanExtension {

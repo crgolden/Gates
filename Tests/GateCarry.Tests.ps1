@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
@@ -184,7 +187,7 @@ Describe 'Carrying on the real step fingerprint' {
             $pass = Get-StalePass
             $pass.Remove($script:verdictAtKey)
             $script:gateVerdicts[$script:carryStep] = $pass
-            Format-CarryDecision (Get-StepCarryDecision $script:carryStep) | Should -BeExactly ($script:gateReasonInputsFormat -f $script:gateInputsChangedReason, (Get-Changed -Path $script:source), [string]::Empty)
+            Format-CarryDecision (Get-StepCarryDecision $script:carryStep) | Should -BeExactly ($script:gateReasonInputsFormat -f $script:gateInputsChangedReason, (Get-Changed -Path $script:source), $null)
         }
         It 'must-name: an input the checkout lost since its PASS is listed removed' {
             $lost = Get-SourceFile
@@ -360,7 +363,7 @@ Describe 'Save-StepVerdict and Revoke-StepVerdict' {
         $revoked = @(1..(Get-GeneratedNumber) | ForEach-Object { Get-Name })
         $kept = Get-Name
         $script:gateVerdicts = @{ $kept = @{ verdict = $script:gatePassVerdict } }
-        foreach ($name in $revoked) { $script:gateVerdicts[$name] = @{ verdict = $script:gatePassVerdict } }
+        $revoked | ForEach-Object { $script:gateVerdicts[$_] = @{ verdict = $script:gatePassVerdict } }
         $revoked | Revoke-StepVerdict
         @($script:gateVerdicts.Keys) | Should -Be @($kept)
         Should -Invoke Write-GateStateFile -Times 1 -Exactly

@@ -80,7 +80,7 @@ Describe 'Get-LiteralDisposition' {
         (Get-Disposition (Get-Quoted (Get-LowercaseToken)) -RelPath $script:katRel)[1] | Should -Be $script:needsTriageDisposition
     }
     It 'must-fire: an empty string literal goes to triage' {
-        (Get-Disposition (Get-Quoted ([string]::Empty)))[0] | Should -Be $script:emptyStringCategory
+        (Get-Disposition (Get-Quoted $null))[0] | Should -Be $script:emptyStringCategory
     }
 }
 
@@ -210,7 +210,7 @@ Describe 'Invoke-TestDataFileScan sweeps TypeScript in the unit and e2e areas on
     It 'control: the same line in a test helper outside the tiers is outside the TypeScript sweep' {
         Get-AreaRow -Area $script:scanOtherTestArea | Should -HaveCount 0
     }
-    It 'control: the same line in production code is no test data' {
+    It 'control: the same TypeScript line in production code is no test data' {
         Get-AreaRow -Area $script:scanProductionArea | Should -HaveCount 0
     }
 }
@@ -291,7 +291,7 @@ def {0}{1}(monkeypatch):
     assert {0}.{1} == '{2}'
 '@ -f $script:pyModule, $script:pyConstant, $script:pyValue)) | Should -HaveCount 0
     }
-    It 'control: the same line in production code is no test data' {
+    It 'control: the same Python line in production code is no test data' {
         Get-PyRow -Lines @($script:pyTest, $script:pyAssert) -Area $script:scanProductionArea | Should -HaveCount 0
     }
 }

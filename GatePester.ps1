@@ -206,5 +206,5 @@ function Get-GatePesterSplitLine($Record, [TimeSpan]$Wall) {
 }
 
 function Show-GatePesterResult($Result) {
-    foreach ($line in @($Result.Lines)) { Write-Host $line }
+    foreach ($line in @($Result.Lines)) { Show-GateConsoleLine -Text $line }
 }

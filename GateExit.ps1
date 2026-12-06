@@ -6,5 +6,5 @@ function Assert-StepExit([string]$name) {
     Use-GateModule $script:gateExitModule
     if ($null -eq $global:LASTEXITCODE) { Stop-GateRun $name $script:commandNeverRan }
     if ($global:LASTEXITCODE -ne 0) { Stop-GateRun $name ($script:commandExited -f $global:LASTEXITCODE) }
-    Write-Row $name $script:gatePassVerdict ''
+    Write-Row $name $script:gatePassVerdict $null
 }

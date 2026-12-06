@@ -8,8 +8,8 @@ files as data, through this document, never through the library's code.
 One folder per account, `Get-GateStateRoot` (`GateSlot.ps1`):
 
 1. `GATE_STATE_ROOT`, when it is set and not blank, in the process environment and else the User environment;
-2. else `crgolden-gates` under `%LOCALAPPDATA%\Temp`;
-3. else `crgolden-gates` under the process's temp folder.
+2. else `gate-state` under `%LOCALAPPDATA%\Temp`;
+3. else `gate-state` under the process's temp folder.
 
 It is never `%TEMP%`: a Remote Desktop logon's `%TEMP%` can be a numbered subfolder (`Temp\2`) while a scheduled
 task's is `Temp`, and the slot must be one per account. The root sits in the temp tree on purpose: every file in it is
@@ -20,7 +20,7 @@ fresh start. A path is long-path normalized once, where the root is read.
 
 | Path under the root | Writer | Content |
 |---|---|---|
-| `gate-slot.lock` | the gate holding the slot | empty; opened with no sharing for the gate's life, so it is held exactly while the holder lives and a crash frees it |
+| `gate-slot.lock` | the gate holding the slot | empty; its holder opens it sharing read, write and delete and locks byte 0 for the gate's life, so it is held exactly while the holder lives and a crash frees it. A reader tests it by reading byte 0, which is refused while it is held (a lock violation), never by opening it |
 | `gate-slot.json` | the slot's holder | `owner`, `token`, `pid`, `processStartedAt` and `acquiredAt` (ISO 8601 UTC); a claim beside the lock, never the lock itself, naming its holder only while that pid runs with that start time |
 | `mutation-slot.lock`, `mutation-slot.json` | a mutation step | the same pair, for the one mutation run an account runs at a time |
 | `probe-<session>.lock`, `probe-<session>.json` | a probe | the same pair, so one owner's probes run in turn |
@@ -32,7 +32,14 @@ fresh start. A path is long-path normalized once, where the root is read.
 | `script-analyzer\<digest>.json` | `Invoke-GateScriptAnalyzer.ps1` | its report cache, keyed by the first 16 hex digits of the SHA-256 of the checkout's lowercased full path |
 | `s\<name>\` | `Get-GateScratchPath` (`GateScratch.ps1`): the tree id's index copy, the comment catalog's output, a lint's plant | a scratch file or folder, removed by its writer when it is done |
 
-A lock is the only liveness signal. A `.json` beside it says who took it, and is read only while its lock is held.
+A lock is the only liveness signal. A `.json` beside it says who took it, and is read only while its lock is held. A
+gate takes the slot without waiting and is refused while it is held; a slot-free step's mutation slot, the gate slot's
+return after it, and a probe lock wait for the holder's release, which the operating system signals when the holder
+closes the file or ends.
+
+The two `records\` files are written whole to a staging file beside them, which then replaces the record. A reader
+opens a record sharing read, write and delete (on Windows, `FILE_SHARE_DELETE` with the others), so the replace
+never waits on it; a reader that opens one without delete sharing makes the replace fail, and the gate with it.
 
 ## The landing record
 

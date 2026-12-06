@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
@@ -22,10 +25,12 @@ BeforeAll {
     Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
+    Mock Read-GateSharedText { throw [InvalidOperationException]::new() }
     Mock Read-GateDataFile { throw [InvalidOperationException]::new() }
     Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
+    Mock Move-GateFileOver { throw [InvalidOperationException]::new() }
     Mock Remove-GateFile { throw [InvalidOperationException]::new() }
     Mock Test-GatePath { throw [InvalidOperationException]::new() }
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
@@ -63,7 +68,7 @@ Describe 'Get-GateSupersedingLanding' {
         Mock Test-LandingHoldsCheckout { $true }
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:gateLandingFile }
         Mock Test-GateFile { $false }
-        Mock Read-GateFileText { $script:landingText } -ParameterFilter { $Path -eq $script:gateLandingFile }
+        Mock Read-GateSharedText { $script:landingText } -ParameterFilter { $Path -eq $script:gateLandingFile }
     }
     It 'must-supersede: a landing written after this gate started' {
         Initialize-LandingText
@@ -204,7 +209,7 @@ Describe 'ConvertTo-GateLandingRecord' {
         $script:gateStartedAtMs = $script:landedAt.ToUnixTimeMilliseconds() - 1
         Mock Test-LandingHoldsCheckout { $true }
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:gateLandingFile }
-        Mock Read-GateFileText { $json } -ParameterFilter { $Path -eq $script:gateLandingFile }
+        Mock Read-GateSharedText { $json } -ParameterFilter { $Path -eq $script:gateLandingFile }
         (Get-GateSupersedingLanding).head | Should -Be $script:head
     }
     It 'must-write: every field a reader of the record takes, the proof nested and the steps an empty list' {
@@ -302,7 +307,7 @@ Describe 'Read-GateRecordAt' {
         $script:recordPath = Get-Folder
         $script:stamp = [DateTime]::UtcNow.AddMinutes(-(Get-GeneratedNumber)).ToString($script:gateMomentFormat)
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:recordPath }
-        Mock Read-GateFileText { ConvertTo-FixtureJson @{ verdict = $script:gatePassedVerdict; completedAt = $script:stamp } } -ParameterFilter { $Path -eq $script:recordPath }
+        Mock Read-GateSharedText { ConvertTo-FixtureJson @{ verdict = $script:gatePassedVerdict; completedAt = $script:stamp } } -ParameterFilter { $Path -eq $script:recordPath }
     }
     It 'must-keep: a recorded time as the exact text the record holds' {
         (Read-GateRecordAt -Path $script:recordPath).completedAt | Should -BeExactly $script:stamp
@@ -414,24 +419,14 @@ Describe 'Invoke-GateLanding' {
 
 Describe 'Write-GateLandingRecord' {
     BeforeEach {
-        $script:path = Get-Folder
-        $script:staging = $script:gateStagingFormat -f $script:path, $PID
+        $script:path = Join-Path (Get-Folder) (Get-Word)
         $script:json = Get-Word
         Mock New-GateDirectory { }
-        Mock Write-GateFileText { }
-        Mock Move-GateFile { }
-        Mock Remove-GateFile { }
+        Mock Write-GateStagedFile { }
     }
-    It 'must-stage: a staged file beside the record, then moved over the record' {
+    It 'must-write: the record through a staged file, in a folder made for it' {
         Write-GateLandingRecord -Path $script:path -Json $script:json
-        Should -Invoke Write-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Text -eq $script:json }
-        Should -Invoke Move-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging -and $Destination -eq $script:path }
-        Should -Invoke Remove-GateFile -Times 0
-    }
-    It 'must-remove: the staged file when the move fails, and still fail' {
-        $message = Get-Word
-        Mock Move-GateFile { throw $message }
-        { Write-GateLandingRecord -Path $script:path -Json $script:json } | Should -Throw -ExpectedMessage (Get-Escaped $message)
-        Should -Invoke Remove-GateFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:staging }
+        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq (Split-Path -Parent $script:path) }
+        Should -Invoke Write-GateStagedFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:path -and $Text -eq $script:json }
     }
 }

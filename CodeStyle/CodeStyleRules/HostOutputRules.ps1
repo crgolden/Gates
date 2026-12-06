@@ -1,5 +1,4 @@
 $script:hostOutputRule = 30
-$script:hostOutputExtensions = @('.ps1', '.psm1')
 $script:hostOutCommands = @('Out-Host', 'oh')
 $script:consoleTypes = @('Console', 'System.Console')
 $script:hostVariableName = 'Host'

@@ -17,7 +17,7 @@ function Get-GateShortHead([string]$Head) {
 }
 function Read-GateRecordAt([string]$Path) {
     if (-not (Test-GateFile -Path $Path)) { return $null }
-    try { $record = Read-GateFileText -Path $Path | ConvertFrom-Json -AsHashtable -DateKind String } catch { return $null }
+    try { $record = Read-GateSharedText -Path $Path | ConvertFrom-Json -AsHashtable -DateKind String } catch { return $null }
     if ($record -is [Collections.IDictionary]) { return $record }
     return $null
 }
@@ -83,14 +83,7 @@ function Get-GateLandingRefusal([string]$RepoPath, [string]$Head, [string]$Origi
 
 function Write-GateLandingRecord([string]$Path, [string]$Json) {
     New-GateDirectory -Path (Split-Path -Parent $Path)
-    $staging = $script:gateStagingFormat -f $Path, $PID
-    Write-GateFileText -Path $staging -Text $Json
-    try {
-        Move-GateFile -Path $staging -Destination $Path
-    } catch {
-        Remove-GateFile -Path $staging -ErrorAction SilentlyContinue
-        throw
-    }
+    Write-GateStagedFile -Path $Path -Text $Json
 }
 
 function Invoke-GateLanding([string]$RepoPath, [DateTimeOffset]$Now) {
@@ -123,7 +116,7 @@ function Test-GateRecordIsLanding {
 function Get-GateSupersedingLanding {
     if (-not $script:gateLandingFile -or -not $script:gateStartedAtMs -or -not (Test-GateFile -Path $script:gateLandingFile)) { return $null }
     try {
-        $record = Read-GateFileText -Path $script:gateLandingFile | ConvertFrom-Json -AsHashtable
+        $record = Read-GateSharedText -Path $script:gateLandingFile | ConvertFrom-Json -AsHashtable
     } catch {
         return $null
     }

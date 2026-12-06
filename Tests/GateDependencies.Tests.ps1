@@ -47,20 +47,3 @@ Describe 'Install-GateDependency' {
         Should -Invoke Read-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $path }
     }
 }
-
-Describe 'Test-ManifestUsesPowerShellModule' {
-    BeforeEach {
-        $script:step = @{ Name = Get-LowercaseToken; Run = @(Get-LowercaseToken) }
-    }
-    It 'must-find: a manifest with a Pester step uses the pinned modules' {
-        Test-ManifestUsesPowerShellModule -Manifest @{ Steps = @(@{ Name = Get-LowercaseToken; Pester = @{ Paths = @(Get-LowercaseToken) } }) } | Should -BeTrue
-    }
-    It 'must-find: a manifest whose probe runs a folder with Pester uses the pinned modules' {
-        $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-LowercaseToken; Roots = @{ (Get-LowercaseToken) = $script:pesterProbeKind } } }
-        Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeTrue
-    }
-    It 'control: a manifest with neither uses none' {
-        $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-LowercaseToken; Roots = @{ (Get-LowercaseToken) = Get-LowercaseToken } } }
-        Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeFalse
-    }
-}

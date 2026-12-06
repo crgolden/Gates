@@ -81,7 +81,7 @@ Describe 'Get-RepoSettingsData' {
     It 'control: another repo reads its own settings' {
         $cache = @{}
         $entries = @((Get-Entry -Repo $script:repo -Name (Get-ScriptName)), (Get-Entry -Repo (Get-UppercaseToken) -Name (Get-ScriptName)))
-        foreach ($entry in $entries) { $null = Read-Setting -Cache $cache -Entry $entry -Exists { $true } }
+        $entries | ForEach-Object { $null = Read-Setting -Cache $cache -Entry $_ -Exists { $true } }
         $script:reads | Should -Be $entries.Count
     }
 }

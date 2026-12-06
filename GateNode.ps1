@@ -35,7 +35,7 @@ function Get-NodePackagePath([string]$Name) {
 
 function Get-NodeInstallDrift([string]$packageRoot) {
     $wanted = (Read-GateFileText -Path (Join-Path $packageRoot $script:nodeLockFile) | ConvertFrom-Json -AsHashtable)[$script:nodeLockPackages]
-    $prefix = Get-NodePackagePath ''
+    $prefix = $script:nodeModulesFolder + $script:nodePathSeparator
     $drift = @($wanted.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object |
             ForEach-Object { Get-LockedPackageDrift -packageRoot $packageRoot -Path $_ -entry $wanted[$_] })
     $drift += @(Get-InstalledTopLevelPackage -packageRoot $packageRoot | Where-Object { -not $wanted.ContainsKey($_) } | Sort-Object |

@@ -7,6 +7,8 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     Mock Get-GateChildName { throw [InvalidOperationException]::new() }
     Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Lock-GateFile { throw [InvalidOperationException]::new() }
+    Mock Wait-GateFileLock { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     Mock Test-GatePath { throw [InvalidOperationException]::new() }

@@ -3,13 +3,14 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePaths.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     $script:library = Split-Path -Parent $PSScriptRoot
-    $script:modules = @((Get-Command Publish-GateLine, Get-GateSettingsPath, Read-GateFileText, Invoke-GateCommand, Use-GateVariable, Enter-GateSlotForGate).ScriptBlock.File) -join [IO.Path]::PathSeparator
+    $script:modules = @((Get-Command Exit-GateFailure, Publish-GateLine, Get-GateSettingsPath, Read-GateFileText, Invoke-GateCommand, Use-GateVariable, Enter-GateSlotForGate).ScriptBlock.File) -join [IO.Path]::PathSeparator
     $script:child = Join-Path $TestDrive ((Get-LowercaseToken) + [IO.Path]::GetExtension($PSCommandPath))
     Set-Content -LiteralPath $script:child -Encoding utf8 -Value @'
 param([string]$Modules, [string]$Repo)
@@ -26,7 +27,7 @@ Exit-GateSlot -Slot $slot
         }
     }
     function Invoke-ContendedChild([string]$Holder) {
-        $held = Use-GateVariable -Environment $script:environment -Body { Enter-GateSlot -Owner $Holder -TimeoutMinutes 0 }
+        $held = Use-GateVariable -Environment $script:environment -Body { Enter-GateSlot -Owner $Holder }
         try { Invoke-SlotChild -Repo (Get-UppercaseToken) }
         finally { Use-GateVariable -Environment $script:environment -Body { Exit-GateSlot -Slot $held } }
     }
@@ -36,7 +37,7 @@ Describe 'The gate slot across processes' {
     BeforeEach {
         $script:environment = @{
             GATE_STATE_ROOT             = (Join-Path $TestDrive (Get-LowercaseToken))
-            CRGOLDEN_GATE_SLOT_TOKEN    = $null
+            GATE_SLOT_TOKEN             = $null
             GATE_OWNER_VARIABLE         = $null
             GATE_OWNER_PROCESS_VARIABLE = $null
             GATE_RUN_KIND               = $null

@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')
+. (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
 . (Join-Path $PSScriptRoot 'GateProcessIO.ps1')

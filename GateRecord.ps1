@@ -8,14 +8,12 @@ $script:gateRunRows = [Collections.Generic.List[object]]::new()
 $script:gateCurrentStep = $null
 $script:gateCurrentStepStartedAt = $null
 $script:gateSlotReleased = $false
-$script:gateStateWriteAttempts = 20
-$script:gateStateWriteRetryMilliseconds = 100
 $script:gateLandingFile = $null
 $script:gateTree = $null
 $script:gateVerdictsLeaf = '{0}.{1}.json'
 $script:gateRecordLeaf = '{0}.{1}.last.json'
 $script:gateStagingFormat = '{0}.{1}.tmp'
-$script:gateWriteFailed = 'GATE: FAILED (could not write {0} after {1} attempts: {2})'
+$script:gateWriteFailed = 'GATE: FAILED (could not write {0}: {1})'
 $script:gateTriageStateFolder = 'gates'
 $script:gateTreeScratchPrefix = 'gate-tree-'
 $script:gitIndexName = 'index'
@@ -143,25 +141,28 @@ function Get-MainWorktreeVerdictTable([string]$repo, [string]$repoPath, [string]
     $file = Get-MainWorktreeStatePath -repoPath $repoPath -directory $directory -leaf $leaf
     if (-not $file -or [string]::Equals([IO.Path]::GetFullPath($file), [IO.Path]::GetFullPath((Join-Path $directory $leaf)), [StringComparison]::OrdinalIgnoreCase)) { return @{} }
     if (-not (Test-GateFile -Path $file)) { return @{} }
-    $loaded = Read-GateFileText -Path $file | ConvertFrom-Json -AsHashtable
+    $loaded = Read-GateSharedText -Path $file | ConvertFrom-Json -AsHashtable
     if ($loaded) { return $loaded }
     return @{}
 }
 
+function Write-GateStagedFile([string]$Path, [string]$Text) {
+    $staging = $script:gateStagingFormat -f $Path, $PID
+    Write-GateFileText -Path $staging -Text $Text
+    try {
+        if (Test-GateFile -Path $Path) { Move-GateFileOver -Path $staging -Destination $Path }
+        else { Move-GateFile -Path $staging -Destination $Path }
+    }
+    catch {
+        Remove-GateFile -Path $staging -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
 function Write-GateStateFile([string]$path, [string]$json) {
-    $staging = $script:gateStagingFormat -f $path, $PID
-    Write-GateFileText -Path $staging -Text $json
-    for ($attempt = 1; ; $attempt++) {
-        try {
-            Move-GateFile -Path $staging -Destination $path
-            return
-        } catch [IO.IOException], [UnauthorizedAccessException] {
-            if ($attempt -ge $script:gateStateWriteAttempts) {
-                Remove-GateFile -Path $staging -ErrorAction SilentlyContinue
-                Exit-GateFailure -Text ($script:gateWriteFailed -f $path, $attempt, $_.Exception.Message)
-            }
-            [Threading.Thread]::Sleep($script:gateStateWriteRetryMilliseconds)
-        }
+    try { Write-GateStagedFile -Path $path -Text $json }
+    catch [IO.IOException], [UnauthorizedAccessException] {
+        Exit-GateFailure -Text ($script:gateWriteFailed -f $path, $_.Exception.Message)
     }
 }
 
@@ -275,7 +276,7 @@ function Initialize-ProbeState([string]$repo, [string]$repoPath, [string]$direct
 function Read-PreviousGateRun {
     if (-not (Test-GateFile -Path $script:gateRecordFile)) { return }
     try {
-        $previous = Read-GateFileText -Path $script:gateRecordFile | ConvertFrom-Json -AsHashtable
+        $previous = Read-GateSharedText -Path $script:gateRecordFile | ConvertFrom-Json -AsHashtable
         $script:gatePreviousManifest = $previous['manifest']
         $script:gatePreviousToolHashes = $previous['tools']
     } catch { $script:gatePreviousManifest = $null; $script:gatePreviousToolHashes = $null }
@@ -283,7 +284,7 @@ function Read-PreviousGateRun {
 
 function Import-GateVerdictState([string]$repo, [string]$repoPath, [string]$directory) {
     if (Test-GatePath -Path $script:gateVerdictsFile) {
-        $loaded = Read-GateFileText -Path $script:gateVerdictsFile | ConvertFrom-Json -AsHashtable
+        $loaded = Read-GateSharedText -Path $script:gateVerdictsFile | ConvertFrom-Json -AsHashtable
         if ($loaded) { $script:gateVerdicts = $loaded }
     }
     $operator = [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))

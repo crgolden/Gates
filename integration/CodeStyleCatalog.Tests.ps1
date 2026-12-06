@@ -44,7 +44,7 @@ $(Get-UppercaseToken) = $(Get-LowercaseToken).$(Get-UppercaseToken)
 
     $script:csv = Get-OutputPath
     $script:run = Invoke-Catalog @{ WorkspaceRoot = $script:workspace; OutputPath = $script:csv; FleetManifest = $script:manifest }
-    $script:rows = @(Import-Csv -LiteralPath $script:csv)
+    $script:rows = @(if (Test-Path -LiteralPath $script:csv) { Import-Csv -LiteralPath $script:csv })
 
     $script:checkout = Join-Path (Join-Path $TestDrive (Get-LowercaseToken)) (Get-LowercaseToken)
     Write-Fixture (Join-Path $script:checkout (Get-ScriptName)) @"
@@ -55,14 +55,14 @@ if (`$env:USERNAME -eq '$(Get-UppercaseToken)') { }
 "@
     $script:named = Get-UppercaseToken
     $script:namedCsv = Get-OutputPath
-    Invoke-Catalog @{ RepoPath = $script:checkout; Repo = $script:named; Rule = $script:machineBranchRule; OutputPath = $script:namedCsv } | Out-Null
+    $script:namedRun = Invoke-Catalog @{ RepoPath = $script:checkout; Repo = $script:named; Rule = $script:machineBranchRule; OutputPath = $script:namedCsv }
     $script:unnamedCsv = Get-OutputPath
-    Invoke-Catalog @{ RepoPath = $script:checkout; Rule = $script:machineBranchRule; OutputPath = $script:unnamedCsv } | Out-Null
+    $script:unnamedRun = Invoke-Catalog @{ RepoPath = $script:checkout; Rule = $script:machineBranchRule; OutputPath = $script:unnamedCsv }
 }
 
 Describe 'Get-CodeStyleCatalog.ps1 over a workspace' {
     It 'must-run: the catalog over a workspace exits 0' {
-        $script:run.Code | Should -Be 0
+        $script:run.Code | Should -Be 0 -Because ($script:run.Lines -join [Environment]::NewLine)
     }
     It 'must-write: a finding reaches the CSV under its repo, file, line and rule' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:script
@@ -78,10 +78,10 @@ Describe 'Get-CodeStyleCatalog.ps1 over a workspace' {
 
 Describe 'Get-CodeStyleCatalog.ps1 -RepoPath, a checkout under another folder name' {
     It 'must-name: rows under the -Repo name a checkout is given' {
-        @(Import-Csv -LiteralPath $script:namedCsv).Repo | Should -Be @($script:named)
+        @(Import-Csv -LiteralPath $script:namedCsv).Repo | Should -Be @($script:named) -Because ($script:namedRun.Lines -join [Environment]::NewLine)
     }
     It 'must-name: rows under the folder name when no -Repo is given' {
-        @(Import-Csv -LiteralPath $script:unnamedCsv).Repo | Should -Be @((Split-Path -Leaf $script:checkout))
+        @(Import-Csv -LiteralPath $script:unnamedCsv).Repo | Should -Be @((Split-Path -Leaf $script:checkout)) -Because ($script:unnamedRun.Lines -join [Environment]::NewLine)
     }
     It 'control: a sibling folder beside the checkout is not read' {
         @(Import-Csv -LiteralPath $script:unnamedCsv) | Should -HaveCount 1

@@ -11,7 +11,8 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | Module | Concern |
   |---|---|
   | `GatePaths.ps1` | the library's own data files and the two catalog scripts |
-  | `GateOutput.ps1` | `Publish-GateRow`, `Publish-GateLine` |
+  | `GateOutput.ps1` | the gate table row (`GateRow`) and the failure that ends a run (`Exit-GateFailure`) |
+  | `GateConsoleIO.ps1` | the console adapter: a gate row or line published on the information stream (`Publish-GateRow`, `Publish-GateLine`) and a line for the person running a catalog (`Show-GateConsoleLine`); code writes the console only through it (CODE-STYLE.md rule 13) |
   | `GateSlot.ps1` | the state root, the slot, the queue, the probe lock |
   | `GateScratch.ps1` | scratch paths under the state root (the tree id's index copy, a lint's plant), and a teardown that fails when the tree removal leaves anything |
   | `GateFileIO.ps1` | the filesystem adapter: each function one call that decides nothing ([CODE-STYLE.md](CODE-STYLE.md) rule 24), the tree removal (`Remove-GateTree`, which unlinks read-only and open files) included |
@@ -204,7 +205,11 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 
 ## The slot and the queue
 
-- **One gate runs per account at a time.** The holder owns `gate-slot.lock` for its life, so a crash frees it.
+- **One gate runs per account at a time.** The holder locks byte 0 of `gate-slot.lock` for its life (`Lock-GateFile`),
+  so a crash frees it, and opens the file sharing read, write and delete, so a reader that opens it to test the lock
+  never blocks a take. A gate takes the slot without waiting; a wait (`Wait-GateFileLock`) blocks until the
+  operating system signals the holder's release, never polls. A holder that opened the file with no sharing reads as
+  held, and cannot be waited on.
 - **A gate's owner** is the value of the variable `GATE_OWNER_VARIABLE` names (`Get-GateOwner`), and the owner's
   process the value of the one `GATE_OWNER_PROCESS_VARIABLE` names (`Get-GateOwnerProcessId`). The caller that
   launches gates sets both, so the library knows no program that runs it.
@@ -220,6 +225,9 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   (`Complete-GateHandover`).
 - **A slot-free step's take-back** (`Invoke-SlotFreeStep`) calls `Enter-GateSlot` directly, so the queue never
   refuses it: it waits for whichever gate took the slot meanwhile.
+- **A gate record is replaced whole** (`Write-GateStagedFile`): written to a staging file, which then replaces the
+  record (`Move-GateFileOver`) or takes its name. A record is read sharing delete (`Read-GateSharedText`), so the
+  replace never waits on a reader, and a write that fails stops the gate at once.
 
 ## Testing the library
 

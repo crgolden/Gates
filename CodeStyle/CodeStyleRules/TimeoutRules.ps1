@@ -36,7 +36,7 @@ function Join-TimeoutAlternative([string[]]$Words) {
 }
 
 $script:timeoutWord = [regex]::Escape($script:timeoutKey)
-$script:configKeyPattern = '\b' + (Join-TimeoutAlternative $script:configTimeoutKeys) + '\s*:'
+$script:configTimeoutKeyPattern = '\b' + (Join-TimeoutAlternative $script:configTimeoutKeys) + '\s*:'
 $script:expectTimeoutPattern = '\b' + [regex]::Escape($script:expectKey) + '\s*:\s*\{[^}]*\b' + $script:timeoutWord + '\s*:'
 $script:defaultSetterPattern = '\b' + (Join-TimeoutAlternative $script:defaultTimeoutSetters) + '\s*\('
 $script:csharpSleepPattern = '\b' + (Join-TimeoutAlternative $script:csharpSleepCalls) + '\s*\('
@@ -55,23 +55,70 @@ $script:promiseSleepPattern = '\b' + [regex]::Escape($script:newKeyword) + '\s+'
 $script:numberParameterPattern = '\b\w*' + $script:timeoutWord + '\w*\s*\??\s*:\s*' + [regex]::Escape($script:numberType) + '\b'
 $script:perCallKeyPattern = '(?<![\w.])' + (Join-TimeoutAlternative $script:perCallTimeoutKeys) + '\s*:(?!:)'
 
+$script:pythonSleepCalls = @('time.sleep', 'asyncio.sleep', 'trio.sleep')
+$script:pythonTimeoutMarker = 'pytest.mark.timeout'
+$script:powerShellSleepCommands = @('Start-Sleep', 'sleep')
+$script:powerShellThreadSleep = 'Threading.Thread]::Sleep'
+$script:powerShellTimeoutParameters = @('Timeout', 'TimeoutSec', 'TimeoutSeconds', 'OperationTimeoutSec')
+$script:waitForExitCall = 'WaitForExit'
+$script:shellSleepCommand = 'sleep'
+$script:shellTimeoutCommand = 'timeout'
+$script:shellTimeoutOptions = @('--max-time', '--connect-timeout', '--timeout')
+$script:shellCommandStarts = @('then', 'do', 'else')
+$script:shellReadCommand = 'read'
+$script:shellReadTimeoutOption = '-t'
+$script:yamlRunKey = 'run:'
+$script:sqlSleepCalls = @('pg_sleep', 'pg_sleep_for', 'pg_sleep_until')
+$script:sqlWaitWords = @('WAITFOR', 'DELAY')
+$script:sqlSetWord = 'SET'
+$script:sqlLocalWord = 'LOCAL'
+$script:sqlLineCommentMark = '--'
+$script:sqlTimeoutSettings = @('statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout')
+$script:timeoutFileExtensions = @($script:pythonModuleExtension, $script:shellExtension, $script:sqlExtension, $script:yamlExtension, $script:yamlLongExtension) + $script:powerShellExtensions
+
+$script:commandStartPattern = '(?:^\s*|[;&|]\s*|\b' + (Join-TimeoutAlternative $script:shellCommandStarts) + '\s+)'
+$script:shellSleepCall = [regex]::Escape($script:shellSleepCommand) + '\s+[\d$"'']'
+$script:powerShellSleepCall = (Join-TimeoutAlternative $script:powerShellSleepCommands) + '\b(?!-|\s*=)'
+$script:pythonSleepPattern = '\b' + (Join-TimeoutAlternative $script:pythonSleepCalls) + '\b'
+$script:pythonTimeoutPattern = '\b' + [regex]::Escape($script:pythonTimeoutMarker) + '\b'
+$script:pythonTimeoutArgumentPattern = '(?<![\w.])' + $script:timeoutWord + '\s*=(?!=)'
+$script:powerShellSleepPattern = '(?:^\s*|[;{(|=]\s*)' + $script:powerShellSleepCall + '|' + [regex]::Escape($script:powerShellThreadSleep) + '\s*\('
+$script:powerShellTimeoutPattern = '\s-' + (Join-TimeoutAlternative $script:powerShellTimeoutParameters) + '\b|\.' + [regex]::Escape($script:waitForExitCall) + '\s*\(\s*[^)\s]'
+$script:shellSleepPattern = $script:commandStartPattern + $script:shellSleepCall
+$script:shellTimeoutPattern = $script:commandStartPattern + [regex]::Escape($script:shellTimeoutCommand) + '\s+\d|\s' + (Join-TimeoutAlternative $script:shellTimeoutOptions) + '\b|' + $script:commandStartPattern + [regex]::Escape($script:shellReadCommand) + '\b.*\s' + [regex]::Escape($script:shellReadTimeoutOption) + '\s'
+$script:yamlSleepPattern = '(?:^\s*(?:-\s+)?(?:' + [regex]::Escape($script:yamlRunKey) + '\s*)?|[;&|]\s*|\b' + (Join-TimeoutAlternative $script:shellCommandStarts) + '\s+)' + '(?:' + $script:shellSleepCall + '|(?i:' + $script:powerShellSleepCall + '))'
+$script:sqlSleepPattern = '\b' + (Join-TimeoutAlternative $script:sqlSleepCalls) + '\s*\(|\b' + ((@($script:sqlWaitWords | ForEach-Object { [regex]::Escape($_) })) -join '\s+') + '\b'
+$script:sqlTimeoutPattern = '\b' + [regex]::Escape($script:sqlSetWord) + '\s+(?:' + [regex]::Escape($script:sqlLocalWord) + '\s+)?' + (Join-TimeoutAlternative $script:sqlTimeoutSettings) + '\b'
+
 function ConvertTo-TimeoutFinding([string]$Category, [string]$Disposition) {
     [pscustomobject]@{ Category = $Category; Disposition = $Disposition }
 }
 
+function Get-SleepFinding {
+    ConvertTo-TimeoutFinding -Category $script:wallClockSleepCategory -Disposition $script:awaitConditionDisposition
+}
+
+function Get-ProductionTimeoutFinding([string]$code, [bool]$IsCSharp) {
+    if ($IsCSharp) {
+        if ($code -match $script:csharpSleepPattern -or ($code -match $script:taskDelayPattern -and $code -notmatch $script:timeProviderPattern)) { return Get-SleepFinding }
+        return
+    }
+    if ($code -match $script:waitForTimeoutPattern -or $code -match $script:promiseSleepPattern) { return Get-SleepFinding }
+}
+
 function Get-TimeoutFinding([string]$Area, [string]$Raw, [string]$Extension) {
-    if ($Area -eq $script:scanProductionArea) { return }
     $isCSharp = $Extension -eq $script:csharpSourceExtension
     $code = if ($isCSharp) { ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Raw) }
             else { ConvertTo-TsLiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Raw) }
     if ([string]::IsNullOrWhiteSpace($code)) { return }
+    if ($Area -eq $script:scanProductionArea) { return Get-ProductionTimeoutFinding -code $code -IsCSharp $isCSharp }
     if ($Area -eq $script:scanConfigArea) { return Get-ConfigTimeoutFinding -code $code }
     if ($isCSharp) { return Get-CSharpTimeoutFinding -code $code }
     Get-TypeScriptTimeoutFinding -code $code
 }
 
 function Get-ConfigTimeoutFinding([string]$code) {
-    if ($code -match $script:configKeyPattern -or $code -match $script:expectTimeoutPattern) {
+    if ($code -match $script:configTimeoutKeyPattern -or $code -match $script:expectTimeoutPattern) {
         ConvertTo-TimeoutFinding -Category $script:raisedDefaultCategory -Disposition $script:removeTimeoutDisposition
     }
 }
@@ -103,5 +150,55 @@ function Get-TypeScriptTimeoutFinding([string]$code) {
     if ($code -match $script:numberParameterPattern) { return ConvertTo-TimeoutFinding -Category $script:timeoutParameterCategory -Disposition $script:removeTimeoutDisposition }
     if ($code -match $script:perCallKeyPattern) {
         return ConvertTo-TimeoutFinding -Category $script:perCallTimeoutCategory -Disposition $script:removeTimeoutDisposition
+    }
+}
+
+function Get-TimeoutCodeLine([string]$Line, [string]$Extension) {
+    $mark = if ($Extension -eq $script:sqlExtension) { $script:sqlLineCommentMark } else { $script:hashCommentMark }
+    ConvertTo-QuoteBlankedCodeLine -Line $Line -CommentMark $mark
+}
+
+function ConvertTo-TimeoutFilePattern([string]$Sleep, [string]$Timeout, [Text.RegularExpressions.RegexOptions]$Options, [string]$Argument) {
+    [pscustomobject]@{ Sleep = $Sleep; Timeout = $Timeout; Options = $Options; Argument = $Argument }
+}
+
+function Get-TimeoutFilePattern([string]$Extension) {
+    $exact, $caseless = [Text.RegularExpressions.RegexOptions]::None, [Text.RegularExpressions.RegexOptions]::IgnoreCase
+    if ($Extension -eq $script:pythonModuleExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:pythonSleepPattern -Timeout $script:pythonTimeoutPattern -Options $exact -Argument $script:pythonTimeoutArgumentPattern }
+    if ($script:powerShellExtensions -contains $Extension) { return ConvertTo-TimeoutFilePattern -Sleep $script:powerShellSleepPattern -Timeout $script:powerShellTimeoutPattern -Options $caseless }
+    if ($Extension -eq $script:shellExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:shellSleepPattern -Timeout $script:shellTimeoutPattern -Options $exact }
+    if ($Extension -eq $script:sqlExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:sqlSleepPattern -Timeout $script:sqlTimeoutPattern -Options $caseless }
+    if ($Extension -eq $script:yamlExtension -or $Extension -eq $script:yamlLongExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:yamlSleepPattern -Timeout $null -Options $exact }
+}
+
+function Test-BracketedMatch([string]$Code, [string]$Pattern, [int]$Depth) {
+    foreach ($match in [regex]::Matches($Code, $Pattern)) {
+        if ($Depth + (Get-BracketBalance -Code $Code.Substring(0, $match.Index)) -gt 0) { return $true }
+    }
+    $false
+}
+
+function Test-PerCallTimeout($Patterns, [string]$Code, [int]$Depth) {
+    if ($Patterns.Timeout -and [regex]::IsMatch($Code, $Patterns.Timeout, $Patterns.Options)) { return $true }
+    [bool]$Patterns.Argument -and (Test-BracketedMatch -Code $Code -Pattern $Patterns.Argument -Depth $Depth)
+}
+
+function Get-TimeoutLineFinding($Patterns, [string]$Code, [bool]$JudgesTimeouts, [int]$Depth) {
+    if ([regex]::IsMatch($Code, $Patterns.Sleep, $Patterns.Options)) { return Get-SleepFinding }
+    if ($JudgesTimeouts -and (Test-PerCallTimeout -Patterns $Patterns -Code $Code -Depth $Depth)) {
+        ConvertTo-TimeoutFinding -Category $script:perCallTimeoutCategory -Disposition $script:removeTimeoutDisposition
+    }
+}
+
+function Get-TimeoutFileFinding([string[]]$Lines, [string]$Extension, [string]$Area) {
+    $patterns = Get-TimeoutFilePattern -Extension $Extension
+    if (-not $patterns) { return }
+    $judgesTimeouts = $Area -ne $script:scanProductionArea
+    $depth = 0
+    foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
+        $code = Get-TimeoutCodeLine -Line $Lines[$i] -Extension $Extension
+        $finding = Get-TimeoutLineFinding -Patterns $patterns -Code $code -JudgesTimeouts $judgesTimeouts -Depth $depth
+        $depth = [Math]::Max(0, $depth + (Get-BracketBalance -Code $code))
+        if ($finding) { [pscustomobject]@{ Line = $i + 1; Raw = $Lines[$i].Trim(); Category = $finding.Category; Disposition = $finding.Disposition } }
     }
 }

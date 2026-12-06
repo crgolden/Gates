@@ -508,7 +508,7 @@ LEVELS = (
 LEVELS = (
 '@), (@'
     "{0}",
-'@ -f $script:said), ')', '', (@'
+'@ -f $script:said), ')', (Get-BlankLine), (@'
 def level(index):
 '@), (@'
     return LEVELS[index]
@@ -1224,7 +1224,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         // Act
 '@), (@'
         var counterName = Telemetry.Metrics.{0};
-'@ -f (Get-UppercaseToken)), '', (@'
+'@ -f (Get-UppercaseToken)), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal("{0}.{1}", counterName);
@@ -1236,7 +1236,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         // Act
 '@), (@'
         string[] claim = [Telemetry.Metrics.ModeratorClaimType, Telemetry.Metrics.ModeratorClaimValue];
-'@), '', (@'
+'@), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal(["{0}", "{1}"], claim);
@@ -1252,7 +1252,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
             "{0}",
 '@ -f (Get-Word)), (@'
             "{0}",
-'@ -f (Get-Word)), '        ];', '',
+'@ -f (Get-Word)), '        ];', (Get-BlankLine),
             (@'
         // Act
 '@), (@'
@@ -1261,7 +1261,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
             Telemetry.Metrics.GrantsRevokedCounterName,
 '@), (@'
             Telemetry.Metrics.ExceptionCounterName,
-'@), '        ];', '',
+'@), '        ];', (Get-BlankLine),
             (@'
         // Assert
 '@), (@'
@@ -1274,7 +1274,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         // Act
 '@), (@'
         int[] budget = [Telemetry.Metrics.RequestsPerMinute, Telemetry.Metrics.TokensPerMinute];
-'@), '', (@'
+'@), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal([{0}, {1}], budget);
@@ -1286,7 +1286,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         // Act
 '@), (@'
         var computedBudget = Seed().Count();
-'@), '', (@'
+'@), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal({0}, computedBudget);
@@ -1298,7 +1298,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         // Act
 '@), (@'
         var computedName = Telemetry.Metrics.Describe();
-'@), '', (@'
+'@), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal("{0}", computedName);
@@ -1332,11 +1332,11 @@ Describe 'Rule 11 over a literal pinned against a member' {
 '@ -f (Get-Word), (Get-Word))
         $lines = @((@'
         // Arrange
-'@), $flagged, '', (@'
+'@), $flagged, (Get-BlankLine), (@'
         // Act
 '@), (@'
         var actual = Seed().ToArray();
-'@), '', (@'
+'@), (Get-BlankLine), (@'
         // Assert
 '@), (@'
         Assert.Equal(expected, actual);
@@ -1503,7 +1503,7 @@ Describe 'Rule 11 over generator methods in a test file' {
     private static FixtureChurch NewDetailedChurchFixture(string city)
 '@), '    {', (@'
         return new FixtureChurch(city, city);
-'@), '    }', '', ($flagged = (@'
+'@), '    }', (Get-BlankLine), ($flagged = (@'
     private static int NewAttemptBudget()
 '@)), '    {', (@'
         return Random.Shared.Next(1, {0});
@@ -1659,7 +1659,7 @@ Describe 'Rule 11 over SQL text and assertion messages' {
             "{0} {2} {1} "
 '@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken)), (@'
             + "{3} {0} {2} {1}.";
-'@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken)), '', (@'
+'@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken)), (Get-BlankLine), (@'
         Assert.True(accepted, reason);
 '@)) | Should -BeNullOrEmpty
     }
@@ -2450,7 +2450,7 @@ setup('{4} {3} {2} {1} {0}', async ({{ page }}) => {{
 '@ -f (Get-Word), (Get-Word))
         $script:aliasLines = @((@'
 import {{ test as setup, expect }} from '@{1}/{0}';
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken)), '', $script:aliasTitle, $script:aliasData, '});')
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken)), (Get-BlankLine), $script:aliasTitle, $script:aliasData, '});')
         $script:aliasFound = (Get-TsRow -Lines $script:aliasLines -Rel (Join-Path -Path $script:repo -ChildPath $script:e2eFolder -AdditionalChildPath "$(Get-Word).$(Get-Word)$script:typeScriptExtension")).Line
     }
     It 'control: a test title under an imported test alias' {
@@ -2468,7 +2468,7 @@ const ruleTester = new RuleTester({{ languageOptions: {{ ecmaVersion: 2022, sour
 '@ -f (Get-LowercaseToken))
         $script:testerHead = @((@'
 import {{ RuleTester }} from '{0}';
-'@ -f (Get-LowercaseToken)), '', $script:testerOptions)
+'@ -f (Get-LowercaseToken)), (Get-BlankLine), $script:testerOptions)
         $script:testerCity = (@'
 const unrelatedCity = '{0}';
 '@ -f (Get-Word))
@@ -2484,7 +2484,7 @@ ruleTester.run('{2}-{0}-{1}', rule, {{
         $script:testerInvalid = (@'
   invalid: [{{ code: '{0}.{1}({2});', options: [{{ navigationMethods: ['{1}'] }}], errors: 1 }}],
 '@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken))
-        $script:testerLines = $script:testerHead + @($script:testerCity, $script:testerScaffold, '', $script:testerRun, $script:testerValid, $script:testerInvalid, '});')
+        $script:testerLines = $script:testerHead + @($script:testerCity, $script:testerScaffold, (Get-BlankLine), $script:testerRun, $script:testerValid, $script:testerInvalid, '});')
         $script:testerFound = (Get-TsRow -Lines $script:testerLines).Line
     }
     It 'control: RuleTester languageOptions enums' {
@@ -2735,7 +2735,7 @@ export const LookalikeConstants = {
   readyEvent: '{0}',
 '@ -f $script:said), (@'
 } as const;
-'@), '',
+'@), (Get-BlankLine),
             (@'
 export function readyEventFor(page: string): string {
 '@), (@'

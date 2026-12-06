@@ -1,6 +1,5 @@
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
-$script:powerShellTestDataExtensions = @($script:powerShellScriptExtension, $script:powerShellModuleExtension)
 $script:pesterTitleCommands = @('Describe', 'Context', 'It')
 $script:pesterBecauseParameter = 'Because'
 $script:pesterMockCommand = 'Mock'
@@ -86,14 +85,14 @@ function Get-PsExpandableText($Node) {
     if (Test-PsHereString $Node) {
         $first = $held.IndexOf("`n")
         $last = $held.LastIndexOf("`n")
-        if ($first -lt 0 -or $last -le $first) { return [string]::Empty }
+        if ($first -lt 0 -or $last -le $first) { return $null }
         return $held.Substring($first + 1, $last - $first - 1).TrimEnd("`r")
     }
     return $held.Substring(1, $held.Length - 2)
 }
 
 function Get-PsLiteralBody($Node) {
-    $body = if ($Node -is [Management.Automation.Language.ExpandableStringExpressionAst]) { Get-PsExpandableText $Node } else { [string]$Node.Value }
+    [string]$body = if ($Node -is [Management.Automation.Language.ExpandableStringExpressionAst]) { Get-PsExpandableText $Node } else { $Node.Value }
     if (Test-PsFormatTemplate $Node) {
         $body = $script:formatTemplateHole.Replace($body, $copyHole)
         $body = $script:formatTemplateBrace.Replace($body, { param($m) $m.Value.Substring(1) })

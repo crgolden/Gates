@@ -43,6 +43,25 @@ if ($rootOnlyGap.Count) {
     $problems.Add("the load check reports a harness that loads GateFileIO.ps1, GateProcessIO.ps1 and GateSlot.ps1 and calls only Get-GateStateRoot: $($rootOnlyGap -join '; ')")
 }
 
+$scopeFiles = [ordered]@{}
+foreach ($file in [IO.Directory]::GetFiles($Repo, '*.ps1', [IO.SearchOption]::AllDirectories)) {
+    $relative = [IO.Path]::GetRelativePath($Repo, $file)
+    if ($relative -notmatch '^\.') { $scopeFiles[$relative] = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null) }
+}
+foreach ($shared in @(Get-SharedScriptName -Parsed $scopeFiles)) {
+    $problems.Add("`$script:$($shared.Name) is assigned in more than one file one scope loads, so whichever loads last decides it for both: $($shared.Files -join ', ')")
+}
+$plantedScope = [ordered]@{
+    'planted-loader.ps1' = [Management.Automation.Language.Parser]::ParseInput(". (Join-Path `$PSScriptRoot 'planted-first.ps1')`n. (Join-Path `$PSScriptRoot 'planted-second.ps1')", [ref]$null, [ref]$null)
+    'planted-first.ps1'  = [Management.Automation.Language.Parser]::ParseInput('$script:plantedShared = 1', [ref]$null, [ref]$null)
+    'planted-second.ps1' = [Management.Automation.Language.Parser]::ParseInput('$script:PlantedShared = 2', [ref]$null, [ref]$null)
+    'planted-apart.ps1'  = [Management.Automation.Language.Parser]::ParseInput('$script:plantedShared = 3', [ref]$null, [ref]$null)
+}
+$plantedShared = @(Get-SharedScriptName -Parsed $plantedScope)
+if ($plantedShared.Count -ne 1 -or @($plantedShared[0].Files).Count -ne 2) {
+    $problems.Add('the shared-name check no longer reports exactly the two files one loader brings into its scope under two spellings of one $script: name')
+}
+
 Initialize-GateScratchRoot
 $library = Get-GateScratchPath -Name "gate-loads-lint-$PID"
 try {

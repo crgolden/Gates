@@ -53,6 +53,14 @@ Describe 'Get-TestSkipLine in PowerShell' {
     It '$(Get-LowercaseToken)' -Skip:(-not `$$(Get-LowercaseToken)) {
 "@ | Should -HaveCount 1
     }
+    It 'must-fire: a skip in a module file' {
+        Get-SkipRaw $script:powerShellModuleExtension @"
+        Set-ItResult -Skipped -Because "$(Get-LowercaseToken)"
+"@ | Should -HaveCount 1
+    }
+    It 'must-read: every script extension the spec arm reads' {
+        @($script:scriptExtensions | Where-Object { Test-TestSkipExtension -Extension $_ }) | Should -HaveCount $script:scriptExtensions.Count
+    }
     It 'must-fire: Set-ItResult -Skipped skips a test' {
         Get-SkipRaw $script:powerShellScriptExtension @"
         Set-ItResult -Skipped -Because "$(Get-LowercaseToken)"

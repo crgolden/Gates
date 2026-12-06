@@ -6,7 +6,17 @@ $script:logicCategoryFormat = '{0}-in-{1}'
 $script:ifKind = 'if'
 $script:nullCoalesceKind = 'null-coalesce'
 $script:matchKind = 'match'
-$script:tsTestNameFormat = 'test-at-line-{0}'
+$script:testAtLineFormat = 'test-at-line-{0}'
+$script:elseKind = 'else'
+$script:switchKind = 'switch'
+$script:loopKind = 'loop'
+$script:tryCatchKind = 'try-catch'
+$script:tryExceptKind = 'try-except'
+$script:ternaryKind = 'ternary'
+$script:useExpectThrowDisposition = 'use-expect-throw'
+$script:splitIntoItsDisposition = 'split-into-its'
+$script:useShouldThrowDisposition = 'use-should-throw'
+$script:pesterTestCommand = 'It'
 $script:generatedTheoryDataFormat = 'generated-theory-data-in-{0}'
 $script:aaaMissingFormat = 'aaa-missing-in-{0}'
 $script:splitTestDisposition = 'restructure-split-test'
@@ -34,7 +44,9 @@ function Get-TestBodyFinding([int[]]$Rules, [string]$Area, [string]$Extension, [
         switch ($language) {
             'CSharp' { Search-TestLogic -area $Area -lines $Lines; Search-GeneratedTheoryData -area $Area -lines $Lines }
             'TypeScript' { Search-TsTestLogic -area $Area -lines $Lines }
+            'JavaScript' { Search-TsTestLogic -area $Area -lines $Lines }
             'Python' { Search-PyTestLogic -lines $Lines }
+            'PowerShell' { Search-PesterTestLogic -area $Area -lines $Lines }
         }
     }
     if ($Rules -contains $script:aaaRule -and $language -eq 'CSharp') { Search-TestAaa -area $Area -lines $Lines }
@@ -47,7 +59,7 @@ function Search-TestLogic($area, $lines) {
 }
 
 function Read-CSharpTestLine($lines, [switch]$KeepCommentLines) {
-    $state = @{ Pending = $false; InTest = $false; BodyEntered = $false; EntryDepth = 0; Depth = 0; MethodName = ''; MethodLine = 0; MethodRaw = ''; Signature = '' }
+    $state = @{ Pending = $false; InTest = $false; BodyEntered = $false; EntryDepth = 0; Depth = 0; MethodName = $null; MethodLine = 0; MethodRaw = $null; Signature = $null }
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
         $code = ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $raw)
@@ -77,7 +89,7 @@ function ConvertTo-TestLineEvent([string]$Role, $state, [int]$Index, [string]$Ra
 
 function Step-TestSignature($state, [int]$i, [string]$raw, [string]$code) {
     if ($code -match '^\s*\[') { return }
-    if ($state.Signature -eq '') {
+    if ($null -eq $state.Signature) {
         $state.MethodLine = $i + 1
         $state.MethodRaw = $raw
     }
@@ -87,7 +99,7 @@ function Step-TestSignature($state, [int]$i, [string]$raw, [string]$code) {
     if ($state.Signature -match '\b(\w+)\s*\(') { $state.MethodName = $Matches[1] }
     $expressionBodied = $state.Signature -match '=>' -and $code.TrimEnd().EndsWith(';')
     $state.Pending = $false
-    $state.Signature = ''
+    $state.Signature = $null
     if ($expressionBodied) { return ConvertTo-TestLineEvent -Role 'expression-test' -state $state -Index $i -Raw $raw -Code $code }
     $state.InTest = $true
     $state.BodyEntered = $false
@@ -220,22 +232,60 @@ $script:elsePattern = '^\s*\}?\s*else\b'
 
 $script:csharpLogicShapes = @(
     @{ Pattern = $script:ifPattern; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
-    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = $script:splitTestDisposition }
-    @{ Pattern = '\bswitch\s*[\(\{]'; Kind = 'switch'; Disposition = $script:splitTestDisposition }
-    @{ Pattern = '\b(for|foreach|while)\s*\('; Kind = 'loop'; Disposition = $script:useTheoryDisposition }
-    @{ Pattern = $script:tryCatchPattern; Kind = 'try-catch'; Disposition = $script:useAssertThrowsDisposition }
-    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = $script:needsTriageDisposition }
+    @{ Pattern = $script:elsePattern; Kind = $script:elseKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\bswitch\s*[\(\{]'; Kind = $script:switchKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\b(for|foreach|while)\s*\('; Kind = $script:loopKind; Disposition = $script:useTheoryDisposition }
+    @{ Pattern = $script:tryCatchPattern; Kind = $script:tryCatchKind; Disposition = $script:useAssertThrowsDisposition }
+    @{ Pattern = $script:ternaryPattern; Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition }
 )
 
 $script:typeScriptLogicShapes = @(
     @{ Pattern = $script:ifPattern; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
-    @{ Pattern = $script:elsePattern; Kind = 'else'; Disposition = $script:splitTestDisposition }
-    @{ Pattern = '\bswitch\s*\('; Kind = 'switch'; Disposition = $script:splitTestDisposition }
-    @{ Pattern = '\b(for|while)\s*\('; Kind = 'loop'; Disposition = $script:useEachDisposition }
-    @{ Pattern = $script:tryCatchPattern; Kind = 'try-catch'; Disposition = 'use-expect-throw' }
+    @{ Pattern = $script:elsePattern; Kind = $script:elseKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\bswitch\s*\('; Kind = $script:switchKind; Disposition = $script:splitTestDisposition }
+    @{ Pattern = '\b(for|while)\s*\('; Kind = $script:loopKind; Disposition = $script:useEachDisposition }
+    @{ Pattern = $script:tryCatchPattern; Kind = $script:tryCatchKind; Disposition = $script:useExpectThrowDisposition }
     @{ Pattern = '\?\?'; Kind = $script:nullCoalesceKind; Disposition = $script:splitTestDisposition }
-    @{ Pattern = $script:ternaryPattern; Kind = 'ternary'; Disposition = $script:needsTriageDisposition }
+    @{ Pattern = $script:ternaryPattern; Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition }
 )
+
+$script:pesterLogicShapes = @(
+    @{ Type = [Management.Automation.Language.IfStatementAst]; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
+    @{ Type = [Management.Automation.Language.SwitchStatementAst]; Kind = $script:switchKind; Disposition = $script:splitTestDisposition }
+    @{ Type = [Management.Automation.Language.LoopStatementAst]; Kind = $script:loopKind; Disposition = $script:splitIntoItsDisposition }
+    @{ Type = [Management.Automation.Language.TryStatementAst]; Kind = $script:tryCatchKind; Disposition = $script:useShouldThrowDisposition }
+    @{ Type = [Management.Automation.Language.TernaryExpressionAst]; Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition }
+)
+$script:pesterCoalesceOperators = @([Management.Automation.Language.TokenKind]::QuestionQuestion, [Management.Automation.Language.TokenKind]::QuestionQuestionEquals)
+
+function Get-PesterLogicShape([Management.Automation.Language.Ast]$Node) {
+    foreach ($shape in $script:pesterLogicShapes) {
+        if ($Node -is $shape.Type) { return $shape }
+    }
+    $operator = if ($Node -is [Management.Automation.Language.BinaryExpressionAst] -or $Node -is [Management.Automation.Language.AssignmentStatementAst]) { $Node.Operator }
+    if ($null -ne $operator -and $script:pesterCoalesceOperators -contains $operator) {
+        return @{ Kind = $script:nullCoalesceKind; Disposition = $script:splitTestDisposition }
+    }
+}
+
+function Get-PesterTestBody([Management.Automation.Language.CommandAst]$Test) {
+    @($Test.CommandElements | Where-Object { $_ -is [Management.Automation.Language.ScriptBlockExpressionAst] }) | Select-Object -Last 1
+}
+
+function Search-PesterTestLogic($area, $lines) {
+    $ast = [Management.Automation.Language.Parser]::ParseInput(($lines -join "`n"), [ref]$null, [ref]$null)
+    $tests = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $script:pesterTestCommand }, $true)
+    foreach ($test in $tests) {
+        $body = Get-PesterTestBody -Test $test
+        if (-not $body) { continue }
+        $name = $script:testAtLineFormat -f $test.Extent.StartLineNumber
+        foreach ($node in $body.FindAll({ param($candidate) $null -ne (Get-PesterLogicShape -Node $candidate) }, $true)) {
+            $shape = Get-PesterLogicShape -Node $node
+            $line = $node.Extent.StartLineNumber
+            ConvertTo-RuleFinding -Line $line -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $shape.Kind, $name) -Disposition $shape.Disposition -Raw $lines[$line - 1]
+        }
+    }
+}
 
 function Get-LogicShapeFinding([object[]]$Shapes, $lineNum, $area, [string]$testName, $code, $raw) {
     foreach ($shape in $Shapes) {
@@ -262,7 +312,7 @@ function Search-TsTestLogic($area, $lines) {
         $state.Depth += $net
         if (-not $state.InBody) { Step-TsTestCall -state $state -code $code -net $net -before $before -lineNum ($i + 1); continue }
         if ($state.Depth -le $state.BodyBase) { $state.InBody = $false; continue }
-        Test-TsLogicLine -lineNum ($i + 1) -area $area -testName ($script:tsTestNameFormat -f $state.TestLine) -code $code -Raw $raw
+        Test-TsLogicLine -lineNum ($i + 1) -area $area -testName ($script:testAtLineFormat -f $state.TestLine) -code $code -Raw $raw
     }
 }
 
@@ -295,7 +345,7 @@ function ConvertTo-PyLiteralBlankedLine([string]$line) {
 
 function Search-PyTestLogic($lines) {
     $testIndent = -1
-    $testName = ''
+    $testName = $null
     $bracketDepth = 0
     foreach ($i in @(Get-PyStatementLineIndex -lines $lines)) {
         $raw = $lines[$i]
@@ -330,10 +380,10 @@ function Test-PyLogicLine($lineNum, $testName, $code, $raw, $statementStart) {
     $area = $script:scanUnitArea
     if ($statementStart) {
         if ($code -match '^\s*(if|elif)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:ifKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
-        if ($code -match '^\s*else\s*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "else-in-$testName" -Disposition $script:splitTestDisposition -Raw $raw; return }
+        if ($code -match '^\s*else\s*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:elseKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
         if ($code -match '^\s*match\s+.+:\s*$') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:matchKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
-        if ($code -match '^\s*(?:async\s+)?(for|while)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "loop-in-$testName" -Disposition $script:useParametrizeDisposition -Raw $raw; return }
-        if ($code -match '^\s*(try|except|finally)\b[^:]*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "try-except-in-$testName" -Disposition $script:usePytestRaisesDisposition -Raw $raw; return }
+        if ($code -match '^\s*(?:async\s+)?(for|while)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:loopKind, $testName) -Disposition $script:useParametrizeDisposition -Raw $raw; return }
+        if ($code -match '^\s*(try|except|finally)\b[^:]*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:tryExceptKind, $testName) -Disposition $script:usePytestRaisesDisposition -Raw $raw; return }
     }
-    if ($code -match '\S\s+if\s+\S.*\s+else\s+\S') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category "ternary-in-$testName" -Disposition $script:needsTriageDisposition -Raw $raw }
+    if ($code -match '\S\s+if\s+\S.*\s+else\s+\S') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:ternaryKind, $testName) -Disposition $script:needsTriageDisposition -Raw $raw }
 }

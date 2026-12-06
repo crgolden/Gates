@@ -262,9 +262,9 @@ Describe 'Get-CSharpCatalogLineFinding' {
     }
     It 'must-fire: the line rules report beside rule 2' {
         $line = @"
-    $(Get-Modifier) $($script:stringKeyword)? $(Get-UrlName) { $($script:getAccessor); set; } = $($script:stringKeyword).Empty;
+    $(Get-Modifier) $($script:stringKeyword)? $(Get-UrlName) { $($script:getAccessor); set; } = $(Get-MemberName)!.$(Get-MemberName);
 "@
-        $rules = @($script:emptyStringRule, $script:stringTypeRule)
+        $rules = @($script:nullForgivingRule, $script:stringTypeRule)
         @(Get-CSharpCatalogLineFinding -Raw $line -Area $script:scanProductionArea -Rules $rules -TypeName (Get-MemberName) -Facts (Get-Fact -OData $false)).Rule | Sort-Object | Should -Be @($rules | Sort-Object)
     }
 }

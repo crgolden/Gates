@@ -10,11 +10,9 @@ inputs:
   pull-request:
     description: The pull request number the analysis ran on, when it ran on one.
     required: false
-    default: ''
   branch:
     description: The branch the analysis ran on, when it ran on no pull request.
     required: false
-    default: ''
   server:
     description: The SonarCloud server.
     required: false

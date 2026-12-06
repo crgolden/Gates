@@ -1,9 +1,9 @@
+. (Join-Path $PSScriptRoot 'LineText.ps1')
+
 $script:constantAliasRule = 31
 $script:constantAliasCategory = 'constant-aliases-a-name'
 $script:constantAliasDisposition = 'use-the-owner'
-$script:constantAliasPowerShellExtensions = @($script:powerShellScriptExtension, $script:powerShellModuleExtension)
-$script:constantAliasScriptExtensions = $script:typeScriptExtensions + @($script:javaScriptExtension, $script:javaScriptModuleExtension, '.cjs')
-$script:constantAliasExtensions = $script:constantAliasPowerShellExtensions + @($script:pythonModuleExtension, $script:csharpSourceExtension) + $script:constantAliasScriptExtensions
+$script:constantAliasExtensions = $script:powerShellExtensions + @($script:pythonModuleExtension, $script:csharpSourceExtension, $script:shellExtension, $script:astroExtension) + $script:scriptExtensions
 $script:powerShellLiteralNames = @('null', 'true', 'false')
 $script:pythonLiteralNames = @('None', 'True', 'False')
 $script:typeScriptLiteralNames = @('undefined', 'NaN', 'Infinity')
@@ -15,12 +15,11 @@ $script:pythonBlockKeywords = @($script:pythonClassKeyword, 'def', 'async def')
 $script:pythonTripleQuotes = @('"""', "'''")
 $script:pythonListSeparator = ','
 $script:pythonStringLiteral = '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'''
-$script:pythonOpeners = '[\(\[\{]'
-$script:pythonClosers = '[\)\]\}]'
 $script:pythonAssignmentSplit = '(?<![=!<>:+\-*/%&|^@])=(?!=)'
 $script:pythonAnnotation = '^\s*(?<target>' + $script:pythonConstantName + ')\s*:.*$'
 $script:typeScriptConstant = '^(?:export\s+)?const\s+(?<target>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?<value>' + $script:dottedName + ')\s*;?\s*$'
-$script:csharpModifiers = '(?:(?:public|private|internal|protected|file|new)\s+)*'
+$script:shellConstant = '^\s*(?:readonly|declare\s+-r|typeset\s+-r)\s+(?<target>[A-Za-z_]\w*)=(?<quote>"?)\$\{?(?<value>[A-Za-z_]\w*)\}?\k<quote>\s*$'
+$script:csharpModifiers ='(?:(?:public|private|internal|protected|file|new)\s+)*'
 $script:csharpConstant = '^\s*' + $script:csharpModifiers + '(?:const|static\s+readonly|readonly\s+static)\s+[\w<>\[\],.?\s]+?\s+(?<target>\w+)\s*=\s*(?<value>' + $script:dottedName + ')\s*;\s*$'
 
 function ConvertTo-ConstantAliasFinding([int]$Line, [string]$Raw) {
@@ -74,8 +73,7 @@ function Get-PythonTripleCount([string]$Line) {
 }
 
 function Get-PythonBracketChange([string]$Line) {
-    $code = [regex]::Replace($Line, $script:pythonStringLiteral, '')
-    ([regex]::Matches($code, $script:pythonOpeners)).Count - ([regex]::Matches($code, $script:pythonClosers)).Count
+    Get-BracketBalance -Code ([regex]::Replace($Line, $script:pythonStringLiteral, ''))
 }
 
 function Get-PythonTripleIndex([string]$Line, [switch]$Last) {
@@ -165,8 +163,9 @@ function Get-PatternConstantAliasFinding([string[]]$Lines, [string]$Pattern, [st
 }
 
 function Get-ConstantAliasFinding([string[]]$Lines, [string]$Extension) {
-    if ($script:constantAliasPowerShellExtensions -contains $Extension) { return Get-PowerShellConstantAliasFinding -Lines $Lines }
+    if ($script:powerShellExtensions -contains $Extension) { return Get-PowerShellConstantAliasFinding -Lines $Lines }
     if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonConstantAliasFinding -Lines $Lines }
     if ($Extension -eq $script:csharpSourceExtension) { return Get-PatternConstantAliasFinding -Lines $Lines -Pattern $script:csharpConstant -LiteralNames $script:csharpLiteralNames }
-    if ($script:constantAliasScriptExtensions -contains $Extension) { return Get-PatternConstantAliasFinding -Lines $Lines -Pattern $script:typeScriptConstant -LiteralNames $script:typeScriptLiteralNames }
+    if ($script:scriptExtensions -contains $Extension) { return Get-PatternConstantAliasFinding -Lines $Lines -Pattern $script:typeScriptConstant -LiteralNames $script:typeScriptLiteralNames }
+    if ($Extension -eq $script:shellExtension) { return Get-PatternConstantAliasFinding -Lines $Lines -Pattern $script:shellConstant -LiteralNames @() }
 }

@@ -6,7 +6,7 @@ $script:nullableCollectionRule = 4
 $script:isNullOrEmptyRule = 5
 $script:stringComparisonRule = 8
 $script:adHocLoggingRule = 13
-$script:cSharpLineRules = @($script:emptyStringRule, $script:dateTimeRule, $script:nullableCollectionRule, $script:isNullOrEmptyRule,
+$script:cSharpLineRules = @($script:dateTimeRule, $script:nullableCollectionRule, $script:isNullOrEmptyRule,
     $script:stringComparisonRule, $script:nullForgivingRule, $script:adHocLoggingRule)
 $script:emptyStringArgumentCategory = 'empty-string-argument'
 $script:useIsNullOrWhiteSpaceDisposition = 'use-isnullorwhitespace'
@@ -42,23 +42,6 @@ function Test-CallStatesComparison([string]$code, [int]$nameIndex) {
         }
     }
     return $code.Substring($open) -match $comparisonWords
-}
-
-$script:emptySeparatorCallees = '^(?:Replace|Join|Split|Concat|Trim|TrimStart|TrimEnd|Insert|Append|AppendJoin)$'
-
-$script:frameworkEmptyKeyCallees = '^AddModelError$'
-
-function Test-EmptyStringValueArgument([string]$code, [string]$bareEmptyPattern) {
-    $shaped = [regex]::Replace($code, '"(?:\\.|[^"\\])+"', '"x"')
-    foreach ($m in [regex]::Matches($shaped, "(?<=[(,]\s*)(?:string\.Empty|`"`"|$bareEmptyPattern)(?=\s*[,)])")) {
-        $open = Get-EnclosingOpenParen -text $shaped -Index $m.Index
-        if ($open -lt 0 -or $shaped.Substring(0, $open) -notmatch '(\w+)\s*(?:<[^<>]*>)?\s*$') { continue }
-        $callee = $Matches[1]
-        $isFirstArgument = $shaped.Substring($open + 1, $m.Index - $open - 1).Trim() -eq ''
-        if ($callee -match $script:frameworkEmptyKeyCallees -and $isFirstArgument) { continue }
-        if ($callee -ne 'nameof' -and $callee -notmatch $script:emptySeparatorCallees) { return $true }
-    }
-    return $false
 }
 
 function Get-EnclosingOpenParen([string]$text, [int]$index) {
@@ -112,8 +95,8 @@ function ConvertTo-CSharpLineFinding([int]$Rule, [string]$Category, [string]$Dis
     [pscustomobject]@{ Rule = $Rule; Category = $Category; Disposition = $Disposition }
 }
 
-function Get-CSharpLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [string]$Continuation = '',
-                                $MandatedLoggerParameters = $null, [string]$StatementPrefix = '') {
+function Get-CSharpLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [string]$Continuation,
+                                $MandatedLoggerParameters = $null, [string]$StatementPrefix) {
     if ($null -eq $MandatedLoggerParameters) {
         $MandatedLoggerParameters = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     }
@@ -122,8 +105,6 @@ function Get-CSharpLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [stri
     $noStr = ConvertTo-LiteralBlankedLine -line $code
     $noStrWithContinuation = if ($Continuation -eq '') { $noStr } else { $noStr + "`n" + $Continuation }
 
-    $bareEmpty = '(?<![.\w])Empty(?![\w<(])'
-    if ($Rules -contains $script:emptyStringRule) { Get-EmptyStringFinding -code $code -Area $Area -bareEmpty $bareEmpty }
     if ($Rules -contains $script:dateTimeRule) { Get-DateTimeFinding -noStr $noStr }
     if ($Rules -contains $script:nullableCollectionRule) { Get-NullableCollectionFinding -noStr $noStr }
 
@@ -144,14 +125,6 @@ function Get-IsNullOrEmptyFinding([string]$noStr) {
 
 function Get-NullForgivingFinding([string]$noStr) {
     if ($noStr -match $script:NullForgivingPattern) { return ConvertTo-CSharpLineFinding -Rule $script:nullForgivingRule -Category $script:nullForgivingCategory -Disposition $script:narrowTheTypeDisposition }
-}
-
-function Get-EmptyStringFinding([string]$code, [string]$Area, [string]$bareEmpty) {
-    if ($code -match "\?\?\s*(string\.Empty|`"`"|$bareEmpty)") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:nullCoalesceToEmptyCategory -Disposition $script:useNullDisposition }
-    if ($code -match "\breturn\s+(string\.Empty|`"`"|$bareEmpty)\s*;") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:returnsEmptyStringCategory -Disposition $script:useNullDisposition }
-    if ($code -match "=>\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)]") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:returnsEmptyStringCategory -Disposition $script:useNullDisposition }
-    if ($code -match "=\s*(string\.Empty|`"`"|$bareEmpty)\s*[;,)}]") { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:assignedEmptyStringCategory -Disposition $script:useNullDisposition }
-    if ($Area -eq $script:scanProductionArea -and (Test-EmptyStringValueArgument -code $code -bareEmptyPattern $bareEmpty)) { return ConvertTo-CSharpLineFinding -Rule $script:emptyStringRule -Category $script:emptyStringArgumentCategory -Disposition $script:useNullDisposition }
 }
 
 function Get-DateTimeFinding([string]$noStr) {

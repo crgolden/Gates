@@ -1,9 +1,7 @@
 $script:gateStateVariable = 'GATE_STATE_ROOT'
-$script:gateStateFolder = 'crgolden-gates'
-$script:gateSlotPollSeconds = 15
-$script:gateSlotProbeAttempts = 5
-$script:gateSlotProbeMilliseconds = 200
+$script:gateStateFolder = 'gate-state'
 $script:errorSharingViolation = 32
+$script:errorLockViolation = 33
 $script:win32ErrorMask = 0xFFFF
 $script:gateOwnerVariable = 'GATE_OWNER_VARIABLE'
 $script:gateOwnerProcessVariable = 'GATE_OWNER_PROCESS_VARIABLE'
@@ -14,8 +12,8 @@ $script:localAppDataVariable = 'LOCALAPPDATA'
 $script:accountTempFolder = 'Temp'
 $script:gateRecordsFolder = 'records'
 $script:accountVariable = 'USERNAME'
-$script:gateSlotTokenVariable = 'CRGOLDEN_GATE_SLOT_TOKEN'
-$script:probeLockHeldVariable = 'CRGOLDEN_PROBE_LOCK_HELD'
+$script:gateSlotTokenVariable = 'GATE_SLOT_TOKEN'
+$script:probeLockHeldVariable = 'GATE_PROBE_LOCK_HELD'
 $script:probeLockHeldValue = '1'
 $script:gateSlotName = 'gate-slot'
 $script:mutationSlotName = 'mutation-slot'
@@ -26,8 +24,7 @@ $script:gateHandoverFile = 'gate-handover.json'
 $script:probeLockPrefix = 'probe-'
 $script:gateUnnamedOwnerFormat = 'gate ({0}, owner {1})'
 $script:mutationOwnerFormat = 'mutation step of {0}'
-$script:mutationSlotHeld = "this account's mutation slot stayed held for {0} minutes"
-$script:gateSlotReheld = "this account's gate slot stayed held for {0} minutes after a slot-free step"
+$script:slotUnwaitable = "this account's {0} is held by {1}, which opened its lock with no sharing, so it cannot be waited on"
 $script:probeOwnerFormat = 'probe of session {0}'
 $script:probeWaitLine = "PROBE: waiting for this session's earlier probe to end"
 $script:queueNoOwner = 'a gate queue entry needs its owner: pass -SessionId, or set {0}'
@@ -133,24 +130,33 @@ function Get-GateSlotHolder([string]$Name = $script:gateSlotName) {
     return $holder
 }
 
-function Enter-GateSlot([string]$Owner, [int]$TimeoutMinutes, [string]$Name = $script:gateSlotName) {
+function Get-GateWin32Error($Exception) {
+    return $Exception.GetBaseException().HResult -band $script:win32ErrorMask
+}
+
+function Get-GateSlotHolderText([string]$Name = $script:gateSlotName) {
+    $current = Get-GateSlotHolder -Name $Name
+    if ($current) { return $script:gateSlotHolderFormat -f $current.owner, $current.pid, $current.acquiredAt }
+    return $script:noHolderRecord
+}
+
+function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [switch]$Wait) {
     $directory = Get-GateSlotDirectory
     New-GateDirectory -Path $directory
     $lock = Join-Path $directory ($Name + $script:slotLockSuffix)
-    $deadline = [DateTimeOffset]::UtcNow.AddMinutes($TimeoutMinutes)
-    $attempts = 0
-    while ($true) {
-        $attempts++
-        try {
-            $stream = Open-GateLockFile -Path $lock
-            break
-        }
-        catch [IO.IOException] {
-            if (($_.Exception.HResult -band $script:win32ErrorMask) -ne $script:errorSharingViolation) { throw }
-            if ([DateTimeOffset]::UtcNow -ge $deadline -and $attempts -ge $script:gateSlotProbeAttempts) { return $null }
-            if ($attempts -lt $script:gateSlotProbeAttempts) { Start-Sleep -Milliseconds $script:gateSlotProbeMilliseconds }
-            else { Start-Sleep -Seconds $script:gateSlotPollSeconds }
-        }
+    try { $stream = Open-GateLockFile -Path $lock }
+    catch [IO.IOException] {
+        if ((Get-GateWin32Error $_.Exception) -eq $script:errorSharingViolation) { return $null }
+        throw
+    }
+    try {
+        if ($Wait) { Wait-GateFileLock -Stream $stream }
+        else { Lock-GateFile -Stream $stream }
+    }
+    catch {
+        $stream.Dispose()
+        if (-not $Wait -and (Get-GateWin32Error $_.Exception) -eq $script:errorLockViolation) { return $null }
+        throw
     }
     $slot = [pscustomobject]@{
         owner            = $Owner
@@ -169,7 +175,7 @@ function Enter-GateSlot([string]$Owner, [int]$TimeoutMinutes, [string]$Name = $s
     return $slot
 }
 
-function Invoke-SlotFreeStep([scriptblock]$Step, [int]$TimeoutMinutes = 1440) {
+function Invoke-SlotFreeStep([scriptblock]$Step) {
     $held = $script:gateSlot
     $owner = if ($held) { [string]$held.owner } else { $script:gateUnnamedOwnerFormat -f (Get-GateVariable -Name $script:accountVariable), (Get-GateOwner) }
     if ($held) {
@@ -179,15 +185,15 @@ function Invoke-SlotFreeStep([scriptblock]$Step, [int]$TimeoutMinutes = 1440) {
         Save-GateRun $script:gateRunningVerdict
     }
     try {
-        $mutation = Enter-GateSlot -Owner ($script:mutationOwnerFormat -f $owner) -TimeoutMinutes $TimeoutMinutes -Name $script:mutationSlotName
-        if ($null -eq $mutation) { throw ($script:mutationSlotHeld -f $TimeoutMinutes) }
+        $mutation = Enter-GateSlot -Owner ($script:mutationOwnerFormat -f $owner) -Name $script:mutationSlotName -Wait
+        if ($null -eq $mutation) { throw ($script:slotUnwaitable -f $script:mutationSlotName, (Get-GateSlotHolderText -Name $script:mutationSlotName)) }
         try { & $Step }
         finally { Exit-GateSlot -Slot $mutation }
     }
     finally {
         if ($held) {
-            $script:gateSlot = Enter-GateSlot -Owner $owner -TimeoutMinutes $TimeoutMinutes
-            if ($null -eq $script:gateSlot) { throw ($script:gateSlotReheld -f $TimeoutMinutes) }
+            $script:gateSlot = Enter-GateSlot -Owner $owner -Wait
+            if ($null -eq $script:gateSlot) { throw ($script:slotUnwaitable -f $script:gateSlotName, (Get-GateSlotHolderText)) }
             $script:gateSlotReleased = $false
             Save-GateRun $script:gateRunningVerdict
         }
@@ -203,7 +209,8 @@ function Enter-SessionProbeLock([string]$SessionId = (Get-GateOwner)) {
     $name = Get-SessionProbeLockName -SessionId $SessionId
     if (-not $name -or $(Get-GateVariable $script:probeLockHeldVariable)) { return $null }
     if (Get-GateSlotHolder -Name $name) { Publish-GateLine -Text $script:probeWaitLine }
-    do { $lock = Enter-GateSlot -Owner ($script:probeOwnerFormat -f $SessionId) -TimeoutMinutes 0 -Name $name } until ($lock)
+    $lock = Enter-GateSlot -Owner ($script:probeOwnerFormat -f $SessionId) -Name $name -Wait
+    if ($null -eq $lock) { throw ($script:slotUnwaitable -f $name, (Get-GateSlotHolderText -Name $name)) }
     Set-GateVariable -Name $script:probeLockHeldVariable -Value $script:probeLockHeldValue
     return $lock
 }
@@ -382,16 +389,14 @@ function Resolve-GateSlotForGate([string]$Repo) {
     }
     $behind = if ($holder) { $null } else { Get-GateQueueRefusal -SessionId (Get-GateOwner) }
     if ($behind) { return [pscustomobject]@{ Slot = $null; Note = $null; Refusal = ($script:queueAheadRefusal -f $behind) } }
-    try { $slot = Enter-GateSlot -Owner ($script:gateSlotOwnerFormat -f $Repo, (Get-GateVariable -Name $script:accountVariable), (Get-GateOwner)) -TimeoutMinutes 0 }
+    try { $slot = Enter-GateSlot -Owner ($script:gateSlotOwnerFormat -f $Repo, (Get-GateVariable -Name $script:accountVariable), (Get-GateOwner)) }
     catch {
         return [pscustomobject]@{ Slot = $null; Note = $null
             Refusal = ($script:slotUnopenable -f (Get-GateSlotDirectory), $_.Exception.Message) }
     }
     if ($null -eq $slot) {
-        $current = Get-GateSlotHolder
-        $who = if ($current) { $script:gateSlotHolderFormat -f $current.owner, $current.pid, $current.acquiredAt } else { $script:noHolderRecord }
         return [pscustomobject]@{ Slot = $null; Note = $null
-            Refusal = $script:gateSlotHeldRefusal -f $who }
+            Refusal = $script:gateSlotHeldRefusal -f (Get-GateSlotHolderText) }
     }
     Remove-FromGateQueue -SessionId (Get-GateOwner)
     return [pscustomobject]@{ Slot = $slot; Note = $null; Refusal = $null }

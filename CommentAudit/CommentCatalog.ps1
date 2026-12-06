@@ -1,24 +1,24 @@
 ﻿function Show-OnlyCategoryRefusal([string[]]$Categories, [string]$Only) {
-    Write-Host "COMMENT CATALOG: FAILED (-Only names one category this catalog reports, one of $($Categories -join ', '); got '$Only')"
+    Show-GateConsoleLine -Text "COMMENT CATALOG: FAILED (-Only names one category this catalog reports, one of $($Categories -join ', '); got '$Only')"
 }
 
 function Show-ScanStart([string]$WorkspaceRoot) {
-    Write-Host "Scanning $WorkspaceRoot ..."
+    Show-GateConsoleLine -Text "Scanning $WorkspaceRoot ..."
 }
 
 function Show-ScanProgress([int]$Scanned, [int]$Total) {
-    Write-Host "  $Scanned / $Total files scanned..."
+    Show-GateConsoleLine -Text "  $Scanned / $Total files scanned..."
 }
 
 function Show-OnlyCategoryResult([object[]]$Failing, [string]$Only, [string]$OutputPath) {
-    foreach ($row in $Failing) { Write-Host ("FAIL  {0}:{1} {2}/{3} {4}" -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim()) }
-    Write-Host '1 case(s)'
-    Write-Host "COMMENT CATALOG: category $Only, $($Failing.Count) failing row(s); the full CSV is $OutputPath"
+    foreach ($row in $Failing) { Show-GateConsoleLine -Text ("FAIL  {0}:{1} {2}/{3} {4}" -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim()) }
+    Show-GateConsoleLine -Text '1 case(s)'
+    Show-GateConsoleLine -Text "COMMENT CATALOG: category $Only, $($Failing.Count) failing row(s); the full CSV is $OutputPath"
 }
 
 function Show-CatalogSummary([int]$Total, [Collections.Generic.List[object]]$Rows, [string]$OutputPath) {
-    Write-Host "Scanned $Total files. Wrote $($Rows.Count) rows to $OutputPath"
-    Write-Host ($Rows | Group-Object Repo, Category | Sort-Object Name | Select-Object Name, Count | Format-Table -AutoSize | Out-String)
+    Show-GateConsoleLine -Text "Scanned $Total files. Wrote $($Rows.Count) rows to $OutputPath"
+    Show-GateConsoleLine -Text ($Rows | Group-Object Repo, Category | Sort-Object Name | Select-Object Name, Count | Format-Table -AutoSize | Out-String)
 }
 
 . "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1"
@@ -196,8 +196,8 @@ function Search-HashComment($file, $repo, $relPath, $lang, [switch]$StripPythonD
     $tokenAaaBare = "^\s*$token\s*$script:aaaMarkerAlternation\s*$"
     $tokenAaaNarrative = "^\s*$token\s*$script:aaaMarkerAlternation\b\s*[:—-]"
     if ($StripPythonDocstrings) {
-        $text = [regex]::Replace($text, '"""[\s\S]*?"""', { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
-        $text = [regex]::Replace($text, "'''[\s\S]*?'''", { param($m) ($m.Value -split "`n" | ForEach-Object { '' }) -join "`n" })
+        $text = [regex]::Replace($text, '"""[\s\S]*?"""', { param($m) $m.Value -replace '[^\n]' })
+        $text = [regex]::Replace($text, "'''[\s\S]*?'''", { param($m) $m.Value -replace '[^\n]' })
     }
     $lines = $text -split "`r?`n"
     $patterns = @{ Leading = $leadingPattern; Trailing = $trailingPattern; Banner = $tokenBanner; AaaBare = $tokenAaaBare; AaaNarrative = $tokenAaaNarrative }

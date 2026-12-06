@@ -1,4 +1,4 @@
-. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+. (Join-Path $PSScriptRoot 'LineText.ps1')
 
 $script:unitTestStartsProcessCategory = 'unit-test-starts-a-process'
 $script:moveToIntegrationDisposition = 'move-to-integration'
@@ -14,16 +14,14 @@ $script:processLaunch = @{
     ($script:typeScriptExtension)       = '\bchild_process\b|(?<![.\w$])(?:spawn|spawnSync|execSync|execFile|execFileSync|fork|execa)\s*\('
     ($script:csharpSourceExtension)     = '\bProcess\.Start\s*\(|\bnew\s+ProcessStartInfo\b'
 }
-$script:processLaunch['.tsx'] = $script:processLaunch[$script:typeScriptExtension]
-$script:processLaunch['.js'] = $script:processLaunch[$script:typeScriptExtension]
-$script:processLaunch['.mjs'] = $script:processLaunch[$script:typeScriptExtension]
-$script:tieredExtensions = @($script:pythonModuleExtension, $script:powerShellScriptExtension)
+foreach ($extension in $script:scriptExtensions) { $script:processLaunch[$extension] = $script:processLaunch[$script:typeScriptExtension] }
+$script:processLaunch[$script:powerShellModuleExtension] = $script:processLaunch[$script:powerShellScriptExtension]
+$script:tieredExtensions = @($script:pythonModuleExtension) + $script:powerShellExtensions
 $script:gateProcessPattern = '^' + [regex]::Escape($script:gateProcessMark) + '\s*([^' + [regex]::Escape($script:gateProcessSeparator) + ']+)'
 $script:pythonAdapterTestPattern = '^' + [regex]::Escape($script:pythonTestPrefix) + '(\w+' + [regex]::Escape($script:pythonAdapterSuffix) + ')' + [regex]::Escape($script:pythonModuleExtension) + '$'
 $script:powerShellAdapterSuitePattern = '^(\w+' + [regex]::Escape($script:powerShellAdapterSuffix) + ')' + [regex]::Escape("$script:pesterSuiteMark$script:powerShellScriptExtension") + '$'
 $script:windowsExecutableExtension = '.exe'
 $script:processLaunchExe = '(?:^|[=({;|]|&&)\s*&\s*["''][^"'']+' + [regex]::Escape($script:windowsExecutableExtension) + '["'']'
-$script:tripleQuote = '"""|' + "'''"
 
 function Test-ProcessLaunchExtension([string]$Extension) {
     $script:processLaunch.ContainsKey($Extension)
@@ -62,38 +60,9 @@ function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
         $line = $Lines[$i]
         if ($line -match $comment -or $line -match '^\s*["'']' -or $line -match '^\s*Mock\b' -or $line -match '\bShould\s+-Invoke\b') { continue }
         $code = if ($Extension -in $script:tieredExtensions) { $line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' } else { $line }
-        if ($code -match $launch -or ($Extension -eq $script:powerShellScriptExtension -and $line -match $script:processLaunchExe)) {
+        if ($code -match $launch -or ($script:powerShellExtensions -contains $Extension -and $line -match $script:processLaunchExe)) {
             [pscustomobject]@{ Line = $i + 1; Raw = $line }
         }
-    }
-}
-
-function Get-LaunchScanLineIndex([string]$Extension, [string[]]$Lines) {
-    if ($Extension -eq $script:powerShellScriptExtension) { return Get-PowerShellCodeLineIndex -Lines $Lines }
-    if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonCodeLineIndex -Lines $Lines }
-    for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
-}
-
-function Get-PowerShellCodeLineIndex([string[]]$Lines) {
-    $inBlock = $false
-    $inHelp = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $line = $Lines[$i]
-        if ($inBlock) { $inBlock = $line -notmatch '^[''"]@'; continue }
-        if ($line -match '@[''"]\s*$') { $inBlock = $true; continue }
-        if ($inHelp) { $inHelp = $line -notmatch '#>'; continue }
-        if ($line -match '<#' -and $line -notmatch '#>') { $inHelp = $true; continue }
-        $i
-    }
-}
-
-function Get-PythonCodeLineIndex([string[]]$Lines) {
-    $inBlock = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $toggles = [regex]::Matches($Lines[$i], $script:tripleQuote).Count % 2 -eq 1
-        if ($inBlock) { $inBlock = -not $toggles; continue }
-        if ($toggles) { $inBlock = $true; continue }
-        $i
     }
 }
 

@@ -172,6 +172,46 @@ Describe 'Get-LocalRunFileFinding: where CI is the runner itself' {
     }
 }
 
+Describe 'Get-LocalRunFileFinding: a test runner config' {
+    BeforeAll {
+        function Get-RunnerConfigName { "$(Get-Random -InputObject $script:testRunnerConfigs)$($script:testRunnerConfigMark)$(Get-Random -InputObject $script:scriptExtensions)" }
+        function Get-StrictnessLine([string]$Read) {
+            @'
+    {0}: {1},
+'@ -f (Get-Random -InputObject $script:runnerStrictnessKeys), $Read
+        }
+        function Get-EnvRead([string]$Name) {
+            @'
+!process.env.{0}
+'@ -f $Name
+        }
+    }
+    It 'must-fire: a strictness key read from process.env.CI' {
+        (Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine (Get-EnvRead $script:ciVariable))).Category | Should -Be $script:runnerKeyedOnCiCategory
+    }
+    It 'must-fire: a strictness key read through a bracket' {
+        $read = @'
+!!process.env['{0}']
+'@ -f $script:ciVariable
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine $read) | Should -HaveCount 1
+    }
+    It 'control: a strictness key held as a constant' {
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine ([string](Get-Random -InputObject @($true, $false))).ToLowerInvariant()) | Should -HaveCount 0
+    }
+    It 'control: another key read from process.env.CI' {
+        $line = @'
+    {0}: {1},
+'@ -f (Get-Word), (Get-EnvRead $script:ciVariable)
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @($line) | Should -HaveCount 0
+    }
+    It 'control: a variable whose name only starts with CI' {
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine (Get-EnvRead "$($script:ciVariable)$(Get-UppercaseToken)")) | Should -HaveCount 0
+    }
+    It 'must-select: a runner config by name' {
+        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive (Get-RunnerConfigName))) | Should -BeTrue
+    }
+}
+
 Describe 'Test-LocalRunFile' {
     It 'must-select: a file named as a local-run file' {
         Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive ($script:localRunFileNames | Get-Random))) | Should -BeTrue

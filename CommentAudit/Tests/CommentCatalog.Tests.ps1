@@ -2,6 +2,8 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateConsoleIO.ps1')
+    Mock Show-GateConsoleLine { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CommentCatalog.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
 
@@ -432,7 +434,7 @@ export const {1} = 1;
     Mock Read-GateFileLine { throw [InvalidOperationException]::new() }
     Mock New-GateDirectory { }
     Mock Write-GateCsv { $script:written = @($Rows) }
-    $null = Invoke-CommentCatalog -WorkspaceRoot $script:root -VendorSuppressionIds @($script:vendorDisable, $script:vendorRestore) -OutputPath (Join-Path $script:root (Get-Word)) 6>$null
+    $null = Invoke-CommentCatalog -WorkspaceRoot $script:root -VendorSuppressionIds @($script:vendorDisable, $script:vendorRestore) -OutputPath (Join-Path $script:root (Get-Word))
     $script:rows = @($script:written)
 }
 

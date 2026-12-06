@@ -4,6 +4,8 @@ $script:largestGeneratedNumber = 100000
 $script:fixtureJsonDepth = 100
 $script:hexTokenBytes = 16
 $script:hexDigitsPerByte = 2
+$script:largestBlankWidth = 8
+$script:blankCharacter = [char]0x20
 
 function Get-HexToken([int]$Length = $script:hexTokenBytes * $script:hexDigitsPerByte) {
     [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes([int][Math]::Ceiling($Length / $script:hexDigitsPerByte))).Substring(0, $Length)
@@ -19,6 +21,10 @@ function Get-LowercaseToken([int]$Length = $script:generatedTokenLength) {
 
 function Get-UppercaseToken([int]$Length = $script:generatedTokenLength) {
     (Get-LowercaseToken -Length $Length).ToUpperInvariant()
+}
+
+function Get-BlankLine([int]$Width = (Get-Random -Minimum 1 -Maximum ($script:largestBlankWidth + 1))) {
+    [string]::new($script:blankCharacter, $Width)
 }
 
 function Get-GeneratedNumber([int]$Minimum = $script:smallestGeneratedNumber, [int]$Maximum = $script:largestGeneratedNumber) {

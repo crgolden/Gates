@@ -1,8 +1,119 @@
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 $script:hashCommentMark = '#'
+$script:hashCommentExtensions = @($script:pythonModuleExtension, $script:shellExtension) + $script:powerShellExtensions
 $script:slashCommentMark = '//'
 $script:newKeyword = 'new'
 $script:needsTriageDisposition = 'needs-triage'
+
+$script:astroFence = '---'
+$script:astroExpressionOpen = [char]'{'
+$script:astroExpressionClose = [char]'}'
+$script:astroCodeKind = 'code'
+$script:astroStyleKind = 'style'
+$script:astroFrontmatterPart = [pscustomobject]@{ Close = [regex]('^\s*' + [regex]::Escape($script:astroFence) + '\s*$'); Kind = $script:astroCodeKind }
+$script:astroBlockParts = @(
+    [pscustomobject]@{ Open = [regex]'^\s*<script\b'; Close = [regex]'</script\s*>'; Kind = $script:astroCodeKind }
+    [pscustomobject]@{ Open = [regex]'^\s*<style\b'; Close = [regex]'</style\s*>'; Kind = $script:astroStyleKind }
+)
+
+$script:blankedLine = ' '
+$script:tripleQuote = '"""|' + "'''"
+$script:pythonOpeners = @('(', '[', '{')
+$script:pythonClosers = @(')', ']', '}')
+$script:pythonOpenerPattern = '[' + -join @($script:pythonOpeners | ForEach-Object { '\' + $_ }) + ']'
+$script:pythonCloserPattern = '[' + -join @($script:pythonClosers | ForEach-Object { '\' + $_ }) + ']'
+
+function Get-BracketBalance([string]$Code) {
+    ([regex]::Matches($Code, $script:pythonOpenerPattern)).Count - ([regex]::Matches($Code, $script:pythonCloserPattern)).Count
+}
+
+function ConvertTo-QuoteBlankedCodeLine([string]$Line, [string]$CommentMark) {
+    $blanked = $Line -replace '"(?:[^"\\]|\\.)*"', '""' -replace "'(?:[^'\\]|\\.)*'", "''"
+    $at = $blanked.IndexOf($CommentMark, [StringComparison]::Ordinal)
+    if ($at -ge 0) { return $blanked.Substring(0, $at) }
+    $blanked
+}
+
+function Get-LaunchScanLineIndex([string]$Extension, [string[]]$Lines) {
+    if ($script:powerShellExtensions -contains $Extension) { return Get-PowerShellCodeLineIndex -Lines $Lines }
+    if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonCodeLineIndex -Lines $Lines }
+    for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
+}
+
+function Get-PowerShellCodeLineIndex([string[]]$Lines) {
+    $inBlock = $false
+    $inHelp = $false
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $line = $Lines[$i]
+        if ($inBlock) { $inBlock = $line -notmatch '^[''"]@'; continue }
+        if ($line -match '@[''"]\s*$') { $inBlock = $true; continue }
+        if ($inHelp) { $inHelp = $line -notmatch '#>'; continue }
+        if ($line -match '<#' -and $line -notmatch '#>') { $inHelp = $true; continue }
+        $i
+    }
+}
+
+function Get-PythonCodeLineIndex([string[]]$Lines) {
+    $inBlock = $false
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $toggles = [regex]::Matches($Lines[$i], $script:tripleQuote).Count % 2 -eq 1
+        if ($inBlock) { $inBlock = -not $toggles; continue }
+        if ($toggles) { $inBlock = $true; continue }
+        $i
+    }
+}
+
+function Get-AstroTemplateExpression([string]$Line, [int]$Depth) {
+    $kept = [Text.StringBuilder]::new()
+    foreach ($c in $Line.ToCharArray()) {
+        if ($c -eq $script:astroExpressionOpen) { $Depth++ }
+        [void]$kept.Append($(if ($Depth -gt 0) { $c } else { $script:blankedLine }))
+        if ($c -eq $script:astroExpressionClose -and $Depth -gt 0) { $Depth-- }
+    }
+    [pscustomobject]@{ Text = $kept.ToString(); Depth = $Depth }
+}
+
+function Get-AstroBlockOpen([string]$Line) {
+    foreach ($part in $script:astroBlockParts) {
+        if (-not $part.Open.IsMatch($Line)) { continue }
+        $still = if ($part.Close.IsMatch($Line)) { $null } else { $part }
+        return [pscustomobject]@{ Part = $still }
+    }
+}
+
+function Get-AstroPartLine([string[]]$Lines, [string]$Kind) {
+    $kept = [string[]]::new($Lines.Count)
+    $part = $null
+    $first = 0
+    if ($Lines.Count -gt 0 -and $script:astroFrontmatterPart.Close.IsMatch($Lines[0])) {
+        $part = $script:astroFrontmatterPart
+        $kept[0] = $script:blankedLine
+        $first = 1
+    }
+    $depth = 0
+    for ($i = $first; $i -lt $Lines.Count; $i++) {
+        $line = $Lines[$i]
+        $kept[$i] = $script:blankedLine
+        if ($part) {
+            if ($part.Close.IsMatch($line)) { $part = $null } elseif ($part.Kind -eq $Kind) { $kept[$i] = $line }
+            continue
+        }
+        $opened = Get-AstroBlockOpen -Line $line
+        if ($opened) { $part = $opened.Part; continue }
+        $expression = Get-AstroTemplateExpression -Line $line -Depth $depth
+        $depth = $expression.Depth
+        if ($Kind -eq $script:astroCodeKind) { $kept[$i] = $expression.Text }
+    }
+    , $kept
+}
+
+function Get-AstroScriptLine([string[]]$Lines) {
+    , (Get-AstroPartLine -Lines $Lines -Kind $script:astroCodeKind)
+}
+
+function Get-AstroStyleLine([string[]]$Lines) {
+    , (Get-AstroPartLine -Lines $Lines -Kind $script:astroStyleKind)
+}
 
 function Get-CodeLiteral([string]$code) {
     $i = 0
@@ -88,10 +199,8 @@ function ConvertTo-TsLiteralBlankedLine([string]$line) {
 function Get-CSharpLineContextTable([string[]]$Lines) {
     $continuations = [string[]]::new($Lines.Count)
     $prefixes = [string[]]::new($Lines.Count)
-    $statementPrefix = ''
+    $statementPrefix = $null
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $continuations[$i] = ''
-        $prefixes[$i] = ''
         $raw = $Lines[$i]
         if ($raw.Trim() -eq '') { continue }
         if ($i + 1 -lt $Lines.Count) {
@@ -101,7 +210,7 @@ function Get-CSharpLineContextTable([string[]]$Lines) {
         $prefixes[$i] = $statementPrefix
         $blanked = ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $raw)
         if ($blanked -match '[;{}]\s*$') {
-            $statementPrefix = ''
+            $statementPrefix = $null
         }
         else {
             $prefixLines = @(($statementPrefix -split "`n") | Where-Object { $_ -ne '' }) + @($blanked)

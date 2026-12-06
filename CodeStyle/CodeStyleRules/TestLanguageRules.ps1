@@ -17,7 +17,6 @@ $script:filePathParameter = '-FilePath'
 $script:nodeLaunchFunctions = @('spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'execa')
 $script:processStartInfoType = 'ProcessStartInfo'
 $script:fileNameProperty = 'FileName'
-$script:nodeTestExtensions = @($script:typeScriptExtension, '.tsx', '.js', '.mjs')
 $script:integrationEntryCrossings = 2
 $script:testLanguageCategory = 'test-launches-another-language'
 $script:rewriteDispositionFormat = 'rewrite-in-{0}'
@@ -55,14 +54,15 @@ $script:nodeLaunch = @{
     Language = $script:nodeLanguage
     Pattern  = '\b' + (Join-LaunchAlternative $script:nodeLaunchFunctions) + '\s*\(\s*[''"`]' + $script:nodeLaunchTargets + '\b'
 }
-foreach ($extension in $script:nodeTestExtensions) { $script:testLanguageLaunch[$extension] = $script:nodeLaunch }
+foreach ($extension in $script:scriptExtensions) { $script:testLanguageLaunch[$extension] = $script:nodeLaunch }
+$script:testLanguageLaunch[$script:powerShellModuleExtension] = $script:testLanguageLaunch[$script:powerShellScriptExtension]
 
 function Test-TestLanguageExtension([string]$Extension) {
     $script:testLanguageLaunch.ContainsKey($Extension)
 }
 
 function Get-TestLanguageCode([string]$Extension, [string]$Line) {
-    if ($Extension -eq $script:powerShellScriptExtension) { return $Line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' }
+    if ($script:powerShellExtensions -contains $Extension) { return $Line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' }
     return $Line
 }
 
@@ -81,7 +81,7 @@ function Get-TestLanguageFileFinding([string]$Extension, [string]$Area, [string[
 
 function Get-TestLanguageRow([string]$Extension, [string[]]$Lines) {
     $launch = $script:testLanguageLaunch[$Extension]
-    $mark = if ($Extension -in $script:pythonModuleExtension, $script:powerShellScriptExtension) { $script:hashCommentMark } else { $script:slashCommentMark }
+    $mark = if ($script:hashCommentExtensions -contains $Extension) { $script:hashCommentMark } else { $script:slashCommentMark }
     $comment = '^\s*' + [regex]::Escape($mark)
     foreach ($i in @(Get-OutsideHereStringIndex -Extension $Extension -Lines $Lines)) {
         $line = $Lines[$i]

@@ -211,7 +211,7 @@ it('{0}', () => {{
         }
     }
     It 'must-fire: if inside a test callback' {
-        (Get-TsLogic (Get-TsBranchSpec)).Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, ($script:tsTestNameFormat -f 1))
+        (Get-TsLogic (Get-TsBranchSpec)).Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, ($script:testAtLineFormat -f 1))
     }
     It 'must-fire: an if in a test callback asks to split the test' {
         (Get-TsLogic (Get-TsBranchSpec)).Disposition | Should -Be $script:splitTestDisposition
@@ -230,7 +230,7 @@ it('{0}', () => {{
   const {1} = {2} ?? {3};
 }});
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)))).Category |
-            Should -Be ($script:logicCategoryFormat -f $script:nullCoalesceKind, ($script:tsTestNameFormat -f 1))
+            Should -Be ($script:logicCategoryFormat -f $script:nullCoalesceKind, ($script:testAtLineFormat -f 1))
     }
     It 'must-fire: branching in the callback after a multi-line it.each row' {
         $lines = Split-Fixture (@'
@@ -395,6 +395,98 @@ def {0}():
     """
     {4}()
 '@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+    }
+}
+
+Describe 'Search-PesterTestLogic: branching in a Pester test' {
+    BeforeAll {
+        function Get-PesterLogic([string]$Source) { @(Search-PesterTestLogic -area $script:scanUnitArea -lines (Split-Fixture $Source)) }
+        function Get-ItOpen {
+            @'
+    {0} '{1}' {{
+'@ -f $script:pesterTestCommand, (Get-LowercaseToken)
+        }
+        function Get-PesterTest([string]$Body) { (@((Get-ItOpen), $Body, '    }') -join "`n") }
+    }
+    It 'must-fire: an if in an It body names the test by its line' {
+        $branch = @'
+        if (${0}) {{ ${1} = {2} }}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)
+        $open = Get-ItOpen
+        $lines = @((Get-LowercaseToken), $open, $branch, '    }')
+        $rows = @(Search-PesterTestLogic -area $script:scanUnitArea -lines $lines)
+        $rows.Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, ($script:testAtLineFormat -f ($lines.IndexOf($open) + 1)))
+        $rows.Line | Should -Be ($lines.IndexOf($branch) + 1)
+    }
+    It 'must-fire: a foreach loop splits into its' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        foreach (${0} in ${1}) {{ ${0} | Should -Be ${2} }}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)))).Disposition | Should -Be $script:splitIntoItsDisposition
+    }
+    It 'must-fire: a switch' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        switch (${0}) {{ {1} {{ ${2} }} }}
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken)))).Category | Should -BeLike "$($script:switchKind)-*"
+    }
+    It 'must-fire: a try block asks for Should -Throw' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        try {{ {0} }} catch {{ ${1} }}
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken)))).Disposition | Should -Be $script:useShouldThrowDisposition
+    }
+    It 'must-fire: a ternary' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        ${0} = ${1} ? {2} : {3}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber)))).Category | Should -BeLike "$($script:ternaryKind)-*"
+    }
+    It 'must-fire: a null coalesce' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        ${0} = ${1} ?? {2}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)))).Category | Should -BeLike "$($script:nullCoalesceKind)-*"
+    }
+    It 'must-fire: a null-coalescing assignment' {
+        (Get-PesterLogic (Get-PesterTest (@'
+        ${0} ??= {1}
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber)))).Category | Should -BeLike "$($script:nullCoalesceKind)-*"
+    }
+    It 'must-fire: an if in a Mock body inside an It' {
+        Get-PesterLogic (Get-PesterTest (@'
+        Mock {0} {{ if (${1}) {{ ${2} }} }}
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 1
+    }
+    It 'must-fire: the It named by parameter' {
+        Get-PesterLogic (@'
+    {0} -Name '{1}' -Test {{
+        if (${2}) {{ }}
+    }}
+'@ -f $script:pesterTestCommand, (Get-LowercaseToken), (Get-LowercaseToken)) | Should -HaveCount 1
+    }
+    It 'control: an if in BeforeAll is setup, not a test' {
+        Get-PesterLogic (@'
+    BeforeAll {{
+        if (${0}) {{ ${1} = {2} }}
+    }}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)) | Should -HaveCount 0
+    }
+    It 'control: a helper outside the It may branch' {
+        Get-PesterLogic (@'
+    function {0}(${1}) {{ if (${1}) {{ {2} }} }}
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)) | Should -HaveCount 0
+    }
+    It 'control: pipeline iteration is expression-level' {
+        Get-PesterLogic (Get-PesterTest (@'
+        ${0} | ForEach-Object {{ $_.{1} }} | Where-Object {{ $_ -eq {2} }} | Should -HaveCount {3}
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber))) | Should -HaveCount 0
+    }
+    It 'control: the word if inside a string' {
+        Get-PesterLogic (Get-PesterTest (@'
+        ${0} | Should -Be '{2} (${1}) {{ }}'
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), $script:ifKind)) | Should -HaveCount 0
+    }
+    It 'must-read: Get-TestBodyFinding reaches the Pester arm for a module file' {
+        Get-BodyRow -Rules $script:testLogicRule -Area $script:scanUnitArea -Extension $script:powerShellModuleExtension -Lines (Split-Fixture (Get-PesterTest (Get-BranchBody))) | Should -HaveCount 1
+    }
+    It 'control: a Pester file outside the unit area' {
+        Get-BodyRow -Rules $script:testLogicRule -Area $script:scanIntegrationArea -Extension $script:powerShellScriptExtension -Lines (Split-Fixture (Get-PesterTest (Get-BranchBody))) | Should -HaveCount 0
     }
 }
 

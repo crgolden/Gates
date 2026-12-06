@@ -106,8 +106,8 @@ function Get-StringTypeRepoFact([string[]]$ProjectTexts, [object[]]$CSharpFiles)
     }
 }
 
-function Get-CSharpCatalogLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [string]$Continuation = '', $MandatedLoggerParameters = $null,
-    [string]$StatementPrefix = '', [string]$TypeName, $Facts, $ParsedLocals) {
+function Get-CSharpCatalogLineFinding([string]$Raw, [string]$Area, [int[]]$Rules, [string]$Continuation, $MandatedLoggerParameters = $null,
+    [string]$StatementPrefix, [string]$TypeName, $Facts, $ParsedLocals) {
     Get-CSharpLineFinding -Raw $Raw -Area $Area -Rules $Rules -Continuation $Continuation -MandatedLoggerParameters $MandatedLoggerParameters -StatementPrefix $StatementPrefix
     if ($Rules -notcontains $script:stringTypeRule) { return }
     $code = ConvertTo-CommentStrippedLine -line $Raw

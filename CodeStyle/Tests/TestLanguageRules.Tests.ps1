@@ -7,7 +7,7 @@ BeforeAll {
     function Get-Name { Get-UppercaseToken }
     function Get-PowerShell { Get-Random -InputObject $script:launchedPowerShells }
     function Get-Python { Get-Random -InputObject $script:launchedPythons }
-    function Get-NodeExtension { Get-Random -InputObject $script:nodeTestExtensions }
+    function Get-NodeExtension { Get-Random -InputObject $script:scriptExtensions }
 }
 
 Describe 'Get-TestLanguageRow in Python' {
@@ -191,7 +191,7 @@ Describe 'Select-TestLanguageViolation' {
 
 Describe 'Test-TestLanguageExtension' {
     It 'must-find: every language the rule reads' {
-        $read = @($script:pythonModuleExtension, $script:powerShellScriptExtension, $script:csharpSourceExtension) + $script:nodeTestExtensions
+        $read = @($script:pythonModuleExtension, $script:csharpSourceExtension) + $script:powerShellExtensions + $script:scriptExtensions
         @($read | Where-Object { Test-TestLanguageExtension -Extension $_ }) | Should -HaveCount $read.Count
     }
     It 'control: a language the rule does not read' {

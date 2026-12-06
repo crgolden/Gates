@@ -9,11 +9,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
-    Write-Host ("COMMENT CATALOG: FAILED ({0})" -f $ErrorRecord.Exception.Message)
-    Write-Host $ErrorRecord.InvocationInfo.PositionMessage
-    Write-Host $ErrorRecord.ScriptStackTrace
+    Show-GateConsoleLine -Text ("COMMENT CATALOG: FAILED ({0})" -f $ErrorRecord.Exception.Message)
+    Show-GateConsoleLine -Text $ErrorRecord.InvocationInfo.PositionMessage
+    Show-GateConsoleLine -Text $ErrorRecord.ScriptStackTrace
 }
 
 trap {

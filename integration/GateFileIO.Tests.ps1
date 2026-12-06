@@ -7,6 +7,19 @@ BeforeAll {
     . (Join-Path $library 'Testing\Generated.ps1')
     function Get-Word { Get-LowercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
+    $script:adapter = (Get-Command Open-GateLockFile).ScriptBlock.File
+    function Invoke-BlockingTake($Stream) {
+        $shell = [powershell]::Create()
+        $null = $shell.AddScript({ param($Adapter, $Stream) . $Adapter; Wait-GateFileLock -Stream $Stream }).AddArgument($script:adapter).AddArgument($Stream)
+        [pscustomobject]@{ Shell = $shell; Pending = $shell.BeginInvoke() }
+    }
+    function Complete-BlockingTake($Take) {
+        try {
+            $null = $Take.Shell.EndInvoke($Take.Pending)
+            $Take.Shell.HadErrors
+        }
+        finally { $Take.Shell.Dispose() }
+    }
 }
 
 Describe 'Test-GateFile' {
@@ -122,19 +135,7 @@ Describe 'Remove-GatePath' {
     }
 }
 
-Describe 'Open-GateLockFile and Write-GateFileInPlace' {
-    It 'must-refuse: a second open of a held lock fails as a sharing violation, and opens again once released' {
-        $lock = Get-Folder
-        $held = Open-GateLockFile -Path $lock
-        try {
-            $thrown = $null
-            try { Open-GateLockFile -Path $lock } catch [IO.IOException] { $thrown = $_.Exception }
-            $thrown.HResult -band $script:win32ErrorMask | Should -Be $script:errorSharingViolation
-        }
-        finally { $held.Dispose() }
-        $again = Open-GateLockFile -Path $lock
-        $again.Dispose()
-    }
+Describe 'Write-GateFileInPlace' {
     It 'must-truncate: a shorter write replaces a longer one in place, readable while written' {
         $file = Get-Folder
         $short = Get-Word
@@ -187,6 +188,62 @@ Describe 'Write-GateFileText, Copy-GateFile and Move-GateFile' {
         Move-GateFile -Path $copy -Destination $target
         (Get-Content -LiteralPath $target -Raw).TrimEnd() | Should -BeExactly $text
         Test-Path -LiteralPath $copy | Should -BeFalse
+    }
+}
+
+Describe 'Read-GateSharedText and Move-GateFileOver' {
+    It 'must-replace: a staged file takes a record''s place, and the record reads back as the staged text' {
+        $folder = Get-Folder
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $staging, $record = (Join-Path $folder (Get-Word)), (Join-Path $folder (Get-Word))
+        $text = Get-Word
+        Set-Content -LiteralPath $record -Value (Get-Word) -NoNewline
+        Set-Content -LiteralPath $staging -Value $text -NoNewline
+        Move-GateFileOver -Path $staging -Destination $record
+        Read-GateSharedText -Path $record | Should -BeExactly $text
+        Test-Path -LiteralPath $staging | Should -BeFalse
+    }
+}
+
+Describe 'Lock-GateFile and Wait-GateFileLock on a held lock' {
+    BeforeEach {
+        $script:lockPath = Get-Folder
+        $script:holder = Open-GateLockFile -Path $script:lockPath
+        Lock-GateFile -Stream $script:holder
+        $script:waiter = Open-GateLockFile -Path $script:lockPath
+    }
+    AfterEach {
+        $script:holder.Dispose()
+        $script:waiter.Dispose()
+    }
+    It 'must-refuse: a read of the lock''s first byte, so a reader tests the lock without taking it' {
+        { Read-GateSharedText -Path $script:lockPath } | Should -Throw
+    }
+    It 'must-refuse: a second take, as a lock violation' {
+        $refused = { Lock-GateFile -Stream $script:waiter } | Should -Throw -PassThru
+        Get-GateWin32Error $refused.Exception | Should -Be $script:errorLockViolation
+    }
+    It 'must-grant: a blocking take once the holder closes the lock' {
+        $take = Invoke-BlockingTake -Stream $script:waiter
+        $script:holder.Dispose()
+        Complete-BlockingTake -Take $take | Should -BeFalse
+        { Read-GateSharedText -Path $script:lockPath } | Should -Throw
+    }
+}
+
+Describe 'Lock-GateFile beside a reader' {
+    BeforeEach {
+        $script:lockPath = Get-Folder
+        Set-Content -LiteralPath $script:lockPath -Value (Get-Word)
+        $script:reader = [IO.File]::Open($script:lockPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        $script:holder = Open-GateLockFile -Path $script:lockPath
+    }
+    AfterEach {
+        $script:reader.Dispose()
+        $script:holder.Dispose()
+    }
+    It 'must-take: a lock while a reader holds the file open' {
+        { Lock-GateFile -Stream $script:holder } | Should -Not -Throw
     }
 }
 

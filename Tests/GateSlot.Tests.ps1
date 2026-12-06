@@ -2,6 +2,9 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
@@ -20,12 +23,20 @@ BeforeAll {
     Mock Write-GateFileInPlace { $script:files[$Path] = $(if ($Bytes.Length) { [Text.Encoding]::UTF8.GetString($Bytes) } else { $null }) }
     Mock New-GateDirectory { }
     Mock Get-GateChildName { throw [InvalidOperationException]::new() }
-    Mock Open-GateLockFile {
-        $held = $script:locks[$Path]
-        if ($held -and $held.CanRead) { throw [IO.IOException]::new($Path, $script:errorSharingViolation) }
-        $script:locks[$Path] = [IO.MemoryStream]::new()
-        $script:locks[$Path]
+    $script:streamPaths = @{}
+    function Use-FakeLock($Stream) {
+        $path = $script:streamPaths[$Stream]
+        $held = $script:locks[$path]
+        if ($held -and $held.CanRead) { throw [IO.IOException]::new($path, $script:errorLockViolation) }
+        $script:locks[$path] = $Stream
     }
+    Mock Open-GateLockFile {
+        $script:lastOpened = [IO.MemoryStream]::new()
+        $script:streamPaths[$script:lastOpened] = $Path
+        $script:lastOpened
+    }
+    Mock Lock-GateFile { Use-FakeLock -Stream $Stream }
+    Mock Wait-GateFileLock { Use-FakeLock -Stream $Stream }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
@@ -278,7 +289,7 @@ Describe 'Exit-GateSlot hands the slot over' {
         Should -Invoke Write-GateQueueNext -Times 1 -Exactly
     }
     It 'control: releasing a session''s probe lock hands nothing over' {
-        $lock = Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 -Name (Get-SessionProbeLockName -SessionId (Get-Word))
+        $lock = Enter-GateSlot -Owner (Get-Word) -Name (Get-SessionProbeLockName -SessionId (Get-Word))
         Exit-GateSlot -Slot $lock
         Should -Invoke Write-GateQueueNext -Times 0
     }
@@ -341,7 +352,6 @@ Describe 'Get-GateSlotDirectory' {
 
 Describe 'Taking the slot' {
     BeforeEach {
-        Mock Start-Sleep { }
         $script:slotDirectory = Get-Folder
         Mock Get-GateSlotDirectory { $script:slotDirectory }
         Mock Get-GateQueueRefusal { $null }
@@ -349,93 +359,94 @@ Describe 'Taking the slot' {
         Mock Write-GateQueueNext { }
         $script:variables = @{}
         $script:owner, $script:repo = (Get-Word), (Get-Name)
+        $script:resolved = $null
     }
+    AfterEach { Exit-GateSlot -Slot $script:resolved.Slot }
     It 'must-name: its holder while held, and is free again once released' {
-        $first = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        $first = Enter-GateSlot -Owner $script:owner
         (Get-GateSlotHolder).owner | Should -Be $script:owner
         Exit-GateSlot -Slot $first
         Get-GateSlotHolder | Should -BeNullOrEmpty
-        $second = Enter-GateSlot -Owner $script:repo -TimeoutMinutes 0
+        $second = Enter-GateSlot -Owner $script:repo
         (Get-GateSlotHolder).owner | Should -Be $script:repo
         Exit-GateSlot -Slot $second
     }
     It 'must-release: under ErrorActionPreference Stop' {
         $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
-        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        $held = Enter-GateSlot -Owner $script:owner
         { Exit-GateSlot -Slot $held } | Should -Not -Throw
         Get-GateSlotHolder | Should -BeNullOrEmpty
-    }
-    It 'must-refuse: a second holder while the first holds it' {
-        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
-        try { Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 | Should -BeNullOrEmpty }
-        finally { Exit-GateSlot -Slot $held }
-    }
-    It 'must-refuse: a gate while another holds it, naming the holder' {
-        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
-        try {
-            $resolved = Resolve-GateSlotForGate -Repo $script:repo
-            $resolved.Slot | Should -BeNullOrEmpty
-            $resolved.Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $held.acquiredAt))
-        }
-        finally { Exit-GateSlot -Slot $held }
     }
     It 'must-name: a gate takes the free slot as its repo, its account and its owner' {
         $account, $owner, $ownerVariable = (Get-Word), (Get-Word), (Get-Name)
         $script:variables = @{ $script:accountVariable = $account; $script:gateOwnerVariable = $ownerVariable; $ownerVariable = $owner }
-        $resolved = Resolve-GateSlotForGate -Repo $script:repo
-        try { (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $account, $owner) }
-        finally { Exit-GateSlot -Slot $resolved.Slot }
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $account, $owner)
     }
-    It 'must-run: the launching process''s own child gate under its token' {
-        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
-        $script:variables[$script:gateSlotTokenVariable] = $held.token
-        try {
-            $resolved = Resolve-GateSlotForGate -Repo $script:repo
-            $resolved.Refusal | Should -BeNullOrEmpty
-            $resolved.Note | Should -Be ($script:launchingHolderNote -f $script:owner)
-        }
-        finally { Exit-GateSlot -Slot $held }
-    }
-    It 'must-refuse: a gate carrying another token' {
-        $held = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
-        $script:variables[$script:gateSlotTokenVariable] = Get-Word
-        try { (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $held.acquiredAt)) }
-        finally { Exit-GateSlot -Slot $held }
+    It 'must-take: without waiting, so a gate never blocks on a held slot' {
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        Should -Invoke Lock-GateFile -Times 1 -Exactly
+        Should -Invoke Wait-GateFileLock -Times 0
     }
     It 'must-take: over from a holder record whose process is gone' {
         $gone = [DateTimeOffset]::MinValue.ToString($script:gateMomentFormat)
         $script:files[(Join-Path $script:slotDirectory ($script:gateSlotName + $script:slotRecordSuffix))] = ConvertTo-FixtureJson @{ owner = Get-Word; token = Get-Word; pid = $PID; processStartedAt = $gone; acquiredAt = $gone }
         Get-GateSlotHolder | Should -BeNullOrEmpty
-        $resolved = Resolve-GateSlotForGate -Repo $script:repo
-        try { (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $null, $null) }
-        finally { Exit-GateSlot -Slot $resolved.Slot }
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        (Get-GateSlotHolder).owner | Should -Be ($script:gateSlotOwnerFormat -f $script:repo, $null, $null)
     }
     It 'must-refuse: a gate when the lock cannot be opened, naming the folder' {
         $script:failure = [UnauthorizedAccessException]::new((Get-Word))
         Mock Open-GateLockFile { throw $script:failure }
         (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:slotUnopenable -f $script:slotDirectory, $script:failure.Message)
     }
+    It 'must-refuse: a gate while a holder opened the lock with no sharing, as held' {
+        Mock Open-GateLockFile { throw [IO.IOException]::new($Path, $script:errorSharingViolation) }
+        (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:gateSlotHeldRefusal -f $script:noHolderRecord)
+    }
     It 'must-refuse: a free slot to a session behind the queue''s head, with the queue''s reason' {
         $script:reason = Get-Word
         Mock Get-GateQueueRefusal { $script:reason }
-        $resolved = Resolve-GateSlotForGate -Repo $script:repo
-        $resolved.Slot | Should -BeNullOrEmpty
-        $resolved.Refusal | Should -Be ($script:queueAheadRefusal -f $script:reason)
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        $script:resolved.Slot | Should -BeNullOrEmpty
+        $script:resolved.Refusal | Should -Be ($script:queueAheadRefusal -f $script:reason)
         Should -Invoke Open-GateLockFile -Times 0
     }
     It 'control: the queue''s head takes a free slot and leaves the queue' {
-        $resolved = Resolve-GateSlotForGate -Repo $script:repo
-        try {
-            $resolved.Slot | Should -Not -BeNullOrEmpty
-            Should -Invoke Remove-FromGateQueue -Times 1 -Exactly
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        $script:resolved.Slot | Should -Not -BeNullOrEmpty
+        Should -Invoke Remove-FromGateQueue -Times 1 -Exactly
+    }
+    Context 'while one holds the slot' {
+        BeforeEach { $script:held = Enter-GateSlot -Owner $script:owner }
+        AfterEach { Exit-GateSlot -Slot $script:held }
+        It 'must-refuse: a second holder' {
+            Enter-GateSlot -Owner (Get-Word) | Should -BeNullOrEmpty
         }
-        finally { Exit-GateSlot -Slot $resolved.Slot }
+        It 'must-close: the lock file a refused take opened' {
+            $null = Enter-GateSlot -Owner (Get-Word)
+            $script:lastOpened.CanRead | Should -BeFalse
+        }
+        It 'must-refuse: a gate, naming the holder' {
+            $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+            $script:resolved.Slot | Should -BeNullOrEmpty
+            $script:resolved.Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $script:held.acquiredAt))
+        }
+        It 'must-run: the launching process''s own child gate under its token' {
+            $script:variables[$script:gateSlotTokenVariable] = $script:held.token
+            $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+            $script:resolved.Refusal | Should -BeNullOrEmpty
+            $script:resolved.Note | Should -Be ($script:launchingHolderNote -f $script:owner)
+        }
+        It 'must-refuse: a gate carrying another token' {
+            $script:variables[$script:gateSlotTokenVariable] = Get-Word
+            (Resolve-GateSlotForGate -Repo $script:repo).Refusal | Should -Be ($script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $script:owner, $PID, $script:held.acquiredAt))
+        }
     }
 }
 
 Describe 'Invoke-SlotFreeStep' {
     BeforeEach {
-        Mock Start-Sleep { }
         $script:slotDirectory = Get-Folder
         Mock Get-GateSlotDirectory { $script:slotDirectory }
         function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
@@ -443,7 +454,7 @@ Describe 'Invoke-SlotFreeStep' {
         Mock Write-GateQueueNext { }
         $script:gateSlotReleased = $false
         $script:owner = Get-Word
-        $script:gateSlot = Enter-GateSlot -Owner $script:owner -TimeoutMinutes 0
+        $script:gateSlot = Enter-GateSlot -Owner $script:owner
     }
     AfterEach {
         Exit-GateSlot -Slot $script:gateSlot
@@ -471,15 +482,16 @@ Describe 'Invoke-SlotFreeStep' {
         (Get-GateSlotHolder).owner | Should -Be $script:owner
         Get-GateSlotHolder -Name $script:mutationSlotName | Should -BeNullOrEmpty
     }
-    It 'must-refuse: to run the step while another holds the mutation slot' {
-        $other = Enter-GateSlot -Owner (Get-Word) -TimeoutMinutes 0 -Name $script:mutationSlotName
-        try {
-            $script:ran = $false
-            { Invoke-SlotFreeStep -TimeoutMinutes 0 -Step { $script:ran = $true } } | Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:mutationSlotHeld -f 0)))
-            $script:ran | Should -BeFalse
-            (Get-GateSlotHolder).owner | Should -Be $script:owner
-        }
-        finally { Exit-GateSlot -Slot $other }
+    It 'must-wait: for the mutation slot and for the gate slot''s return with a blocking take each' {
+        Invoke-SlotFreeStep -Step { }
+        Should -Invoke Wait-GateFileLock -Times @($script:mutationSlotName, $script:gateSlotName).Count -Exactly
+    }
+    It 'must-refuse: to run the step while a holder that cannot be waited on holds the mutation slot, naming it' {
+        Mock Open-GateLockFile { throw [IO.IOException]::new($Path, $script:errorSharingViolation) } -ParameterFilter { $Path -eq (Join-Path $script:slotDirectory ($script:mutationSlotName + $script:slotLockSuffix)) }
+        $script:ran = $false
+        { Invoke-SlotFreeStep -Step { $script:ran = $true } } | Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:slotUnwaitable -f $script:mutationSlotName, $script:noHolderRecord)))
+        $script:ran | Should -BeFalse
+        (Get-GateSlotHolder).owner | Should -Be $script:owner
     }
 }
 
@@ -490,15 +502,18 @@ Describe 'Enter-SessionProbeLock' {
         $script:lock = [pscustomobject]@{ token = Get-Word }
         Mock Publish-GateLine { }
     }
-    It 'must-wait: for an earlier probe of the same session, then holds the lock named for the session' {
-        $script:tries = Get-GeneratedNumber -Maximum $script:gateSlotProbeAttempts
-        $script:attempts = 0
+    It 'must-wait: for an earlier probe of the same session with one blocking take, then holds the lock named for the session' {
         Mock Get-GateSlotHolder { [pscustomobject]@{ owner = Get-Word } }
-        Mock Enter-GateSlot { $script:attempts++; if ($script:attempts -ge $script:tries) { $script:lock } }
+        Mock Enter-GateSlot { $script:lock }
         Enter-SessionProbeLock $script:session | Should -Be $script:lock
-        Should -Invoke Enter-GateSlot -Times $script:tries -Exactly -ParameterFilter { $Name -eq ($script:probeLockPrefix + $script:session) }
+        Should -Invoke Enter-GateSlot -Times 1 -Exactly -ParameterFilter { $Name -eq ($script:probeLockPrefix + $script:session) -and $Wait }
         Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:probeWaitLine }
         $script:variables[$script:probeLockHeldVariable] | Should -Be $script:probeLockHeldValue
+    }
+    It 'must-refuse: a probe lock a holder that cannot be waited on holds, naming it' {
+        Mock Get-GateSlotHolder { $null }
+        Mock Enter-GateSlot { $null }
+        { Enter-SessionProbeLock $script:session } | Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:slotUnwaitable -f ($script:probeLockPrefix + $script:session), $script:noHolderRecord)))
     }
     It 'control: a free lock is taken at once, saying nothing' {
         Mock Get-GateSlotHolder { $null }

@@ -171,7 +171,7 @@ function Get-TsLineCode([string]$raw) {
 }
 
 function Get-TsPreviousTrimmed {
-    if ($script:TsPreviousCode) { $script:TsPreviousCode.TrimEnd() } else { '' }
+    if ($script:TsPreviousCode) { $script:TsPreviousCode.TrimEnd() }
 }
 
 function Search-TsTestLiteralLine($repo, $relPath, $lineNum, $area, $raw) {
@@ -181,7 +181,7 @@ function Search-TsTestLiteralLine($repo, $relPath, $lineNum, $area, $raw) {
     $code = $line.Read
     $previousTrimmed = Get-TsPreviousTrimmed
     if (Test-TsExpectMessageLine -code $code -previousTrimmed $previousTrimmed) { return }
-    $wrappedPrefix = if ($script:TsPreviousCode) { $previousTrimmed + ' ' } else { '' }
+    $wrappedPrefix = if ($script:TsPreviousCode) { $previousTrimmed + ' ' }
     if (Test-TsLineHasDataLiteral -code $code -wrappedPrefix $wrappedPrefix -previousTrimmed $previousTrimmed -relPath $relPath) {
         ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $script:magicStringCategory -disposition $script:generateDisposition -snippet $raw
         return
@@ -291,7 +291,7 @@ function Test-TsNumberPositionIsAllowed([string]$before) {
     if ($before -match $tsStructuralLiteralPrefix) { return $true }
     if ($before -match '\b(?:randomInt|Math\.random\(\)\s*\*)\s*\(?[^)]*$') { return $true }
     if ($before -match '\bparseInt\s*\([^,()]*,\s*$') { return $true }
-    if (Test-CopyIsPin -extension '.ts' -before $before -after '') { return $true }
+    if (Test-CopyIsPin -extension $script:typeScriptExtension -before $before) { return $true }
     return [bool]($script:TsFileUsesRuleTester -and $before -match '\b(?:ecmaVersion|options)\s*:.*$')
 }
 
@@ -530,7 +530,7 @@ function Read-TestStatement([string[]]$lines) {
         $code = (ConvertTo-CommentStrippedLine -line $lines[$i]).Trim()
         if ($code -match '^\[\s*(?:Fact|Theory)\b') {
             [void]$statement.Clear()
-            [pscustomobject]@{ TestStart = $true; Text = ''; Span = [int[]]@() }
+            [pscustomobject]@{ TestStart = $true; Text = $null; Span = [int[]]@() }
             continue
         }
         if ($code -eq '') { continue }
@@ -569,7 +569,7 @@ $browserScriptOpening = '(?:' + $browserScriptCall + ')\s*(?:<[^>]*>)?\s*\(\s*'
 
 function Test-BrowserScriptBlock([string[]]$lines, [int]$start) {
     $opening = $lines[$start - 1]
-    $previous = if ($start -ge 2) { $lines[$start - 2] } else { '' }
+    $previous = if ($start -ge 2) { $lines[$start - 2] }
     if ($opening -match ($browserScriptOpening + '[$@]*"')) { return $true }
     if ($opening -match '^\s*[$@]*"' -and $previous -match ($browserScriptOpening + '$')) { return $true }
     return $script:BrowserScriptConstNames -and
@@ -912,7 +912,7 @@ function Initialize-TsFileState([string]$FullName, [string]$Extension, [string]$
     $script:TsExpectDepth = 0
     $script:TsPreviousWasExpectMessage = $false
     $script:TsTemplateStack = [Collections.Generic.List[string]]::new()
-    $script:CurrentFileIsTsConstantsOwner = ($script:typeScriptExtensions -contains $Extension) -and
+    $script:CurrentFileIsTsConstantsOwner = ($script:scriptExtensions -contains $Extension) -and
         $Rel -match $tsConstantsFilePattern -and (Test-TsConstantsOnlyFile -fullPath $FullName)
 }
 
@@ -939,7 +939,7 @@ function Initialize-CSharpNameState([string]$Text, [string[]]$Lines, [bool]$isCS
     $script:JsonPropertyHelperNames = @(Get-JsonPropertyHelperName -lines $Lines)
 }
 
-function Search-TestLiteralLine($repo, $relPath, $lineNum, $area, $raw, $statementPrefix = '', $continuation = '') {
+function Search-TestLiteralLine($repo, $relPath, $lineNum, $area, $raw, [string]$statementPrefix, [string]$continuation) {
     if ((Test-ExemptLiteralLine -relPath $relPath -lineNum $lineNum) -or (Test-CompelledConstLine -Raw $raw -statementPrefix $statementPrefix)) { return }
     $code = ConvertTo-CommentStrippedLine -line $raw
     if ($code.Trim() -eq '') { return }
@@ -1146,7 +1146,7 @@ function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute
     }
 }
 
-$script:copyScanExtensions = @($script:csharpSourceExtension, $script:pythonModuleExtension) + $script:typeScriptExtensions
+$script:copyScanExtensions = @($script:csharpSourceExtension, $script:pythonModuleExtension) + $script:scriptExtensions
 $copyHole = [string][char]0
 $copyMinimumLength = 6
 $moduleSpecifierPrefix = '(?:\bfrom|\bimport|\brequire\s*\(|\bvi\.(?:mock|doMock|importActual)\s*\(|\bjest\.mock\s*\(|\bdeclare\s+module)\s*$'
@@ -1376,7 +1376,7 @@ $copyConstantPath = @{
     '.ts' = '(?:[A-Z][A-Z0-9_]*|[A-Z]\w*(?:\.\w+)+)'
     '.py' = '(?:_?[A-Z][A-Z0-9_]*|\w+\._?[A-Z][A-Z0-9_]*)'
 }
-foreach ($tsVariant in $script:typeScriptExtensions) { $copyConstantPath[$tsVariant] = $copyConstantPath[$script:typeScriptExtension] }
+foreach ($tsVariant in $script:scriptExtensions) { $copyConstantPath[$tsVariant] = $copyConstantPath[$script:typeScriptExtension] }
 
 $typeofComparison = '\btypeof\s+[\w$.?\[\]]+\s*[!=]==?\s*$'
 
@@ -1512,7 +1512,7 @@ function Test-CopyExcused($testFile, $literal, [string]$lineText) {
     if ($extension -eq '.cs' -and $lineText -match $frameworkAttributePattern) { return $true }
     if ($extension -eq '.py' -and $lineText.Trim() -match '^[rbuRBU]{0,2}("""|'''''').*("""|'''''')$') { return $true }
     $before = $lineText.Substring(0, [Math]::Min($literal.Column, $lineText.Length))
-    if ($extension -in '.ts', '.tsx' -and $before -match '\b(?:test|it|describe)(?:\.\w+)*\s*\(\s*$') { return $true }
+    if ($extension -in $script:scriptExtensions -and $before -match '\b(?:test|it|describe)(?:\.\w+)*\s*\(\s*$') { return $true }
     $after = $lineText.Substring([Math]::Min($literal.Column + $literal.Length, $lineText.Length))
     if (Test-CopyIsPin -extension $extension -before $before -after $after) { return $true }
     if ($extension -ne '.py') { return $false }
@@ -1637,7 +1637,7 @@ function Invoke-TestDataFileScan($Repo, [string]$Rel, [string]$Area, [string]$Ex
         Get-RawBlockRow -Repo $Repo -Rel $Rel -Area $Area -Lines $Lines -RawMap $RawMap
         Search-PerFileGenerator -repo $Repo -relPath $Rel -area $Area -lines $Lines
     }
-    $sweepsTypeScript = ($script:typeScriptExtensions -contains $Extension) -and ($Area -eq $script:scanUnitArea -or $Area -eq $script:scanE2EArea)
+    $sweepsTypeScript = ($script:scriptExtensions -contains $Extension) -and ($Area -eq $script:scanUnitArea -or $Area -eq $script:scanE2EArea)
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
         if ($raw.Trim() -eq '') { continue }
@@ -1675,7 +1675,7 @@ function ConvertTo-CopyScanFile([IO.FileInfo]$File, $Repo, [string]$Rel, [string
 function Get-RawBlockRow($Repo, [string]$Rel, [string]$Area, [string[]]$Lines, $RawMap) {
     foreach ($start in $RawMap.Starts) {
         $opening = $Lines[$start - 1]
-        $firstBodyLine = if ($start -lt $Lines.Count) { $Lines[$start] } else { '' }
+        $firstBodyLine = if ($start -lt $Lines.Count) { $Lines[$start] }
         $namedSql = $opening -match '\bconst\s+string\s+\w*Sql\s*=\s*\$*"{3,}\s*$' -and
             $opening -cmatch 'Sql\s*=' -and
             $firstBodyLine -cmatch ('^\s*(?:' + ($script:sqlCommandLeads -join '|') + ')\s')

@@ -3,8 +3,10 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCoverage.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePester.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
+    Mock Show-GateConsoleLine { throw [InvalidOperationException]::new() }
     Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
@@ -42,7 +44,7 @@ BeforeAll {
 Describe 'Invoke-GatePesterSuite' {
     BeforeEach {
         Mock Import-Module { }
-        Mock Write-Host { }
+        Mock Show-GateConsoleLine { }
         $script:files = @{}
         $script:label = Get-Name
         $script:suite = Get-Folder
@@ -59,7 +61,7 @@ Describe 'Invoke-GatePesterSuite' {
     It 'control: running the suites prints nothing, since Show-GatePesterResult does' {
         Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Failed @(ConvertTo-RanTest -Path (Get-Word) -Result $script:pesterFailed -ErrorRecord (Get-Word)) }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        Should -Invoke Write-Host -Times 0 -Exactly
+        Should -Invoke Show-GateConsoleLine -Times 0 -Exactly
     }
     It 'must-block: a failing test reports its FAIL line and returns 1' {
         $failing, $message = (Get-Word), (Get-Word)
@@ -283,7 +285,7 @@ $($script:pesterItCommand) '$(Get-Word)' { }
 Describe 'Show-GatePesterResult' {
     BeforeEach {
         $script:printed = [Collections.Generic.List[string]]::new()
-        Mock Write-Host { $script:printed.Add("$Object") }
+        Mock Show-GateConsoleLine { $script:printed.Add($Text) }
     }
     It 'must-print: every line of the result in order' {
         $lines = @((Get-Word), (Get-Word))

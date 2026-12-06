@@ -3,6 +3,9 @@
 BeforeAll {
     $script:library = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:library 'GateOutput.ps1')
+    . (Join-Path $script:library 'GateConsoleIO.ps1')
+    Mock Publish-GateLine { }
+    Mock Publish-GateRow { }
     . (Join-Path $script:library 'GateFileIO.ps1')
     . (Join-Path $script:library 'GateProcessIO.ps1')
     . (Join-Path $script:library 'GateCommand.ps1')
@@ -59,7 +62,12 @@ BeforeAll {
     function Enter-SessionProbeLock([string]$SessionId) { }
     function Exit-GateSlot($Slot) { }
     function Assert-OriginCatchUp([string]$repoPath) { }
-    function Invoke-SlotFreeStep([scriptblock]$Step, [int]$TimeoutMinutes) { & $Step }
+    function Invoke-SlotFreeStep([scriptblock]$Step) { & $Step }
+    function Invoke-StoppedGateBody([scriptblock]$Body) {
+        try { & $Body }
+        catch [OperationCanceledException] { $null = $_ }
+        $script:exit
+    }
     function Register-GateStep([string[]]$Name) { }
     function Register-StepInput([string]$Step, [string[]]$Pattern) { }
     function Register-VolatileStep([string[]]$Name) { }
@@ -109,6 +117,23 @@ Describe 'Read-GateManifest' {
     }
     It 'control: a repo with no manifest reads as none' {
         Read-GateManifest -RepoPath (Get-Folder) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-ManifestUsesPowerShellModule' {
+    BeforeEach {
+        $script:step = @{ Name = Get-Name; Run = @(Get-Name) }
+    }
+    It 'must-find: a manifest with a Pester step uses the pinned modules' {
+        Test-ManifestUsesPowerShellModule -Manifest @{ Steps = @(@{ Name = Get-Name; Pester = @{ Paths = @(Get-Name) } }) } | Should -BeTrue
+    }
+    It 'must-find: a manifest whose probe runs a folder with Pester uses the pinned modules' {
+        $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-Name; Roots = @{ (Get-Name) = $script:pesterRunner } } }
+        Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeTrue
+    }
+    It 'control: a manifest with neither uses none' {
+        $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-Name; Roots = @{ (Get-Name) = Get-Name } } }
+        Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeFalse
     }
 }
 
@@ -218,7 +243,7 @@ Describe 'Get-GateManifestProblem' {
     It 'must-fail: a mutation step missing a key it needs' {
         $missing = $script:gateManifestMutationRequired | Get-Random
         $mutation = @{}
-        foreach ($key in @($script:gateManifestMutationRequired | Where-Object { $_ -ne $missing })) { $mutation[$key] = Get-Word }
+        @($script:gateManifestMutationRequired | Where-Object { $_ -ne $missing }) | ForEach-Object { $mutation[$_] = Get-Word }
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(@{ Name = $script:step; Inputs = @($script:wholeRepoInput); Mutation = $mutation })) |
             Should -Contain ($script:manifestMutationMissing -f $script:step, $missing)
     }
@@ -989,7 +1014,7 @@ Describe 'Invoke-ManifestGate' {
         $fast = Get-RunStep -With @{ Tier = $script:fastTier }
         $script:catalogs = Get-Word
         Mock Complete-FastTier { throw [OperationCanceledException]::new() }
-        Mock Invoke-Gate { try { & $Body } catch [OperationCanceledException] { $null = $_ }; $script:exit }
+        Mock Invoke-Gate { Invoke-StoppedGateBody -Body $Body }
         Mock Invoke-GateCatalogStep { $script:ran.Add($script:catalogs) }
         $null = Invoke-ManifestGate -Manifest (Get-SonarManifest -Steps @($fast, $script:build, $script:test, $script:issues, $script:delivery)) -RepoPath $TestDrive
         $script:ran | Should -Be @($fast.Name, $script:catalogs)

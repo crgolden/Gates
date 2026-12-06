@@ -1,4 +1,6 @@
-$script:retiredWordExtensions = @('.py', '.ps1', '.psm1', '.psd1', '.md', '.txt', '.mmd', '.json', '.yml', '.yaml')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+
+$script:retiredWordExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.md', '.txt', '.mmd', '.json')
 $script:retiredWordRule = 26
 $script:retiredWordSettingsFile = 'code-style.psd1'
 $script:retiredWordRefusal = "Every Retired entry of $script:retiredWordSettingsFile names its Name, its Spellings and the word to Use."
