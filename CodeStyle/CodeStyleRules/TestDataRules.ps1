@@ -1573,7 +1573,7 @@ function Test-PyStructuralLiteral([string]$prefix, [string]$after) {
     $quotePrefix = '[rbuRBUfF]{0,2}$'
     $constant = $copyConstantPath['.py']
     if (Test-PyAssertMessage $prefix) { return $true }
-    if ($prefix -match "@pytest\.mark\.parametrize\s*\(\s*$quotePrefix") { return $true }
+    if ($prefix -match ("@pytest\.mark\.parametrize\s*\(\s*(?:[(\[]\s*" + $pyArgnamesBefore + ")?$quotePrefix")) { return $true }
     if ($prefix -match ("\bids\s*=\s*(?:[(\[]\s*" + $pyArgnamesBefore + ")?$quotePrefix")) { return $true }
     if ($prefix -match "\b(?:getattr|setattr|delattr|hasattr)\s*\(\s*[^,()]+,\s*$quotePrefix") { return $true }
     if ($prefix -match "\b(?:patch\.object|monkeypatch\.(?:setattr|delattr))\s*\(\s*[^,()]+,\s*$quotePrefix") { return $true }

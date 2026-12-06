@@ -286,6 +286,20 @@ def {0}{1}(monkeypatch):
     monkeypatch.setattr({0}, '{1}', {2})
 '@ -f $script:pyModule, $script:pyConstant, $script:pyValue)) | Should -HaveCount 0
     }
+    It 'control: parametrize argument names given as a tuple on their own line are no test data' {
+        Get-PyRow -Lines @('@pytest.mark.parametrize(', (@'
+    ("{0}", "{1}"),
+'@ -f $script:pyCall, $script:pyValue), (@'
+    {0},
+'@ -f $script:pyConstant), ')', $script:pyTest) | Should -HaveCount 0
+    }
+    It 'must-fire: a parametrize value after argument names given as a tuple' {
+        (Get-PyRow -Lines @('@pytest.mark.parametrize(', (@'
+    ("{0}", "{1}"),
+'@ -f $script:pyCall, $script:pyValue), (@'
+    [("{0}", {1})],
+'@ -f $script:pyValue, $script:pyConstant), ')', $script:pyTest)).Category | Should -Contain $script:magicStringCategory
+    }
     It 'control: a literal pinning a production constant is no test data' {
         Get-PyRow -Lines @($script:pyTest, (@'
     assert {0}.{1} == '{2}'

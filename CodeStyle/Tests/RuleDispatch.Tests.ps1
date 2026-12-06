@@ -516,4 +516,16 @@ Describe 'Get-TestTierRow' {
         Get-TestTierRow -Entries @(Get-Entry -Rel (Join-Path $script:e2eFolder "$(Get-LowercaseToken)$($script:specMarks[0])$script:typeScriptExtension")) -ReadLines $script:readLines |
             Should -BeNullOrEmpty
     }
+    It 'must-hand: a Python module of the same repo under its dotted name' {
+        $folder = Get-LowercaseToken
+        $leaf = Get-LowercaseToken
+        $null = Get-TestTierRow -Entries @((Get-TestEntry), (Get-Entry -Rel (Join-Path $folder "$leaf$script:pythonModuleExtension"))) -ReadLines $script:readLines
+        Should -Invoke Get-TestTierFinding -ParameterFilter { $Modules.ContainsKey("$folder$script:pythonModuleSeparator$leaf") } -Scope It
+    }
+    It 'control: a Python module of another repo is not handed' {
+        $folder = Get-LowercaseToken
+        $leaf = Get-LowercaseToken
+        $null = Get-TestTierRow -Entries @((Get-TestEntry), (Get-Entry -Rel (Join-Path $folder "$leaf$script:pythonModuleExtension") -Repo (Get-UppercaseToken))) -ReadLines $script:readLines
+        Should -Invoke Get-TestTierFinding -ParameterFilter { $Modules.ContainsKey("$folder$script:pythonModuleSeparator$leaf") } -Times 0 -Exactly -Scope It
+    }
 }

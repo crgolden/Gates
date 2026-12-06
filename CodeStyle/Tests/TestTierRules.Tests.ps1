@@ -8,7 +8,7 @@ BeforeAll {
 
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
     function Get-PythonTestName { "$script:pythonTestPrefix$(Get-LowercaseToken)" }
-    function Get-Declaration([string]$Name) { "$script:gateProcessMark $Name $script:gateProcessSeparator $(Get-LowercaseToken)" }
+    function Get-ModuleName([int]$Parts) { @(1..$Parts | ForEach-Object { Get-LowercaseToken }) -join $script:pythonModuleSeparator }
 }
 
 Describe 'Get-TestTierFinding' {
@@ -59,6 +59,186 @@ def {0}():
     subprocess.run([])
 '@ -f (Get-PythonTestName))
         Get-TierRow -Extension $script:pythonModuleExtension -Area $script:scanIntegrationArea -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'control: a Python integration file holding no test function is judged by no row' {
+        Get-TierRow -Extension $script:pythonModuleExtension -Area $script:scanIntegrationArea -Lines @((@'
+{0} = {1}
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
+    }
+    It 'control: a Python integration test calling a name imported from a repo module that starts a process' {
+        $module = Get-ModuleName 2
+        $function = Get-LowercaseToken
+        $source = Split-Fixture (@'
+import subprocess
+def {0}({1}):
+    subprocess.run({1})
+'@ -f $function, (Get-LowercaseToken))
+        $lines = Split-Fixture (@'
+from {0} import {1}
+def {2}():
+    {1}([])
+'@ -f $module, $function, (Get-PythonTestName))
+        Get-TestTierFinding -Extension $script:pythonModuleExtension -Name "$(Get-PythonTestName)$script:pythonModuleExtension" -Area $script:scanIntegrationArea -Lines $lines -Modules @{ $module = $module } -ReadLines { $source }.GetNewClosure() | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-ProcessLaunchLine through a variable holding an executable' {
+    BeforeAll {
+        $script:program = Get-LowercaseToken
+        $script:assignment = (@'
+${0} = Join-Path ${1} '{2}{3}'
+'@ -f $script:program, (Get-LowercaseToken), (Get-LowercaseToken), $script:windowsExecutableExtension)
+    }
+    It 'must-fire: the variable called with &' {
+        $call = (@'
+& ${0} -{1}
+'@ -f $script:program, (Get-UppercaseToken))
+        Get-LaunchRaw $script:powerShellScriptExtension @($script:assignment, $call) | Should -Be @($call)
+    }
+    It 'control: another variable called with & starts nothing' {
+        Get-LaunchRaw $script:powerShellScriptExtension @($script:assignment, (@'
+& ${0} -{1}
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken))) | Should -HaveCount 0
+    }
+    It 'control: a variable holding a script, called with &, starts nothing' {
+        $script = Get-LowercaseToken
+        Get-LaunchRaw $script:powerShellScriptExtension @((@'
+${0} = Join-Path ${1} '{2}{3}'
+'@ -f $script, (Get-LowercaseToken), (Get-LowercaseToken), $script:powerShellScriptExtension), (@'
+& ${0}
+'@ -f $script)) | Should -HaveCount 0
+    }
+    It 'control: a variable holding an executable in a Python file starts nothing' {
+        Get-LaunchRaw $script:pythonModuleExtension @($script:assignment, (@'
+& ${0}
+'@ -f $script:program)) | Should -HaveCount 0
+    }
+}
+
+Describe 'Get-PythonImportBinding' {
+    It 'must-bind: an imported module to its own dotted name' {
+        $module = Get-ModuleName 3
+        $binding = @(Get-PythonImportBinding -Lines @("$script:pythonImportKeyword $module"))
+        @($binding.Local, $binding.Module) | Should -Be @($module, $module)
+        $binding.Member | Should -BeNullOrEmpty
+    }
+    It 'must-bind: an imported module to its alias' {
+        $module = Get-ModuleName 2
+        $alias = Get-LowercaseToken
+        @(Get-PythonImportBinding -Lines @("$script:pythonImportKeyword $module $script:pythonAliasKeyword $alias")).Local | Should -Be @($alias)
+    }
+    It 'must-bind: each name a from-import names, with its module' {
+        $module = Get-ModuleName 2
+        $names = @((Get-LowercaseToken), (Get-LowercaseToken))
+        $binding = @(Get-PythonImportBinding -Lines @("$script:pythonFromKeyword $module $script:pythonImportKeyword $($names -join "$script:pythonImportJoin ")"))
+        $binding.Member | Should -Be $names
+        $binding.Module | Should -Be @($module, $module)
+    }
+    It 'must-bind: a parenthesized from-import spanning lines' {
+        $module = Get-ModuleName 2
+        $names = @((Get-LowercaseToken), (Get-LowercaseToken))
+        $lines = Split-Fixture (@'
+{0} {1} {2} (
+    {3}{5}
+    {4}{5}
+)
+'@ -f $script:pythonFromKeyword, $module, $script:pythonImportKeyword, $names[0], $names[1], $script:pythonImportJoin)
+        @(Get-PythonImportBinding -Lines $lines).Member | Should -Be $names
+    }
+    It 'control: a relative import binds nothing' {
+        Get-PythonImportBinding -Lines @("$script:pythonFromKeyword $script:pythonModuleSeparator $script:pythonImportKeyword $(Get-LowercaseToken)") | Should -BeNullOrEmpty
+    }
+    It 'control: an import held in a string binds nothing' {
+        Get-PythonImportBinding -Lines @((@'
+{0} = "{1} {2}"
+'@ -f (Get-LowercaseToken), $script:pythonImportKeyword, (Get-LowercaseToken))) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'ConvertTo-PythonModuleName and New-PythonModuleIndex' {
+    It 'must-name: a module by its folders and file' {
+        $parts = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+        ConvertTo-PythonModuleName -RelativePath "\$($parts -join '\')$script:pythonModuleExtension" | Should -Be ($parts -join $script:pythonModuleSeparator)
+    }
+    It 'must-name: a package by its folders alone' {
+        $parts = @((Get-LowercaseToken), (Get-LowercaseToken))
+        ConvertTo-PythonModuleName -RelativePath "$($parts -join '/')/$script:pythonPackageModule$script:pythonModuleExtension" | Should -Be ($parts -join $script:pythonModuleSeparator)
+    }
+    It 'must-index: a module under each of its dotted tails' {
+        $parts = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+        $handle = Get-LowercaseToken
+        $index = New-PythonModuleIndex -Modules @([pscustomobject]@{ Name = $parts -join $script:pythonModuleSeparator; Handle = $handle })
+        @($index[$parts[1..2] -join $script:pythonModuleSeparator], $index[$parts[2]]) | Should -Be @($handle, $handle)
+    }
+    It 'control: a module''s whole name wins over another module''s tail' {
+        $leaf = Get-LowercaseToken
+        $whole = Get-LowercaseToken
+        $index = New-PythonModuleIndex -Modules @([pscustomobject]@{ Name = "$(Get-LowercaseToken)$script:pythonModuleSeparator$leaf"; Handle = Get-LowercaseToken }, [pscustomobject]@{ Name = $leaf; Handle = $whole })
+        $index[$leaf] | Should -Be $whole
+    }
+}
+
+Describe 'Get-PythonReachedName' {
+    BeforeAll {
+        function Get-Reached([string[]]$Lines, [hashtable]$Sources) {
+            $modules = @{}
+            foreach ($name in $Sources.Keys) { $modules[$name] = $name }
+            @(Get-PythonReachedName -Lines $Lines -Modules $modules -ReadLines { $Sources[$args[0]] }.GetNewClosure() -Memo @{})
+        }
+        $script:launcher = Get-LowercaseToken
+        $script:quiet = Get-LowercaseToken
+        $script:source = Split-Fixture (@'
+import subprocess
+def {0}({2}):
+    subprocess.run({2})
+def {1}({2}):
+    return {2}
+'@ -f $script:launcher, $script:quiet, (Get-LowercaseToken))
+    }
+    It 'must-reach: a launching function imported by name' {
+        $module = Get-ModuleName 2
+        Get-Reached @("$script:pythonFromKeyword $module $script:pythonImportKeyword $script:launcher") @{ $module = $script:source } | Should -Be @($script:launcher)
+    }
+    It 'control: a function that starts no process, imported by name, reaches nothing' {
+        $module = Get-ModuleName 2
+        Get-Reached @("$script:pythonFromKeyword $module $script:pythonImportKeyword $script:quiet") @{ $module = $script:source } | Should -BeNullOrEmpty
+    }
+    It 'must-reach: a launching function through the module imported from its package' {
+        $package = Get-ModuleName 2
+        $leaf = Get-LowercaseToken
+        Get-Reached @("$script:pythonFromKeyword $package $script:pythonImportKeyword $leaf") @{ "$package$script:pythonModuleSeparator$leaf" = $script:source } |
+            Should -Be @("$leaf$script:pythonModuleSeparator$script:launcher")
+    }
+    It 'must-reach: a launching function through a module''s alias' {
+        $module = Get-ModuleName 2
+        $alias = Get-LowercaseToken
+        Get-Reached @("$script:pythonImportKeyword $module $script:pythonAliasKeyword $alias") @{ $module = $script:source } | Should -Be @("$alias$script:pythonModuleSeparator$script:launcher")
+    }
+    It 'must-reach: a function that calls a launching function another module holds' {
+        $inner = Get-ModuleName 2
+        $outer = Get-ModuleName 2
+        $relay = Get-LowercaseToken
+        $relaySource = Split-Fixture (@'
+{0} {1} {2} {3}
+def {4}():
+    {3}([])
+'@ -f $script:pythonFromKeyword, $inner, $script:pythonImportKeyword, $script:launcher, $relay)
+        Get-Reached @("$script:pythonFromKeyword $outer $script:pythonImportKeyword $relay") @{ $inner = $script:source; $outer = $relaySource } | Should -Be @($relay)
+    }
+    It 'control: two modules importing each other, neither starting a process, reach nothing' {
+        $first = Get-ModuleName 2
+        $second = Get-ModuleName 2
+        $name = Get-LowercaseToken
+        $cycle = @'
+{0} {1}
+def {2}():
+    {1}.{2}()
+'@
+        $sources = @{ $first = Split-Fixture ($cycle -f $script:pythonImportKeyword, $second, $name); $second = Split-Fixture ($cycle -f $script:pythonImportKeyword, $first, $name) }
+        Get-Reached @("$script:pythonFromKeyword $first $script:pythonImportKeyword $name") $sources | Should -BeNullOrEmpty
+    }
+    It 'control: a module the repo does not hold reaches nothing' {
+        Get-Reached @("$script:pythonFromKeyword $(Get-ModuleName 2) $script:pythonImportKeyword $script:launcher") @{} | Should -BeNullOrEmpty
     }
 }
 
@@ -204,25 +384,6 @@ ${0} = '{1}'
     }
 }
 
-Describe 'Test-DeclaredProcess' {
-    It 'must-find: a declared program the file calls through a variable' {
-        $program = Get-LowercaseToken
-        Test-DeclaredProcess -Lines @((Get-Declaration $program), (@'
-& ${0} -NoProfile
-'@ -f $program)) | Should -BeTrue
-    }
-    It 'control: a declaration naming nothing the file uses declares nothing' {
-        Test-DeclaredProcess -Lines @("$script:gateProcessMark $(Get-LowercaseToken)", (@'
-& ${0} -NoProfile
-'@ -f (Get-LowercaseToken))) | Should -BeFalse
-    }
-    It 'control: a file with no declaration declares nothing' {
-        Test-DeclaredProcess -Lines @((@'
-& ${0} -NoProfile
-'@ -f (Get-LowercaseToken))) | Should -BeFalse
-    }
-}
-
 Describe 'Get-ProcessLaunchLine in TypeScript and C#' {
     It 'must-fire: an import of child_process' {
         $module = (@'
@@ -334,6 +495,57 @@ def {0}({1}):
 '@ -f (Get-PythonTestName), $script:directory)
         Get-UnreachedAdapter "$(Get-PythonTestName)$script:pythonModuleExtension" @($script:importAdapter, $test, $script:adapterCall) | Should -Be @($test)
     }
+    It 'control: a test calling the adapter its file imports from a package is not named' {
+        Get-UnreachedAdapter $script:adapterFile @("$script:pythonFromKeyword $(Get-ModuleName 2) $script:pythonImportKeyword $script:adapterModule", (@'
+def {0}({1}):
+'@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -HaveCount 0
+    }
+    It 'control: a test calling the adapter its file imports by its dotted name is not named' {
+        $whole = "$(Get-ModuleName 2)$script:pythonModuleSeparator$script:adapterModule"
+        Get-UnreachedAdapter $script:adapterFile @("$script:pythonImportKeyword $whole", (@'
+def {0}({1}):
+'@ -f (Get-PythonTestName), $script:directory), (@'
+    assert {0}.{1}({2})
+'@ -f $whole, (Get-LowercaseToken), $script:directory)) | Should -HaveCount 0
+    }
+    It 'control: a test handing the adapter to a helper as the port it checks is not named' {
+        Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, (@'
+def {0}():
+    {1}.{2}({3}, {4})
+'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), $script:adapterModule, (Get-LowercaseToken))) | Should -HaveCount 0
+    }
+    It 'must-fire: a test naming only a longer word that starts with the adapter''s name is named' {
+        $test = (@'
+def {0}():
+'@ -f (Get-PythonTestName))
+        Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, $test, (@'
+    assert {0}{1}
+'@ -f $script:adapterModule, (Get-LowercaseToken))) | Should -Be @($test)
+    }
+    It 'must-fire: a test naming the adapter only inside a string is named' {
+        $test = (@'
+def {0}():
+'@ -f (Get-PythonTestName))
+        Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, $test, (@'
+    assert {0}("{1}")
+'@ -f (Get-LowercaseToken), $script:adapterModule)) | Should -Be @($test)
+    }
+    It 'must-fire: a test naming the adapter only in a trailing comment is named' {
+        $test = (@'
+def {0}():
+'@ -f (Get-PythonTestName))
+        Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, $test, (@'
+    assert {0}  # {1}
+'@ -f (Get-LowercaseToken), $script:adapterModule)) | Should -Be @($test)
+    }
+    It 'must-fire: a test naming the adapter''s name only as another object''s attribute is named' {
+        $test = (@'
+def {0}():
+'@ -f (Get-PythonTestName))
+        Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, $test, (@'
+    assert {0}.{1}
+'@ -f (Get-LowercaseToken), $script:adapterModule)) | Should -Be @($test)
+    }
     It 'must-fire: an adapter''s file that never imports the adapter is named' {
         $test = (@'
 def {0}({1}):
@@ -374,7 +586,7 @@ ${0} = '{1}{2}'
     }
 }
 
-Describe 'Get-PythonTestsStartingNoProcess through a reference or a declaration' {
+Describe 'Get-PythonTestsStartingNoProcess through a reference or a reached name' {
     BeforeAll {
         function Get-Unlaunched([string[]]$Lines) {
             $launches = @(Get-ProcessLaunchLine -Extension $script:pythonModuleExtension -Lines $Lines | ForEach-Object Line)
@@ -423,13 +635,15 @@ def {0}({1}):
     assert {1}
 '@ -f (Get-PythonTestName), $script:helperName))) | Should -HaveCount 0
     }
-    It 'control: a test calling a callable the file declares starts a process is not named' {
-        Get-Unlaunched (@(Get-Declaration $script:called) + (Split-Fixture (@'
+    It 'control: a test calling a name another module starts a process through is not named' {
+        $test = (@'
 def {0}({1}):
-    assert {2}({1}) == 0
-'@ -f (Get-PythonTestName), $script:script, $script:called))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), $script:script)
+        @(Get-PythonTestsStartingNoProcess -Lines @($test, (@'
+    assert {0}({1}) == 0
+'@ -f $script:called, $script:script)) -LaunchLines @() -Reached @($script:called)) | Should -HaveCount 0
     }
-    It 'must-fire: the same test with no declaration is named' {
+    It 'must-fire: the same test reaching no launching name is named' {
         $test = (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:script)
@@ -437,12 +651,12 @@ def {0}({1}):
     assert {0}({1}) == 0
 '@ -f $script:called, $script:script)) | Should -Be @($test)
     }
-    It 'must-fire: a declaration naming another callable leaves the test named' {
+    It 'must-fire: a test reaching only another launching name is named' {
         $test = (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:script)
-        Get-Unlaunched @("$script:gateProcessMark $(Get-LowercaseToken)", $test, (@'
+        @(Get-PythonTestsStartingNoProcess -Lines @($test, (@'
     assert {0}({1}) == 0
-'@ -f $script:called, $script:script)) | Should -Be @($test)
+'@ -f $script:called, $script:script)) -LaunchLines @() -Reached @(Get-LowercaseToken) | ForEach-Object Raw) | Should -Be @($test)
     }
 }

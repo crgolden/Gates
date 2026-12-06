@@ -66,6 +66,26 @@ const {0} = {1};
         $lines = @($first, $regex, $literal)
         (Get-Found ($lines -join "`n")).Line | Should -Be ($lines.IndexOf($literal) + 1)
     }
+    It 'must-fire: a String call with no argument assigned' {
+        (Get-Found (@'
+const {0} = String();
+'@ -f (Get-Local))).Category | Should -Be $script:assignedEmptyStringCategory
+    }
+    It 'must-fire: a String construction with no argument returned' {
+        (Get-Found (@'
+    return new String();
+'@)).Category | Should -Be $script:returnsEmptyStringCategory
+    }
+    It 'must-fire: ?? a String call with no argument' {
+        (Get-Found (@'
+const {0} = {1} ?? String();
+'@ -f (Get-Local), (Get-Local))).Category | Should -Be $script:nullCoalesceToEmptyCategory
+    }
+    It 'must-fire: a String call with no argument handed to a call' {
+        (Get-Found (@'
+{0}(String());
+'@ -f (Get-Local))).Category | Should -Be $script:emptyStringArgumentCategory
+    }
 }
 
 Describe 'Get-ScriptEmptyStringFinding: the allowed positions and lookalikes' {
@@ -102,6 +122,31 @@ export const {0} = (): string => {1}("{2} ?? '' {0}");
     It 'control: an empty string spelled in a comment' {
         Get-Found (@'
 // const {0} = '';
+'@ -f (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a String call converting a value' {
+        Get-Found (@'
+const {0} = String({1});
+'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a member named String called with no argument' {
+        Get-Found (@'
+const {0} = {1}.String();
+'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a String call with no argument compared' {
+        Get-Found (@'
+export const {0} = ({1}: string): boolean => {1} === String();
+'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a String call with no argument handed to replace' {
+        Get-Found (@'
+export const {0} = ({1}: string): string => {1}.replace(/\/$/, String());
+'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+    }
+    It 'control: a String call with no argument spelled in a comment' {
+        Get-Found (@'
+// const {0} = String();
 '@ -f (Get-Local)) | Should -HaveCount 0
     }
     It 'control: a non-empty template returned' {

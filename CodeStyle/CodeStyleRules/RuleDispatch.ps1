@@ -229,9 +229,22 @@ function Get-TestLanguageRow([object[]]$Entries, [scriptblock]$ReadLines) {
     }
 }
 
+function Get-RepoPythonModuleIndex([object[]]$Entries, [string]$Repo) {
+    New-PythonModuleIndex -Modules @($Entries | Where-Object { $_.Repo -eq $Repo -and $_.File.Extension -eq $script:pythonModuleExtension } | ForEach-Object {
+            [pscustomobject]@{ Name = ConvertTo-PythonModuleName -RelativePath $_.File.FullName.Substring($_.RepoRoot.Length); Handle = $_ }
+        })
+}
+
 function Get-TestTierRow([object[]]$Entries, [scriptblock]$ReadLines) {
+    $indexes = @{}
+    $memos = @{}
     foreach ($entry in $Entries) {
         if (-not (Test-ProcessLaunchExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule $script:testTierRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
-        foreach ($finding in @(Get-TestTierFinding -Extension $entry.File.Extension -Name $entry.File.Name -Area $entry.Area -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testTierRule -Finding $finding }
+        if (-not $indexes.ContainsKey($entry.Repo)) {
+            $indexes[$entry.Repo] = Get-RepoPythonModuleIndex -Entries $Entries -Repo $entry.Repo
+            $memos[$entry.Repo] = @{}
+        }
+        $tier = @{ Extension = $entry.File.Extension; Name = $entry.File.Name; Area = $entry.Area; Lines = @(& $ReadLines $entry); Modules = $indexes[$entry.Repo]; ReadLines = $ReadLines; Memo = $memos[$entry.Repo] }
+        foreach ($finding in @(Get-TestTierFinding @tier)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testTierRule -Finding $finding }
     }
 }
