@@ -21,7 +21,7 @@ $script:bindingPattern = [regex]::new(
     '\b' + $script:bindingLead + ' (?<languages>' + [regex]::Escape($script:everyLanguagePhrase) + '|(?:' + $script:bindingWordPattern + ')(?:' +
     [regex]::Escape($script:bindingLanguageSeparator) + '(?:' + $script:bindingWordPattern + '))*)(?<tests>' +
     [regex]::Escape($script:bindingLanguageSeparator + $script:testFilesPhrase) + ')?\.')
-$script:externalRuleEnforcers = @{ 6 = 'the comment catalog'; 15 = 'the ESLint plugin'; 16 = 'the ESLint plugin' }
+$script:externalRuleEnforcers = @{ 6 = 'the comment catalog'; 7 = 'review'; 15 = 'the ESLint plugin'; 16 = 'the ESLint plugin' }
 $script:lineScanExtensions = @($script:csharpSourceExtension) + $script:scriptExtensions + @($script:astroExtension)
 $script:codeStyleDocument = 'CODE-STYLE.md'
 $script:armProblemJoin = '; '
@@ -59,12 +59,11 @@ function Get-RuleArmExtension([int]$Rule) {
         3 { return @($script:csharpSourceExtension) }
         4 { return @($script:csharpSourceExtension) }
         5 { return @($script:csharpSourceExtension) }
-        7 { return @((Get-ScanExtensionMap).Keys) }
         8 { return @($script:csharpSourceExtension) }
         9 { return $script:lineScanExtensions }
         10 { return $script:lineScanExtensions }
         11 { return $script:copyScanExtensions + $script:powerShellExtensions }
-        12 { return $script:lineScanExtensions + @($script:pythonModuleExtension) + $script:powerShellExtensions }
+        12 { return $script:lineScanExtensions + @($script:pythonModuleExtension) }
         13 { return @($script:csharpSourceExtension) + $script:loggingFileExtensions }
         14 { return $markup }
         17 { return $script:lineScanExtensions + $script:timeoutFileExtensions }

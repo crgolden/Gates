@@ -2,6 +2,7 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RowCache.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     $script:files = @{}
@@ -66,7 +67,7 @@ Describe 'the code-style catalog row cache' {
     It 'must-miss: a change to the file''s text gives another key' {
         Get-ChangedCacheKey -Change @{ TextDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
-    It 'must-miss: a change to any file of the repo gives another key' {
+    It 'must-miss: a change to the repo digest gives another key' {
         Get-ChangedCacheKey -Change @{ RepoDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'control: the same rules in another order give the same key' {
@@ -75,6 +76,19 @@ Describe 'the code-style catalog row cache' {
     It 'must-miss: an edit to any file of the repo changes its digest' {
         $relPath = Get-LowercaseToken
         Get-RepoScanDigest -Entries @{ $relPath = Get-LowercaseToken } | Should -Not -Be (Get-RepoScanDigest -Entries @{ $relPath = Get-LowercaseToken })
+    }
+    It 'must-miss: a C# file''s key carries the repo digest, since its rows read the repo''s C# facts' {
+        $digest = Get-LowercaseToken
+        Get-FileRepoDigest -Extension $script:csharpSourceExtension -RepoDigest $digest | Should -Be $digest
+    }
+    It 'must-hit: a file of any other language keeps its key when another file of the repo changes' {
+        Get-FileRepoDigest -Extension $script:pythonModuleExtension -RepoDigest (Get-LowercaseToken) | Should -BeNullOrEmpty
+    }
+    It 'must-count: every C# input of a repo counts toward its digest, in any case' {
+        @($script:repoCSharpInputExtensions | ForEach-Object { Test-RepoDigestInput -Extension $_.ToUpperInvariant() }) | Should -Not -Contain $false
+    }
+    It 'control: a file of another language is no C# input' {
+        Test-RepoDigestInput -Extension $script:powerShellScriptExtension | Should -BeFalse
     }
     It 'must-miss: an edit to any catalog code file changes the code digest' {
         $path = Get-CachePath

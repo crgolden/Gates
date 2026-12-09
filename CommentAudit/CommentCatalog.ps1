@@ -376,7 +376,7 @@ function Get-CommentScanRoot([string]$WorkspaceRoot, [string]$Repo, [string]$Rep
 
 function Get-CommentScanFile([string]$ScanRoot, [string]$PathsFile) {
     $paths = if ($PathsFile) { @(Read-GateFileLine -Path $PathsFile) }
-    $items = @(Find-GateFileItem -Root $ScanRoot | Where-Object { (Test-CatalogScanFile -File $_ -Catalog 'Comment catalog') -and -not (Test-Excluded -file $_) })
+    $items = @(Get-ScanItem -ScanRoot $ScanRoot | Where-Object { (Test-CatalogScanFile -File $_ -Catalog 'Comment catalog') -and -not (Test-Excluded -file $_) })
     Select-ScanPath -PathSet (Get-ScanPathSet -Root $ScanRoot -Paths $paths) -Items $items
 }
 

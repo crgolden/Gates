@@ -61,6 +61,16 @@ function Get-StyleFileRow([object[]]$Entries, [scriptblock]$ReadText) {
     }
 }
 
+function Get-FleetManifestRow([AllowNull()][string]$Manifest, [scriptblock]$Entries, [scriptblock]$RepoEntries, [scriptblock]$ReadLines) {
+    if ([string]::IsNullOrWhiteSpace($Manifest)) {
+        Show-GateConsoleLine ($script:fleetManifestUnnamed -f $script:fleetManifestVariable)
+        return
+    }
+    if (-not (Test-GateFile -Path $Manifest)) { throw ($script:fleetManifestAbsent -f $Manifest) }
+    $terms = ConvertTo-FleetTerm (Read-GateFileText -Path $Manifest | ConvertFrom-Json)
+    Get-FleetLiteralRow -Entries @(& $Entries) -RepoEntries @(& $RepoEntries) -Terms $terms -ReadLines $ReadLines
+}
+
 function Get-FleetLiteralRow([object[]]$Entries, [object[]]$RepoEntries, $Terms, [scriptblock]$ReadLines) {
     $pathsByRepo = @{}
     foreach ($group in @($RepoEntries | Group-Object Repo)) {
@@ -144,22 +154,6 @@ function Get-LoggingRow([object[]]$Entries, [scriptblock]$ReadLines) {
     }
 }
 
-function Get-LayerFolderRow([object[]]$Entries) {
-    foreach ($entry in $Entries) {
-        $finding = Get-LayerFolderFinding -RelPath ([IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.FullName))
-        if ($finding) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:layerFolderRule -Finding $finding }
-    }
-}
-
-function Get-PesterTestLogicRow([object[]]$Entries, [scriptblock]$ReadLines) {
-    foreach ($entry in $Entries) {
-        if ($script:powerShellExtensions -notcontains $entry.File.Extension -or $entry.Area -ne $script:scanUnitArea) { continue }
-        foreach ($finding in @(Get-TestBodyFinding -Rules @($script:testLogicRule) -Area $entry.Area -Extension $entry.File.Extension -Lines @(& $ReadLines $entry))) {
-            ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testLogicRule -Finding $finding
-        }
-    }
-}
-
 function Get-TimeoutFileRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
         if ($script:timeoutFileExtensions -notcontains $entry.File.Extension) { continue }
@@ -174,8 +168,9 @@ function Get-PowerShellTestDataRow([object[]]$Entries, [scriptblock]$ReadLines, 
     }
 }
 
-function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines) {
+function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines, [object[]]$Lookup = $Entries) {
     $judged = @($Entries | Where-Object { $script:unitIsolationExtensions -contains $_.File.Extension })
+    $known = @($Lookup | Where-Object { $script:unitIsolationExtensions -contains $_.File.Extension })
     foreach ($entry in $judged) {
         $code = Get-JudgedCode -Extension $entry.File.Extension -Lines @(& $ReadLines $entry)
         $kind = Get-UnitIsolationKind -Extension $code.Extension -Name $entry.File.Name -Area $entry.Area -IsTest $entry.IsTest -RelPath $entry.Rel
@@ -184,10 +179,13 @@ function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines) {
         $findings = @(Get-UnitIsolationLine -Kind $kind -Lines $lines)
         if ($kind -eq $script:powerShellUnitTestKind) {
             $sources = @{}
-            foreach ($source in @(Get-PowerShellDotSource -Lines $lines)) {
-                $match = Select-RepoFileByName -Entries $judged -Name $source.Name -Repo $entry.Repo
-                if ($match) { $sources[$source.Name] = @(& $ReadLines $match) }
+            $repo = $entry.Repo
+            $read = {
+                param($Name)
+                $match = Select-RepoFileByName -Entries $known -Name $Name -Repo $repo
+                if ($match) { & $ReadLines $match }
             }
+            foreach ($source in @(Get-PowerShellDotSourceWalk -Lines $lines -Lookup $read)) { $sources[$source.Name] = $source.Lines }
             $findings += @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $sources)
         }
         foreach ($finding in $findings) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:unitIsolationRule -Finding $finding }
@@ -230,18 +228,18 @@ function Get-TestLanguageRow([object[]]$Entries, [scriptblock]$ReadLines) {
 }
 
 function Get-RepoPythonModuleIndex([object[]]$Entries, [string]$Repo) {
-    New-PythonModuleIndex -Modules @($Entries | Where-Object { $_.Repo -eq $Repo -and $_.File.Extension -eq $script:pythonModuleExtension } | ForEach-Object {
+    ConvertTo-PythonModuleIndex -Modules @($Entries | Where-Object { $_.Repo -eq $Repo -and $_.File.Extension -eq $script:pythonModuleExtension } | ForEach-Object {
             [pscustomobject]@{ Name = ConvertTo-PythonModuleName -RelativePath $_.File.FullName.Substring($_.RepoRoot.Length); Handle = $_ }
         })
 }
 
-function Get-TestTierRow([object[]]$Entries, [scriptblock]$ReadLines) {
+function Get-TestTierRow([object[]]$Entries, [scriptblock]$ReadLines, [object[]]$Lookup = $Entries) {
     $indexes = @{}
     $memos = @{}
     foreach ($entry in $Entries) {
         if (-not (Test-ProcessLaunchExtension -Extension $entry.File.Extension) -or -not (Test-RuleJudgesFile -Rule $script:testTierRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         if (-not $indexes.ContainsKey($entry.Repo)) {
-            $indexes[$entry.Repo] = Get-RepoPythonModuleIndex -Entries $Entries -Repo $entry.Repo
+            $indexes[$entry.Repo] = Get-RepoPythonModuleIndex -Entries $Lookup -Repo $entry.Repo
             $memos[$entry.Repo] = @{}
         }
         $tier = @{ Extension = $entry.File.Extension; Name = $entry.File.Name; Area = $entry.Area; Lines = @(& $ReadLines $entry); Modules = $indexes[$entry.Repo]; ReadLines = $ReadLines; Memo = $memos[$entry.Repo] }

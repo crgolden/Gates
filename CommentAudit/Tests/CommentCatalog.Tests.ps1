@@ -2,9 +2,14 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateConsoleIO.ps1')
+    Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGitWithError { throw [InvalidOperationException]::new() }
     Mock Show-GateConsoleLine { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CommentCatalog.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanListing.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
 
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
@@ -427,8 +432,12 @@ export const {1} = 1;
 
     Mock Get-GateItemPath { $Path }
     Mock Test-GateDirectory { $true }
-    Mock Find-GateFileItem {
-        @($script:files.Keys | Where-Object { $_.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) } | Sort-Object | ForEach-Object { [IO.FileInfo]::new($_) })
+    Mock Test-GatePath { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildDirectory { throw [InvalidOperationException]::new() }
+    Mock Get-GateFileItem { throw [InvalidOperationException]::new() }
+    Mock Find-GateFileItem { throw [InvalidOperationException]::new() }
+    Mock Get-ScanItem {
+        @($script:files.Keys | Where-Object { $_.StartsWith("$ScanRoot\", [StringComparison]::OrdinalIgnoreCase) } | Sort-Object | ForEach-Object { [IO.FileInfo]::new($_) })
     }
     Mock Read-GateFileText { $script:files[$Path] }
     Mock Read-GateFileLine { throw [InvalidOperationException]::new() }

@@ -56,7 +56,7 @@ shipped, and a new ability is an optional key.
 | `Schema` | `1` |
 | `Repo` | the repo's name, as its gate record and output folder use it |
 | `Workflow` | the CI workflow file the steps follow, relative to the repo; optional |
-| `Sonar` | `ProjectKey`, for the steps that carry a `Sonar` role |
+| `Sonar` | `ProjectKey`, for the steps that carry a `Sonar` role; optional `Branch`, the branch `{sonarBranch}` names in place of the machine's own (`branch-local-<machine>`), for a repo with no CI whose default branch only its gate analyzes |
 | `Probe` | how one test runs alone (below) |
 | `Environment` | variables set for the run when the caller's environment leaves them unset |
 | `Settings` | a JSON file of the repo; each top-level property becomes the token `{setting:<name>}` |
@@ -90,7 +90,11 @@ A step is a hashtable with a `Name` (the workflow step's own name) and exactly o
   of them covers it.
 - `JsonSchema = @('<pattern>', ...)`: every file the patterns match (a `!` pattern leaves files out) parses as JSON
   and is valid against the schema file its own `$schema` names, relative to the file (`Test-Json -SchemaFile`, which
-  reads draft 2020-12). A file naming no schema or a schema URL fails, and so do patterns matching no file.
+  reads draft 2020-12). A file naming no schema or a schema URL fails, and so does each pattern that matches no
+  checked file, so a renamed or missing file never drops out of the check unseen.
+- `ScriptAnalyzer = $true`: the library's `Invoke-GateScriptAnalyzer.ps1` over the repo with its root
+  `PSScriptAnalyzerSettings.psd1`, at the version the library's `gate-dependencies.json` pins, judged by its exit. Every
+  PowerShell repo analyzes the same way and keeps no pin of its own.
 - `Sonar = 'issues'`: the open-issue check, with no command. It also fails an analysis whose `ncloc` is absent or
   zero: a scan that indexed no sources has no issues to report, so zero issues alone proves nothing.
 - `Delivery = $true`: a workflow step that checks nothing; its row reads `NOT RUN`.
@@ -106,7 +110,8 @@ fails.
 
 A `Run` argument or a path takes the tokens `{repo}`, `{output}` (`Get-GateOutputDirectory`), `{inspectCache}`,
 `{sonarBranch}`, `{sonarProject}`, `{workflow}` and one `{setting:<name>}` per property of the `Settings` file.
-Logic a manifest cannot express is a script in the repo that a step runs and that reports by its exit code.
+Logic a manifest cannot express is a script in the repo, under `scripts/gate/`, that a step runs and that reports by
+its exit code.
 
 Before anything runs, `Get-GateManifestProblem` refuses an unreadable manifest (an unknown key, a step with no kind
 or with two, a `Needs` naming no step, a step with no `Inputs`, a fast step that needs a full one, a Sonar step in
@@ -130,6 +135,9 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 - **Three things end a gate early,** since nothing after them would be judged on the right tree: the two origin
   steps, and a step input matching no file the gate fingerprints (`Get-StepFingerprint`), since every later carry
   decision would rest on the wrong files.
+- **A step announces itself as it starts.** `Enter-GateStepInFlight` prints `<step>: started <moment>` and the record
+  names it as `currentStep` with `currentStepStartedAt`, so a long step's silence until its row reads as the step
+  running, never as a hang; the step's own output goes to its log under `{output}`.
 - **Steps run one at a time,** in manifest order. A step that parallelizes its own tests does so with its runner's
   own option (Pester's `Run.Parallel`, pytest-xdist's `-n`). Because a probe runs a step's test alone, no step may
   depend on another step's side effects.
@@ -167,9 +175,16 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   own index is never touched. A reader compares that id with the tree as it is now; a record with no `tree` is
   stale.
 - **A rerun catalog scans only the changed files unless its rule code changed.** `Get-CatalogScanScope` scans the
-  whole repo when the code-style catalog's entry script, a `CodeStyleRules` file or `Shared/ScanScopeHelper.ps1`
-  changed (`$gateCatalogRuleCode`), and otherwise only the files changed since its PASS. The comment catalog
+  whole repo when the code-style catalog's entry script, a `CodeStyleRules` file, `Shared/ScanScopeHelper.ps1` or
+  `Shared/ScanListing.ps1` changed (`$gateCatalogRuleCode`), and otherwise only the files changed since its PASS. The comment catalog
   declares no rule code, so any library change scans it whole.
+- **The code-style catalog keeps each file's rows between runs** (`CodeStyleRules/RowCache.ps1`), keyed on the
+  catalog code, the rules, the file's area, path and text, and, for a C# file only, a digest of the repo's C#
+  inputs (`.cs`, `.csproj`, `.editorconfig`), since a C# row reads the repo's string-type facts and no other row
+  reads another file.
+- **Both catalogs read only what git lists.** In a checkout, `Get-ScanItem` (`Shared/ScanListing.ps1`) yields the
+  files `git ls-files -co --exclude-standard` names, the set the fingerprints cover, so gitignored output is never
+  opened; only a folder outside every checkout is walked.
 - **Both catalogs read one extension list:** `Get-ScanExtensionMap` in `Shared/ScanScopeHelper.ps1`, so a row count
   from either catalog means the same set of files. A catalog with no rule for a language reports it as
   unimplemented rather than reading zero as compliance.

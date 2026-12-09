@@ -30,6 +30,7 @@ $script:probePassedLine = 'PROBE: PASSED for the one test named; no verdict was 
 $script:probeFailedLine = 'PROBE: FAILED for the one test named; no gate record or verdict was written'
 $script:gateVerdictLine = '{0}: {1}'
 $script:gateFailedLine = 'GATE: FAILED ({0} failing step(s))'
+$script:gateStepStartedLine = '{0}: started {1}'
 $script:gateStepConcurrencyVariable = 'GATE_STEP_CONCURRENCY'
 $script:cimProcessorClass = 'Win32_Processor'
 $script:cimComputerClass = 'Win32_ComputerSystem'
@@ -74,6 +75,7 @@ function Test-StepCarried([string]$name) {
 function Enter-GateStepInFlight([string]$name) {
     $script:gateCurrentStep = $name
     $script:gateCurrentStepStartedAt = (Get-Date).ToUniversalTime().ToString($script:gateMomentFormat)
+    Publish-GateLine -Text ($script:gateStepStartedLine -f $name, $script:gateCurrentStepStartedAt)
 }
 
 function Enter-AlwaysStep([string]$name) {
@@ -269,6 +271,7 @@ function Complete-Gate {
     Save-GateRun $final
     Exit-GateSlot -Slot $script:gateSlot
     $script:gateSlot = $null
+    if ($drift) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict); Exit-GateRun -Code 1 }
     if ($script:failures -eq 0) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code 0 }
     Publish-GateLine -Text ($script:gateFailedLine -f $script:failures)
     Exit-GateRun -Code 1

@@ -88,6 +88,30 @@ Describe 'Get-CodeStyleCatalog.ps1 -RepoPath, a checkout under another folder na
     }
 }
 
+Describe 'Get-CodeStyleCatalog.ps1 -RepoPath, a git checkout' {
+    BeforeAll {
+        $script:gitCheckout = Join-Path (Join-Path $TestDrive (Get-LowercaseToken)) (Get-LowercaseToken)
+        $script:ignoredFolder = Get-LowercaseToken
+        $script:keptScript = Get-ScriptName
+        Write-Fixture (Join-Path $script:gitCheckout $script:keptScript) @"
+if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
+"@
+        Write-Fixture (Join-Path (Join-Path $script:gitCheckout $script:ignoredFolder) (Get-ScriptName)) @"
+if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
+"@
+        git -C $script:gitCheckout init --quiet
+        git -C $script:gitCheckout config core.fsmonitor false
+        $excludes = Join-Path $TestDrive (Get-LowercaseToken)
+        Write-Fixture $excludes @($script:ignoredFolder)
+        git -C $script:gitCheckout config core.excludesFile $excludes
+        $script:gitCsv = Get-OutputPath
+        $script:gitRun = Invoke-Catalog @{ RepoPath = $script:gitCheckout; Rule = $script:machineBranchRule; OutputPath = $script:gitCsv }
+    }
+    It 'must read: an untracked file git does not ignore is judged, and a file under an ignored folder is not read' {
+        @(Import-Csv -LiteralPath $script:gitCsv).Path | Should -Be @(Join-Path (Split-Path -Leaf $script:gitCheckout) $script:keptScript) -Because ($script:gitRun.Lines -join [Environment]::NewLine)
+    }
+}
+
 Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
     It 'must-fail: rule 29 with an absent fleet manifest' {
         $absent = Get-OutputPath

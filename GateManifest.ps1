@@ -3,7 +3,11 @@ $script:gateLibraryScript = 'GateCommon.ps1'
 $script:gateEntryScript = 'Invoke-RepoGate.ps1'
 $script:gateManifestAnalyzerSettings = 'PSScriptAnalyzerSettings.psd1'
 $script:gateManifestSchemas = @(1)
-$script:gateManifestStepKinds = @('Run', 'Tool', 'Delivery', 'NodeInstall', 'PlaywrightInstall', 'PublishCommand', 'Mutation', 'Pester', 'JsonSchema')
+$script:gateManifestAnalyzerEntry = 'Invoke-GateScriptAnalyzer.ps1'
+$script:gateManifestAnalyzerToolFiles = @($script:gateManifestAnalyzerEntry, 'ScriptAnalyzerReport.ps1', 'gate-dependencies.json')
+$script:gateManifestAnalyzerPathOption = '-Path'
+$script:gateManifestAnalyzerSettingsOption = '-Settings'
+$script:gateManifestStepKinds = @('Run', 'Tool', 'Delivery', 'NodeInstall', 'PlaywrightInstall', 'PublishCommand', 'Mutation', 'Pester', 'JsonSchema', 'ScriptAnalyzer')
 $script:gateManifestStepKeys = @('Name', 'Sonar', 'Inputs', 'Needs', 'Always', 'Volatile', 'Check', 'Remove', 'WorkingDirectory', 'Environment', 'Tier') + $script:gateManifestStepKinds
 $script:fastTier = 'Fast'
 $script:fullTier = 'Full'
@@ -172,7 +176,7 @@ function Read-GateManifest([string]$RepoPath) {
 }
 
 function Test-ManifestUsesPowerShellModule($Manifest) {
-    if (@($Manifest.Steps | Where-Object { $_.ContainsKey('Pester') }).Count) { return $true }
+    if (@($Manifest.Steps | Where-Object { $_.ContainsKey('Pester') -or $_.ScriptAnalyzer }).Count) { return $true }
     $roots = $Manifest.Probe.Roots
     return $roots -is [hashtable] -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
 }
@@ -322,10 +326,15 @@ function Get-ManifestStepInput($Step) {
     return @($patterns) + $script:gateManifestFile
 }
 
+function Get-ManifestSonarBranch($Manifest) {
+    if (-not [string]::IsNullOrWhiteSpace($Manifest.Sonar.Branch)) { return [string]$Manifest.Sonar.Branch }
+    Get-SonarBranchName
+}
+
 function Get-ManifestTokenTable($Manifest, [string]$RepoPath) {
     $output = Get-GateOutputDirectory $Manifest.Repo
     $tokens = @{
-        $script:repoToken = $RepoPath; $script:outputToken = $output; $script:inspectCacheToken = (New-InspectCodeCache $output); $script:sonarBranchToken = (Get-SonarBranchName)
+        $script:repoToken = $RepoPath; $script:outputToken = $output; $script:inspectCacheToken = (New-InspectCodeCache $output); $script:sonarBranchToken = (Get-ManifestSonarBranch -Manifest $Manifest)
         $script:sonarProjectToken = [string]$Manifest.Sonar.ProjectKey; $script:workflowToken = [string]$Manifest.Workflow
     }
     foreach ($setting in @(Get-ManifestSetting -Manifest $Manifest -RepoPath $RepoPath)) { $tokens[($script:settingTokenFormat -f $setting.Name)] = [string]$setting.Value }
@@ -355,7 +364,13 @@ function Invoke-ManifestNodeInstall($Step, [hashtable]$Tokens) {
 }
 
 function Test-ManifestKindStep($Step) {
-    [bool]($Step.Tool -or $Step.ContainsKey('NodeInstall') -or $Step.PlaywrightInstall -or $Step.PublishCommand -or $Step.Mutation -or $Step.JsonSchema -or $Step.Pester)
+    [bool]($Step.Tool -or $Step.ContainsKey('NodeInstall') -or $Step.PlaywrightInstall -or $Step.PublishCommand -or $Step.Mutation -or $Step.JsonSchema -or $Step.ScriptAnalyzer -or $Step.Pester)
+}
+
+function Get-ManifestScriptAnalyzerCommand([hashtable]$Tokens, [string]$LibraryRoot = $PSScriptRoot) {
+    @($script:childPowerShell) + $script:childPowerShellFileArguments + @(
+        (Join-Path $LibraryRoot $script:gateManifestAnalyzerEntry), $script:gateManifestAnalyzerPathOption, $Tokens.repo,
+        $script:gateManifestAnalyzerSettingsOption, (Join-Path $Tokens.repo $script:gateManifestAnalyzerSettings))
 }
 
 function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
@@ -382,6 +397,12 @@ function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
     }
     if ($Step.JsonSchema) {
         Test-JsonSchemaStep -Name $name -RepoPath $Tokens.repo -Patterns @($Step.JsonSchema) -Files @($script:gateManifest.Keys)
+        return
+    }
+    if ($Step.ScriptAnalyzer) {
+        foreach ($file in $script:gateManifestAnalyzerToolFiles) { Use-GateModule $file }
+        Invoke-ManifestCommand -Command (Get-ManifestScriptAnalyzerCommand -Tokens $Tokens) -Folder $Tokens.repo
+        Assert-StepExit $name
         return
     }
     Invoke-ManifestCommand -Command (Get-ManifestPesterCommand -Pester $Step.Pester -Tokens $Tokens -Throttle (Get-StepConcurrency)) -Folder $Tokens.repo

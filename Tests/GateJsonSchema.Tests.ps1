@@ -84,6 +84,13 @@ Describe 'Test-JsonSchemaStep' {
         Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:step -and $detail -eq ($script:jsonSchemaNoMatch -f $script:pattern) }
         Should -Invoke Write-Row -Times 0 -Exactly
     }
+    It 'must-fail: one pattern that matches no file fails the step, naming it, though another pattern matched' {
+        $missing = "$(Get-LowercaseToken)/$(Get-LowercaseToken)"
+        $repo = Get-SchemaRepo -Files @{ $script:schemaFile = $script:schema; $script:dataFile = $script:valid }
+        Test-JsonSchemaStep -Name $script:step -RepoPath $repo -Patterns @($script:pattern, $missing) -Files @($script:dataFile, $script:schemaFile)
+        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:step -and $detail -eq ($script:jsonSchemaNoMatch -f $missing) }
+        Should -Invoke Write-Row -Times 0 -Exactly
+    }
     It 'control: a pattern opening ! leaves its files out of the check' {
         $broken = "$($script:dataFolder)/$(Get-LowercaseToken)"
         $repo = Get-SchemaRepo -Files @{ $script:schemaFile = $script:schema; $script:dataFile = $script:valid; $broken = Get-LowercaseToken }

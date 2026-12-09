@@ -29,7 +29,8 @@ function Get-JsonSchemaProblem([string]$RepoPath, [string]$File) {
 function Test-JsonSchemaStep([string]$Name, [string]$RepoPath, [string[]]$Patterns, [string[]]$Files) {
     Use-GateModule $script:gateJsonSchemaModule
     $checked = @($Files | Where-Object { $_ -and (Test-StepInputMatch -file $_ -patterns $Patterns) } | Sort-Object)
-    if (-not $checked.Count) { Stop-GateRun $Name ($script:jsonSchemaNoMatch -f ($Patterns -join ', ')); return }
+    $unmatched = @($Patterns | Where-Object { -not $_.StartsWith($script:gateInputExcludeMark) } | Where-Object { $pattern = $_; -not @($checked | Where-Object { $_ -like $pattern }).Count })
+    if ($unmatched.Count) { Stop-GateRun $Name ($script:jsonSchemaNoMatch -f ($unmatched -join ', ')); return }
     $problems = @($checked | ForEach-Object { Get-JsonSchemaProblem -RepoPath $RepoPath -File $_ } | Where-Object { $_ })
     foreach ($problem in $problems) { Publish-GateLine -Text ($script:jsonSchemaProblemLine -f $problem) }
     if ($problems.Count) { Stop-GateRun $Name ($script:jsonSchemaFailed -f $problems.Count, $checked.Count); return }

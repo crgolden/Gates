@@ -313,6 +313,7 @@ Describe 'Get-GateToolManifest and Get-GateFingerprint' {
         $missing = "$catalogFolder/$(Get-Name)$($script:powerShellScriptExtension)"
         $script:libraryFiles = @{ $script:widget = (Get-Word); (Join-Path $script:gateLibraryRoot $script:catalogFile) = (Get-Word) }
         $script:gateCatalogToolFiles = @{ (Get-Name) = @($script:catalogFile, $missing) }
+        $script:gateManifestAnalyzerToolFiles = @()
         $script:repo = Join-Path $TestDrive (Get-Name)
         Mock Get-GateChildFile { }
         Mock Get-GateChildFile { $script:widget } -ParameterFilter { $Path -eq $script:gateLibraryRoot -and $Filter -eq $script:gateModuleFilter }
@@ -321,6 +322,12 @@ Describe 'Get-GateToolManifest and Get-GateFingerprint' {
     }
     It 'must-hash: every Gate module and every catalog file that exists' {
         @((Get-GateToolManifest).Keys) | Should -Be (Get-OrdinalOrder @($script:catalogFile, $script:moduleName))
+    }
+    It 'must-hash: the analyzer step''s library files, so a pin or analyzer change reruns it' {
+        $analyzerFile = Get-Name
+        $script:gateManifestAnalyzerToolFiles = @($analyzerFile)
+        $script:libraryFiles[(Join-Path $script:gateLibraryRoot $analyzerFile)] = Get-Word
+        @((Get-GateToolManifest).Keys) | Should -Be (Get-OrdinalOrder @($script:catalogFile, $script:moduleName, $analyzerFile))
     }
     It 'must-change: an edit to a library file changes the fingerprint' {
         $manifest = [ordered]@{ "$(Get-Word)/$(Get-Word).$(Get-Word)" = (Get-Word) }

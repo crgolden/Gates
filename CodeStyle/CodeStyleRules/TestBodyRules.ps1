@@ -14,9 +14,6 @@ $script:tryCatchKind = 'try-catch'
 $script:tryExceptKind = 'try-except'
 $script:ternaryKind = 'ternary'
 $script:useExpectThrowDisposition = 'use-expect-throw'
-$script:splitIntoItsDisposition = 'split-into-its'
-$script:useShouldThrowDisposition = 'use-should-throw'
-$script:pesterTestCommand = 'It'
 $script:generatedTheoryDataFormat = 'generated-theory-data-in-{0}'
 $script:aaaMissingFormat = 'aaa-missing-in-{0}'
 $script:splitTestDisposition = 'restructure-split-test'
@@ -46,7 +43,6 @@ function Get-TestBodyFinding([int[]]$Rules, [string]$Area, [string]$Extension, [
             'TypeScript' { Search-TsTestLogic -area $Area -lines $Lines }
             'JavaScript' { Search-TsTestLogic -area $Area -lines $Lines }
             'Python' { Search-PyTestLogic -lines $Lines }
-            'PowerShell' { Search-PesterTestLogic -area $Area -lines $Lines }
         }
     }
     if ($Rules -contains $script:aaaRule -and $language -eq 'CSharp') { Search-TestAaa -area $Area -lines $Lines }
@@ -248,44 +244,6 @@ $script:typeScriptLogicShapes = @(
     @{ Pattern = '\?\?'; Kind = $script:nullCoalesceKind; Disposition = $script:splitTestDisposition }
     @{ Pattern = $script:ternaryPattern; Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition }
 )
-
-$script:pesterLogicShapes = @(
-    @{ Type = [Management.Automation.Language.IfStatementAst]; Kind = $script:ifKind; Disposition = $script:splitTestDisposition }
-    @{ Type = [Management.Automation.Language.SwitchStatementAst]; Kind = $script:switchKind; Disposition = $script:splitTestDisposition }
-    @{ Type = [Management.Automation.Language.LoopStatementAst]; Kind = $script:loopKind; Disposition = $script:splitIntoItsDisposition }
-    @{ Type = [Management.Automation.Language.TryStatementAst]; Kind = $script:tryCatchKind; Disposition = $script:useShouldThrowDisposition }
-    @{ Type = [Management.Automation.Language.TernaryExpressionAst]; Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition }
-)
-$script:pesterCoalesceOperators = @([Management.Automation.Language.TokenKind]::QuestionQuestion, [Management.Automation.Language.TokenKind]::QuestionQuestionEquals)
-
-function Get-PesterLogicShape([Management.Automation.Language.Ast]$Node) {
-    foreach ($shape in $script:pesterLogicShapes) {
-        if ($Node -is $shape.Type) { return $shape }
-    }
-    $operator = if ($Node -is [Management.Automation.Language.BinaryExpressionAst] -or $Node -is [Management.Automation.Language.AssignmentStatementAst]) { $Node.Operator }
-    if ($null -ne $operator -and $script:pesterCoalesceOperators -contains $operator) {
-        return @{ Kind = $script:nullCoalesceKind; Disposition = $script:splitTestDisposition }
-    }
-}
-
-function Get-PesterTestBody([Management.Automation.Language.CommandAst]$Test) {
-    @($Test.CommandElements | Where-Object { $_ -is [Management.Automation.Language.ScriptBlockExpressionAst] }) | Select-Object -Last 1
-}
-
-function Search-PesterTestLogic($area, $lines) {
-    $ast = [Management.Automation.Language.Parser]::ParseInput(($lines -join "`n"), [ref]$null, [ref]$null)
-    $tests = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $script:pesterTestCommand }, $true)
-    foreach ($test in $tests) {
-        $body = Get-PesterTestBody -Test $test
-        if (-not $body) { continue }
-        $name = $script:testAtLineFormat -f $test.Extent.StartLineNumber
-        foreach ($node in $body.FindAll({ param($candidate) $null -ne (Get-PesterLogicShape -Node $candidate) }, $true)) {
-            $shape = Get-PesterLogicShape -Node $node
-            $line = $node.Extent.StartLineNumber
-            ConvertTo-RuleFinding -Line $line -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $shape.Kind, $name) -Disposition $shape.Disposition -Raw $lines[$line - 1]
-        }
-    }
-}
 
 function Get-LogicShapeFinding([object[]]$Shapes, $lineNum, $area, [string]$testName, $code, $raw) {
     foreach ($shape in $Shapes) {

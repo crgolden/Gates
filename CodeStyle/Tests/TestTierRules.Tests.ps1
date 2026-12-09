@@ -8,7 +8,7 @@ BeforeAll {
 
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
     function Get-PythonTestName { "$script:pythonTestPrefix$(Get-LowercaseToken)" }
-    function Get-ModuleName([int]$Parts) { @(1..$Parts | ForEach-Object { Get-LowercaseToken }) -join $script:pythonModuleSeparator }
+    function Get-ModuleName([int]$Parts = (Get-GeneratedNumber -Maximum $script:generatedTokenLength)) { @(1..$Parts | ForEach-Object { Get-LowercaseToken }) -join $script:pythonModuleSeparator }
 }
 
 Describe 'Get-TestTierFinding' {
@@ -66,7 +66,7 @@ def {0}():
 '@ -f (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: a Python integration test calling a name imported from a repo module that starts a process' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         $function = Get-LowercaseToken
         $source = Split-Fixture (@'
 import subprocess
@@ -117,25 +117,25 @@ ${0} = Join-Path ${1} '{2}{3}'
 
 Describe 'Get-PythonImportBinding' {
     It 'must-bind: an imported module to its own dotted name' {
-        $module = Get-ModuleName 3
+        $module = Get-ModuleName
         $binding = @(Get-PythonImportBinding -Lines @("$script:pythonImportKeyword $module"))
         @($binding.Local, $binding.Module) | Should -Be @($module, $module)
         $binding.Member | Should -BeNullOrEmpty
     }
     It 'must-bind: an imported module to its alias' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         $alias = Get-LowercaseToken
         @(Get-PythonImportBinding -Lines @("$script:pythonImportKeyword $module $script:pythonAliasKeyword $alias")).Local | Should -Be @($alias)
     }
     It 'must-bind: each name a from-import names, with its module' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         $names = @((Get-LowercaseToken), (Get-LowercaseToken))
         $binding = @(Get-PythonImportBinding -Lines @("$script:pythonFromKeyword $module $script:pythonImportKeyword $($names -join "$script:pythonImportJoin ")"))
         $binding.Member | Should -Be $names
         $binding.Module | Should -Be @($module, $module)
     }
     It 'must-bind: a parenthesized from-import spanning lines' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         $names = @((Get-LowercaseToken), (Get-LowercaseToken))
         $lines = Split-Fixture (@'
 {0} {1} {2} (
@@ -155,7 +155,7 @@ Describe 'Get-PythonImportBinding' {
     }
 }
 
-Describe 'ConvertTo-PythonModuleName and New-PythonModuleIndex' {
+Describe 'ConvertTo-PythonModuleName and ConvertTo-PythonModuleIndex' {
     It 'must-name: a module by its folders and file' {
         $parts = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         ConvertTo-PythonModuleName -RelativePath "\$($parts -join '\')$script:pythonModuleExtension" | Should -Be ($parts -join $script:pythonModuleSeparator)
@@ -167,13 +167,13 @@ Describe 'ConvertTo-PythonModuleName and New-PythonModuleIndex' {
     It 'must-index: a module under each of its dotted tails' {
         $parts = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         $handle = Get-LowercaseToken
-        $index = New-PythonModuleIndex -Modules @([pscustomobject]@{ Name = $parts -join $script:pythonModuleSeparator; Handle = $handle })
-        @($index[$parts[1..2] -join $script:pythonModuleSeparator], $index[$parts[2]]) | Should -Be @($handle, $handle)
+        $index = ConvertTo-PythonModuleIndex -Modules @([pscustomobject]@{ Name = $parts -join $script:pythonModuleSeparator; Handle = $handle })
+        @($index[$parts[1..($parts.Count - 1)] -join $script:pythonModuleSeparator], $index[$parts[-1]]) | Should -Be @($handle, $handle)
     }
     It 'control: a module''s whole name wins over another module''s tail' {
         $leaf = Get-LowercaseToken
         $whole = Get-LowercaseToken
-        $index = New-PythonModuleIndex -Modules @([pscustomobject]@{ Name = "$(Get-LowercaseToken)$script:pythonModuleSeparator$leaf"; Handle = Get-LowercaseToken }, [pscustomobject]@{ Name = $leaf; Handle = $whole })
+        $index = ConvertTo-PythonModuleIndex -Modules @([pscustomobject]@{ Name = "$(Get-LowercaseToken)$script:pythonModuleSeparator$leaf"; Handle = Get-LowercaseToken }, [pscustomobject]@{ Name = $leaf; Handle = $whole })
         $index[$leaf] | Should -Be $whole
     }
 }
@@ -196,27 +196,27 @@ def {1}({2}):
 '@ -f $script:launcher, $script:quiet, (Get-LowercaseToken))
     }
     It 'must-reach: a launching function imported by name' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         Get-Reached @("$script:pythonFromKeyword $module $script:pythonImportKeyword $script:launcher") @{ $module = $script:source } | Should -Be @($script:launcher)
     }
     It 'control: a function that starts no process, imported by name, reaches nothing' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         Get-Reached @("$script:pythonFromKeyword $module $script:pythonImportKeyword $script:quiet") @{ $module = $script:source } | Should -BeNullOrEmpty
     }
     It 'must-reach: a launching function through the module imported from its package' {
-        $package = Get-ModuleName 2
+        $package = Get-ModuleName
         $leaf = Get-LowercaseToken
         Get-Reached @("$script:pythonFromKeyword $package $script:pythonImportKeyword $leaf") @{ "$package$script:pythonModuleSeparator$leaf" = $script:source } |
             Should -Be @("$leaf$script:pythonModuleSeparator$script:launcher")
     }
     It 'must-reach: a launching function through a module''s alias' {
-        $module = Get-ModuleName 2
+        $module = Get-ModuleName
         $alias = Get-LowercaseToken
         Get-Reached @("$script:pythonImportKeyword $module $script:pythonAliasKeyword $alias") @{ $module = $script:source } | Should -Be @("$alias$script:pythonModuleSeparator$script:launcher")
     }
     It 'must-reach: a function that calls a launching function another module holds' {
-        $inner = Get-ModuleName 2
-        $outer = Get-ModuleName 2
+        $inner = Get-ModuleName
+        $outer = Get-ModuleName
         $relay = Get-LowercaseToken
         $relaySource = Split-Fixture (@'
 {0} {1} {2} {3}
@@ -226,8 +226,8 @@ def {4}():
         Get-Reached @("$script:pythonFromKeyword $outer $script:pythonImportKeyword $relay") @{ $inner = $script:source; $outer = $relaySource } | Should -Be @($relay)
     }
     It 'control: two modules importing each other, neither starting a process, reach nothing' {
-        $first = Get-ModuleName 2
-        $second = Get-ModuleName 2
+        $first = Get-ModuleName
+        $second = Get-ModuleName
         $name = Get-LowercaseToken
         $cycle = @'
 {0} {1}
@@ -238,7 +238,7 @@ def {2}():
         Get-Reached @("$script:pythonFromKeyword $first $script:pythonImportKeyword $name") $sources | Should -BeNullOrEmpty
     }
     It 'control: a module the repo does not hold reaches nothing' {
-        Get-Reached @("$script:pythonFromKeyword $(Get-ModuleName 2) $script:pythonImportKeyword $script:launcher") @{} | Should -BeNullOrEmpty
+        Get-Reached @("$script:pythonFromKeyword $(Get-ModuleName) $script:pythonImportKeyword $script:launcher") @{} | Should -BeNullOrEmpty
     }
 }
 
@@ -496,12 +496,12 @@ def {0}({1}):
         Get-UnreachedAdapter "$(Get-PythonTestName)$script:pythonModuleExtension" @($script:importAdapter, $test, $script:adapterCall) | Should -Be @($test)
     }
     It 'control: a test calling the adapter its file imports from a package is not named' {
-        Get-UnreachedAdapter $script:adapterFile @("$script:pythonFromKeyword $(Get-ModuleName 2) $script:pythonImportKeyword $script:adapterModule", (@'
+        Get-UnreachedAdapter $script:adapterFile @("$script:pythonFromKeyword $(Get-ModuleName) $script:pythonImportKeyword $script:adapterModule", (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -HaveCount 0
     }
     It 'control: a test calling the adapter its file imports by its dotted name is not named' {
-        $whole = "$(Get-ModuleName 2)$script:pythonModuleSeparator$script:adapterModule"
+        $whole = "$(Get-ModuleName)$script:pythonModuleSeparator$script:adapterModule"
         Get-UnreachedAdapter $script:adapterFile @("$script:pythonImportKeyword $whole", (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:directory), (@'

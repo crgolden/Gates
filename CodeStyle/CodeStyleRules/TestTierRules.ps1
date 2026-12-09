@@ -62,6 +62,19 @@ function Get-TestTierFinding([string]$Extension, [string]$Name, [string]$Area, [
     }
 }
 
+function Test-LaunchSkippedLine([string]$Line, [string]$Comment) {
+    $Line -match $Comment -or $Line -match '^\s*["'']' -or $Line -match '^\s*Mock\b' -or $Line -match '\bShould\s+-Invoke\b'
+}
+
+function ConvertTo-LaunchCode([string]$Extension, [string]$Line) {
+    if ($Extension -in $script:tieredExtensions) { return $Line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' }
+    $Line
+}
+
+function Test-PowerShellLaunchLine([string]$Extension, [string]$Line, [string]$Code, [string]$VariableCall) {
+    $script:powerShellExtensions -contains $Extension -and ($Line -match $script:processLaunchExe -or ($VariableCall -and $Code -match $VariableCall))
+}
+
 function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
     $launch = $script:processLaunch[$Extension]
     if (-not $launch) { return }
@@ -70,10 +83,9 @@ function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
     $variableCall = if ($script:powerShellExtensions -contains $Extension) { Get-PowerShellExeVariableCall -Lines $Lines -Index $index }
     foreach ($i in $index) {
         $line = $Lines[$i]
-        if ($line -match $comment -or $line -match '^\s*["'']' -or $line -match '^\s*Mock\b' -or $line -match '\bShould\s+-Invoke\b') { continue }
-        $code = if ($Extension -in $script:tieredExtensions) { $line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' } else { $line }
-        $powerShellLaunch = $script:powerShellExtensions -contains $Extension -and ($line -match $script:processLaunchExe -or ($variableCall -and $code -match $variableCall))
-        if ($code -match $launch -or $powerShellLaunch) {
+        if (Test-LaunchSkippedLine -Line $line -Comment $comment) { continue }
+        $code = ConvertTo-LaunchCode -Extension $Extension -Line $line
+        if ($code -match $launch -or (Test-PowerShellLaunchLine -Extension $Extension -Line $line -Code $code -VariableCall $variableCall)) {
             [pscustomobject]@{ Line = $i + 1; Raw = $line }
         }
     }
@@ -125,7 +137,7 @@ function ConvertTo-PythonModuleName([string]$RelativePath) {
     $parts -join $script:pythonModuleSeparator
 }
 
-function New-PythonModuleIndex([object[]]$Modules) {
+function ConvertTo-PythonModuleIndex([object[]]$Modules) {
     $index = @{}
     foreach ($module in $Modules) { if ($module.Name -and -not $index.ContainsKey($module.Name)) { $index[$module.Name] = $module.Handle } }
     foreach ($module in $Modules) {

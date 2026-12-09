@@ -31,7 +31,7 @@ function Read-GateFileLine {
     [OutputType([string[]])]
     [CmdletBinding()]
     param([string]$Path)
-    Get-Content -LiteralPath $Path
+    [IO.File]::ReadAllLines($Path)
 }
 
 function Read-GateDataFile([string]$Path) {
@@ -141,6 +141,10 @@ function Get-GateChildFile([string]$Path, [string]$Filter) {
 
 function Find-GateFileItem([string]$Root, [string]$Filter = '*') {
     @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter $Filter -ErrorAction SilentlyContinue)
+}
+
+function Get-GateFileItem([string[]]$Path) {
+    @(Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
 }
 
 function Get-GateFileStamp([IO.FileInfo]$Item) {

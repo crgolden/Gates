@@ -2,7 +2,7 @@
 param(
     [string]$WorkspaceRoot = (Get-Location).Path,
     [Parameter(Mandatory)][string]$OutputPath,
-    [int[]]$Rule = @(1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
+    [int[]]$Rule = @(1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
     [string]$Repo,
     [string]$RepoPath,
     [string]$Only,
@@ -27,6 +27,20 @@ function Show-ScanStart([string]$WorkspaceRoot, [int[]]$Rules) {
 
 function Show-ScanProgress([int]$Scanned, [int]$Total) {
     Show-GateConsoleLine -Text "  $Scanned / $Total files scanned..."
+}
+
+$script:phaseTimingLine = '  {0}: {1:N1}s, {2} row(s)'
+
+function Show-PhaseTiming([string]$Phase, [TimeSpan]$Elapsed, [int]$Rows) {
+    Show-GateConsoleLine -Text ($script:phaseTimingLine -f $Phase, $Elapsed.TotalSeconds, $Rows)
+}
+
+function Invoke-TimedPhase([string]$Phase, [scriptblock]$Body) {
+    $before = $rows.Count
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    & $Body
+    $clock.Stop()
+    Show-PhaseTiming -Phase $Phase -Elapsed $clock.Elapsed -Rows ($rows.Count - $before)
 }
 
 function Show-OnlyRuleResult([object[]]$Failing, [string]$Only, [string]$OutputPath) {
@@ -94,6 +108,8 @@ if ($Only) {
 
 . "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1"
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
+. "$PSScriptRoot\..\Shared\ScanListing.ps1"
 
 if ($RepoPath) {
     $RepoPath = Get-GateItemPath -Path $RepoPath
@@ -131,9 +147,10 @@ $script:StringTypeFactCache = @{}
 function Get-RepoStringTypeFact([string]$repo, [string]$relPath) {
     $repoRoot = Get-RepoRootForFile -repo $repo -relPath $relPath
     if (-not $script:StringTypeFactCache.ContainsKey($repoRoot)) {
-        $projects = @(Find-GateFileItem -Root $repoRoot -Filter (Get-ProjectFileFilter) | Where-Object { -not (Test-Excluded -file $_) } |
-                ForEach-Object { Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue })
-        $sources = @(Find-GateFileItem -Root $repoRoot -Filter '*.cs' | Where-Object { -not (Test-Excluded -file $_) } | ForEach-Object {
+        $projects = @(Get-ScanItem -ScanRoot $repoRoot -Filter (Get-ProjectFileFilter) |
+                Where-Object { -not (Test-Excluded -file $_) } | ForEach-Object { Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue })
+        $sources = @(Get-ScanItem -ScanRoot $repoRoot -Filter '*.cs' |
+                Where-Object { -not (Test-Excluded -file $_) } | ForEach-Object {
                 [pscustomobject]@{ Rel = $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\'); Text = Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue }
             } | Where-Object Text)
         $script:StringTypeFactCache[$repoRoot] = Get-StringTypeRepoFact -ProjectTexts $projects -CSharpFiles $sources
@@ -193,14 +210,13 @@ function Add-Row {
 . (Join-Path $PSScriptRoot 'CodeStyleRules\PowerShellTestDataRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\EmptyStringRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\LoggingRules.ps1')
-. (Join-Path $PSScriptRoot 'CodeStyleRules\LayerFolderRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\RuleArms.ps1')
 
 Show-ScanStart -WorkspaceRoot $WorkspaceRoot -Rules $Rule
 
 $scanRoot = if ($RepoPath) { $RepoPath } elseif ($Repo) { Join-Path $WorkspaceRoot $Repo } else { $WorkspaceRoot }
 if (-not (Test-GateDirectory -Path $scanRoot)) { throw "Repo '$Repo' is not a directory under $WorkspaceRoot." }
-$walked = @(Find-GateFileItem -Root $scanRoot |
+$walked = @(Get-ScanItem -ScanRoot $scanRoot |
     Where-Object {
         (Test-CatalogScanFile -File $_ -Catalog 'Code-style catalog') -and -not (Test-Excluded -file $_)
     })
@@ -215,17 +231,21 @@ $scanPaths = Add-RepoCSharpScanPath -PathSet (Get-ScanPathSet -Root $scanRoot -P
 $files = @(Select-ScanPath -Items @($inScope | Where-Object { $script:lineScanExtensions -contains $_.Extension }) -PathSet $scanPaths)
 
 if ($Rule -contains 11) {
-    $copyFiles = @($inScope | Where-Object { $script:copyScanExtensions -contains $_.Extension } | ForEach-Object {
-            ConvertTo-CopyScanFile -File $_ -Repo (Get-RepoName -fullPath $_.FullName -root $WorkspaceRoot) -Rel $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\') -Text (Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue)
-        })
-    Invoke-CopiedProductionTextScan -Files $copyFiles | Add-Row
+    Invoke-TimedPhase -Phase 'copied production text' -Body {
+        $copyFiles = @($inScope | Where-Object { $script:copyScanExtensions -contains $_.Extension } | ForEach-Object {
+                ConvertTo-CopyScanFile -File $_ -Repo (Get-RepoName -fullPath $_.FullName -root $WorkspaceRoot) -Rel $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\') -Text (Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue)
+            })
+        Invoke-CopiedProductionTextScan -Files $copyFiles | Add-Row
+    }
 }
 
 if ($Rule -contains 11 -or $Rule -contains 12) {
-    foreach ($pyFile in @(Select-ScanPath -Items @($inScope | Where-Object { $_.Extension -eq '.py' }) -PathSet $scanPaths)) {
-        $pyRel = $pyFile.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
-        $pyLines = (Read-GateFileText -Path $pyFile.FullName -ErrorAction SilentlyContinue) -split "`r?`n"
-        Get-PythonCatalogRow -Repo (Get-RepoName -fullPath $pyFile.FullName -root $WorkspaceRoot) -Rel $pyRel -Lines $pyLines -Rules $Rule | Add-Row
+    Invoke-TimedPhase -Phase 'Python test data and logic' -Body {
+        foreach ($pyFile in @(Select-ScanPath -Items @($inScope | Where-Object { $_.Extension -eq '.py' }) -PathSet $scanPaths)) {
+            $pyRel = $pyFile.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
+            $pyLines = (Read-GateFileText -Path $pyFile.FullName -ErrorAction SilentlyContinue) -split "`r?`n"
+            Get-PythonCatalogRow -Repo (Get-RepoName -fullPath $pyFile.FullName -root $WorkspaceRoot) -Rel $pyRel -Lines $pyLines -Rules $Rule | Add-Row
+        }
     }
 }
 
@@ -236,8 +256,8 @@ $codeDigest = Get-CatalogCodeDigest -Path (@($PSCommandPath, "$PSScriptRoot\..\S
 $texts = @{}
 foreach ($f in $files) { $texts[$f.FullName] = Read-GateFileText -Path $f.FullName -ErrorAction SilentlyContinue }
 $repoStamps = @{}
-$projectFiles = @(Find-GateFileItem -Root $scanRoot -Filter (Get-ProjectFileFilter))
-foreach ($f in @($walked) + $projectFiles) {
+$projectFiles = @(Get-ScanItem -ScanRoot $scanRoot -Filter (Get-ProjectFileFilter))
+foreach ($f in @(@($walked) + $projectFiles | Where-Object { Test-RepoDigestInput -Extension $_.Extension })) {
     $repo = Get-RepoName -fullPath $f.FullName -root $WorkspaceRoot
     if (-not $repoStamps.ContainsKey($repo)) { $repoStamps[$repo] = @{} }
     $repoStamps[$repo][$f.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')] = Get-GateFileStamp -Item $f
@@ -247,33 +267,36 @@ foreach ($repo in $repoStamps.Keys) { $repoDigests[$repo] = Get-RepoScanDigest -
 $cachedRows = Read-RowCache -Path $rowCachePath
 $keptRows = @{}
 
-$total = $files.Count
-$n = 0
-foreach ($f in $files) {
-    $n++
-    if ($n % 500 -eq 0) { Show-ScanProgress -Scanned $n -Total $total }
+Invoke-TimedPhase -Phase 'line rules' -Body {
+    $total = $files.Count
+    $n = 0
+    foreach ($f in $files) {
+        $n++
+        if ($n % 500 -eq 0) { Show-ScanProgress -Scanned $n -Total $total }
 
-    $repo = Get-RepoName -fullPath $f.FullName -root $WorkspaceRoot
-    $rel = $f.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
-    $area = Get-Area -relPath $rel
+        $repo = Get-RepoName -fullPath $f.FullName -root $WorkspaceRoot
+        $rel = $f.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
+        $area = Get-Area -relPath $rel
 
-    $text = $texts[$f.FullName]
-    if (-not $text) { continue }
-    $cacheKey = Get-RowCacheKey -CodeDigest $codeDigest -Rule $Rule -Area $area -RelPath "$repo|$rel" -TextDigest (Get-TextDigest -Text $text) -RepoDigest $repoDigests[$repo]
-    if ($cachedRows.ContainsKey($cacheKey)) {
-        $keptRows[$cacheKey] = $cachedRows[$cacheKey]
-        $cachedRows[$cacheKey] | Add-Row
-        continue
+        $text = $texts[$f.FullName]
+        if (-not $text) { continue }
+        $cacheKey = Get-RowCacheKey -CodeDigest $codeDigest -Rule $Rule -Area $area -RelPath "$repo|$rel" -TextDigest (Get-TextDigest -Text $text) -RepoDigest (Get-FileRepoDigest -Extension $f.Extension -RepoDigest $repoDigests[$repo])
+        if ($cachedRows.ContainsKey($cacheKey)) {
+            $keptRows[$cacheKey] = $cachedRows[$cacheKey]
+            $cachedRows[$cacheKey] | Add-Row
+            continue
+        }
+        $fileRows = @(Get-CatalogFileRow -Repo $repo -Rel $rel -Area $area -FullName $f.FullName -Extension $f.Extension -Text $text -Rules $Rule -StringFacts { Get-RepoStringTypeFact -repo $repo -relPath $rel })
+        $fileRows | Add-Row
+        $keptRows[$cacheKey] = $fileRows
     }
-    $fileRows = @(Get-CatalogFileRow -Repo $repo -Rel $rel -Area $area -FullName $f.FullName -Extension $f.Extension -Text $text -Rules $Rule -StringFacts { Get-RepoStringTypeFact -repo $repo -relPath $rel })
-    $fileRows | Add-Row
-    $keptRows[$cacheKey] = $fileRows
+    Save-RowCache -Path $rowCachePath -Cache $keptRows
 }
-Save-RowCache -Path $rowCachePath -Cache $keptRows
 
 function Get-RuleScanFile([scriptblock]$Include, [switch]$DirectoriesOnly, [switch]$EveryFile, [switch]$WholeRepo) {
     $mode = if ($EveryFile) { 'Every' } elseif ($DirectoriesOnly) { 'Directories' } else { 'Default' }
-    $items = @(Find-GateFileItem -Root $scanRoot | Where-Object { (Test-RuleScanItem -FullName $_.FullName -Mode $mode -CatalogPath $PSCommandPath) -and (& $Include $_) })
+    $items = @(Get-ScanItem -ScanRoot $scanRoot |
+            Where-Object { (Test-RuleScanItem -FullName $_.FullName -Mode $mode -CatalogPath $PSCommandPath) -and (& $Include $_) })
     if ($WholeRepo) { return $items }
     return @(Select-ScanPath -Items $items -PathSet $scanPaths)
 }
@@ -286,43 +309,61 @@ function Get-RuleEntry([switch]$DirectoriesOnly, [switch]$EveryFile, [switch]$Wh
     @(Get-RuleScanFile -DirectoriesOnly:$DirectoriesOnly -EveryFile:$EveryFile -WholeRepo:$WholeRepo -Include { $true } | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
 }
 
-$readLines = { Read-GateFileLine -Path $args[0].File.FullName -ErrorAction SilentlyContinue }
+$script:entryLines = @{}
+$readLines = {
+    $path = $args[0].File.FullName
+    if (-not $script:entryLines.ContainsKey($path)) { $script:entryLines[$path] = @(Read-GateFileLine -Path $path -ErrorAction SilentlyContinue) }
+    $script:entryLines[$path]
+}
 $settingExists = { Test-GateFile -Path $args[0] }
 $readSetting = { Read-GateDataFile -Path $args[0] }
 
+$script:rulePhase = 'rule {0}'
+
 if ($Rule -contains 14) {
-    $styleEntries = @($walked | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
-    Get-StyleFileRow -Entries $styleEntries -ReadText { Read-GateFileText -Path $args[0].File.FullName -ErrorAction SilentlyContinue } | Add-Row
+    Invoke-TimedPhase -Phase ($script:rulePhase -f 14) -Body {
+        $styleEntries = @($walked | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
+        Get-StyleFileRow -Entries $styleEntries -ReadText { Read-GateFileText -Path $args[0].File.FullName -ErrorAction SilentlyContinue } | Add-Row
+    }
 }
 
 if ($Rule -contains $script:fleetLiteralRule) {
     if (-not $FleetManifest) { $FleetManifest = Get-FleetManifestPath }
-    if ([string]::IsNullOrWhiteSpace($FleetManifest)) { throw "rule 29 reads the fleet manifest -FleetManifest or $script:fleetManifestVariable names, and neither names one" }
-    if (-not (Test-GateFile -Path $FleetManifest)) { throw ($script:fleetManifestAbsent -f $FleetManifest) }
-    $fleetTerms = ConvertTo-FleetTerm (Read-GateFileText -Path $FleetManifest | ConvertFrom-Json)
-    Get-FleetLiteralRow -Entries (Get-RuleEntry -EveryFile) -RepoEntries (Get-RuleEntry -EveryFile -WholeRepo) -Terms $fleetTerms -ReadLines $readLines | Add-Row
+    Invoke-TimedPhase -Phase ($script:rulePhase -f $script:fleetLiteralRule) -Body {
+        Get-FleetManifestRow -Manifest $FleetManifest -Entries { Get-RuleEntry -EveryFile } -RepoEntries { Get-RuleEntry -EveryFile -WholeRepo } -ReadLines $readLines | Add-Row
+    }
 }
 
-$defaultEntries = if (@(1, 7, 11, 12, 13, 17, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
-$directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
+Invoke-TimedPhase -Phase 'rule entries' -Body {
+    $script:defaultEntries = if (@(1, 7, 11, 13, 17, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
+    $script:directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
+    $script:defaultLookup = if ($PathsFile -and $Rule -contains 24) { Get-RuleEntry -WholeRepo } else { $script:defaultEntries }
+    $script:directoryLookup = if ($PathsFile -and $Rule -contains 20) { Get-RuleEntry -DirectoriesOnly -WholeRepo } else { $script:directoryEntries }
+}
 
-if ($Rule -contains $script:emptyStringRule) { Get-EmptyStringRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains $script:layerFolderRule) { Get-LayerFolderRow -Entries $defaultEntries | Add-Row }
-if ($Rule -contains $script:adHocLoggingRule) { Get-LoggingRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains $script:testLogicRule) { Get-PesterTestLogicRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains $script:timeoutRule) { Get-TimeoutFileRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 30) { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains $script:constantAliasRule) { Get-ConstantAliasRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 11) { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains $script:repoClimbRule -or $Rule -contains $script:machineBranchRule) { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines | Add-Row }
-if ($Rule -contains 26) { Get-RetiredWordRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }
-if ($Rule -contains 25) { Get-PesterParallelRow -Entries $defaultEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }
-if ($Rule -contains 24) { Get-UnitIsolationRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 23) { Get-OnePlaceRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines | Add-Row }
-if ($Rule -contains 22) { Get-LocalRunRow -Entries $defaultEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 21) { Get-TestSkipRow -Entries $directoryEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 19) { Get-TestLanguageRow -Entries $directoryEntries -ReadLines $readLines | Add-Row }
-if ($Rule -contains 20) { Get-TestTierRow -Entries $directoryEntries -ReadLines $readLines | Add-Row }
+$entryRules = @(
+    @{ Rule = $script:emptyStringRule; Body = { Get-EmptyStringRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = $script:adHocLoggingRule; Body = { Get-LoggingRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = $script:timeoutRule; Body = { Get-TimeoutFileRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = 30; Body = { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = $script:constantAliasRule; Body = { Get-ConstantAliasRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = 11; Body = { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = $script:repoClimbRule; Body = { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines } }
+    @{ Rule = 26; Body = { Get-RetiredWordRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
+    @{ Rule = 25; Body = { Get-PesterParallelRow -Entries $defaultEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
+    @{ Rule = 24; Body = { Get-UnitIsolationRow -Entries $defaultEntries -ReadLines $readLines -Lookup $defaultLookup } }
+    @{ Rule = 23; Body = { Get-OnePlaceRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
+    @{ Rule = 22; Body = { Get-LocalRunRow -Entries $defaultEntries -ReadLines $readLines } }
+    @{ Rule = 21; Body = { Get-TestSkipRow -Entries $directoryEntries -ReadLines $readLines } }
+    @{ Rule = 19; Body = { Get-TestLanguageRow -Entries $directoryEntries -ReadLines $readLines } }
+    @{ Rule = 20; Body = { Get-TestTierRow -Entries $directoryEntries -ReadLines $readLines -Lookup $directoryLookup } }
+)
+foreach ($entryRule in $entryRules) {
+    $runs = $Rule -contains $entryRule.Rule -or ($entryRule.Rule -eq $script:repoClimbRule -and $Rule -contains $script:machineBranchRule)
+    if (-not $runs) { continue }
+    $ruleBody = $entryRule.Body
+    Invoke-TimedPhase -Phase ($script:rulePhase -f $entryRule.Rule) -Body { & $ruleBody | Add-Row }
+}
 
 $outDir = Split-Path -Parent $OutputPath
 New-GateDirectory -Path $outDir

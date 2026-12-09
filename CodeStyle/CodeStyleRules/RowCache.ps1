@@ -12,6 +12,15 @@ function Get-RepoScanDigest([hashtable]$Entries) {
     return Get-TextDigest -Text ($parts -join "`n")
 }
 
+function Test-RepoDigestInput([string]$Extension) {
+    $script:repoCSharpInputExtensions -contains $Extension.ToLowerInvariant()
+}
+
+function Get-FileRepoDigest([string]$Extension, [AllowNull()][string]$RepoDigest) {
+    if ($Extension -eq $script:csharpSourceExtension) { return $RepoDigest }
+    return $null
+}
+
 function Get-RowCacheKey {
     param([string]$CodeDigest, [int[]]$Rule, [string]$Area, [string]$RelPath, [string]$TextDigest, [string]$RepoDigest)
     return @($CodeDigest, (@($Rule | Sort-Object) -join ','), $Area, $RelPath, $TextDigest, $RepoDigest) -join '|'

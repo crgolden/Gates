@@ -265,6 +265,46 @@ Describe 'Get-FleetFileFinding' {
         $world = Get-FleetWorld
         Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)" + [char]0) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
+    It 'must-fire: a JSON file of one line is judged by its decoded text' {
+        $world = Get-FleetWorld
+        $line = "`"$($world.Repo)\/$($world.File)`""
+        (Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
+    }
+    It 'must-fire: a script file of one line is judged whole' {
+        $world = Get-FleetWorld
+        (Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)") -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
+    }
+    It 'control: an empty file reads no row' {
+        $world = Get-FleetWorld
+        Get-FleetFileFinding -Lines @() -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-FleetTextHoldsTerm' {
+    BeforeEach {
+        $script:world = Get-FleetWorld
+        $script:pattern = Get-FleetPathPattern -Terms $script:world.Terms
+    }
+    It 'must-hold: a path into a fleet repo on a later line' {
+        $text = (Get-LowercaseToken) + "`n" + "$($script:world.Repo)/$($script:world.File)"
+        Test-FleetTextHoldsTerm -Text $text -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeTrue
+    }
+    It 'must-hold: a fleet host in another case' {
+        Test-FleetTextHoldsTerm -Text "$(Get-LowercaseToken) $($script:world.Host.ToLowerInvariant())" -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeTrue
+    }
+    It 'must-hold: a private URL prefix' {
+        Test-FleetTextHoldsTerm -Text "$(Get-LowercaseToken) $($script:world.Url)" -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeTrue
+    }
+    It 'must-hold: a profile path' {
+        Test-FleetTextHoldsTerm -Text "$(Get-FleetProfileRoot)\$(Get-LowercaseToken)" -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeTrue
+    }
+    It 'must-hold: an action reference' {
+        $text = "$($script:fleetActionKey): $(Get-LowercaseToken)/$(Get-LowercaseToken)@$(Get-LowercaseToken)"
+        Test-FleetTextHoldsTerm -Text $text -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeTrue
+    }
+    It 'control: text naming no fleet term holds none' {
+        Test-FleetTextHoldsTerm -Text ((Get-LowercaseToken) + "`n" + (Get-LowercaseToken)) -Terms $script:world.Terms -PathPattern $script:pattern | Should -BeFalse
+    }
 }
 
 Describe 'Test-FleetTextLine' {

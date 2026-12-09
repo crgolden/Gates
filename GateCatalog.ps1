@@ -31,7 +31,7 @@ $script:gateCatalogToolFiles = [ordered]@{}
 }
 
 $script:gateCatalogRuleCode = @{
-    'Code-style catalog' = @('CodeStyle/Get-CodeStyleCatalog.ps1', 'CodeStyle/CodeStyleRules/*', 'Shared/ScanScopeHelper.ps1')
+    'Code-style catalog' = @('CodeStyle/Get-CodeStyleCatalog.ps1', 'CodeStyle/CodeStyleRules/*', 'Shared/ScanScopeHelper.ps1', 'Shared/ScanListing.ps1')
 }
 $script:catalogCsvSuffix = '.csv'
 $script:catalogPathsSuffix = '.paths.txt'

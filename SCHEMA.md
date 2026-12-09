@@ -41,6 +41,22 @@ The two `records\` files are written whole to a staging file beside them, which 
 opens a record sharing read, write and delete (on Windows, `FILE_SHARE_DELETE` with the others), so the replace
 never waits on it; a reader that opens one without delete sharing makes the replace fail, and the gate with it.
 
+## The gate record
+
+`records\<checkout key>\<Repo>.<MACHINE>.last.json`, saved by the gate process when it starts, after each step, and
+when it ends:
+
+| Field | Content |
+|---|---|
+| `repo`, `repoPath`, `machine`, `session` | the manifest's `Repo`, the checkout, `COMPUTERNAME`, and the owner (`GATE_OWNER_VARIABLE`) or null |
+| `pid` | the process running the gate, so the caller that started it tells its own run from an earlier one |
+| `verdict` | `RUNNING` while the run is in flight, and still after a run killed in flight; at its end `PASSED`, `FAILED`, `DRIFTED` (the checkout changed under the run, so no verdict holds for it) or `SUPERSEDED` (a landing holds the tree) |
+| `startedAt`, `completedAt` | ISO 8601 UTC; `completedAt` is null while `RUNNING` |
+| `currentStep`, `currentStepStartedAt` | the step in flight while `RUNNING`, else null |
+| `steps` | one row per step the run decided, in order: `name`, `verdict` (`PASS`, `FAIL`, `CARRIED`, `NOT RUN` or `NOT REACHED`), `detail`, and `seconds` or null |
+| `tree` | the checkout's tree id when the run started, taken as `gate-settings.json` below says |
+| `volatile` | the names of the steps whose result goes stale with time |
+
 ## The landing record
 
 `pwsh -File "<Gates>\Write-GateLanding.ps1" -RepoPath <main checkout>`, run once a change is on origin and the main

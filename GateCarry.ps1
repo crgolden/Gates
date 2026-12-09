@@ -262,6 +262,7 @@ function Get-GateToolManifest {
     $names = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in Get-GateChildFile -Path $script:gateLibraryRoot -Filter $script:gateModuleFilter) { [void]$names.Add([IO.Path]::GetFileName($file)) }
     foreach ($files in @($script:gateCatalogToolFiles.Values)) { foreach ($file in $files) { [void]$names.Add($file) } }
+    foreach ($file in @($script:gateManifestAnalyzerToolFiles | Where-Object { $_ })) { [void]$names.Add($file) }
     $hashes = [ordered]@{}
     foreach ($file in $names) {
         $full = Join-Path $script:gateLibraryRoot $file

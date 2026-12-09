@@ -159,6 +159,9 @@ the comment is triaged away. Run and read it per [CODE-STYLE.md](CODE-STYLE.md) 
   string (fixture source a test quotes) is text, never a docstring. `needs-triage`
   means the migration target (test, type, doc or plain deletion) is not yet chosen; it is never a keep, and
   never a license to bulk-delete without moving the fact first.
+- **What it reads.** In a git checkout, exactly the files `git ls-files -co --exclude-standard` lists (the set a
+  gate's fingerprint covers), so nothing gitignored, such as test output or coverage reports, is ever opened; a
+  folder outside every checkout is walked. Both catalogs share this (`Shared/ScanListing.ps1`).
 - **Excluded from the scan.** `bin`, `obj`, `node_modules`, `dist`, `dist-test`, `lib`, `coverage`,
   build caches, virtualenvs, `*.min.css`, and `Migrations/` directories for `.cs` files only (EF Core
   scaffolds). `dist` and `dist-test` are exact directory names; the fixture control is a `distribution/`

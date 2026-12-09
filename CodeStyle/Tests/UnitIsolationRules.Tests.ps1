@@ -12,6 +12,16 @@ BeforeAll {
 }
 
 Describe 'Get-UnitIsolationLine' {
+    It 'control: a Python unit test holding no check''s keyword is never read line by line' {
+        Mock Get-UnitIsolationCodeLineIndex { throw [InvalidOperationException]::new() }
+        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines @((Get-LowercaseToken), (Get-LowercaseToken)) | Should -Be 0
+    }
+    It 'must-fire: a C# unit test starting a process' {
+        $lines = Split-Fixture (@'
+        {0}.Start({1});
+'@ -f $script:csharpProcessType, (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+    }
     It 'must-fire: a Python module imported by its name at run time' {
         $lines = Split-Fixture (@'
     return {0}({1})
@@ -196,6 +206,30 @@ ${0} = '{1} ${2}'
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken))
         Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
     }
+    It 'control: a PowerShell script block a handed-in object holds, invoked' {
+        $lines = Split-Fixture (@'
+& ${0}.{1} {2}
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+    }
+    It 'control: a PowerShell script block a handed-in object holds two members down, invoked' {
+        $lines = Split-Fixture (@'
+& ${0}.{1}.{2} {3}
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+    }
+    It 'must-fire: a PowerShell call operator on a static member' {
+        $lines = Split-Fixture (@'
+& [{0}]::{1} {2}
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+    }
+    It 'must-fire: a PowerShell call operator on a member of a command''s result' {
+        $lines = Split-Fixture (@'
+& (Get-Command {0}).{1} {2}
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+    }
     It 'control: a PowerShell pipeline of pure aliases' {
         $lines = Split-Fixture (@'
 ${0} = ${1} | {2} {{ $_.{3} }}
@@ -331,6 +365,18 @@ import {0}
 '@ -f (Get-LowercaseToken), (Get-TemporaryFixture), (Get-LowercaseToken))
         Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
     }
+    It 'control: a keyword argument named like the fixture' {
+        $lines = Split-Fixture (@'
+{0} = {1}.{2}({3}={4})
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken), (Get-TemporaryFixture), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+    }
+    It 'must-fire: the fixture compared for equality' {
+        $lines = Split-Fixture (@'
+    assert {0} == {1}
+'@ -f (Get-TemporaryFixture), (Get-LowercaseToken))
+        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+    }
     It 'control: the fixture''s name in a Python string' {
         $lines = Split-Fixture (@'
 {0} = "{1} {2}"
@@ -425,6 +471,53 @@ It '{1}' {{ {2} -Path $TestDrive }}
     It 'control: a dot-sourced file the repo does not hold' {
         $held = @{ $script:logicName = $script:sources[$script:logicName] }
         @(Get-PowerShellAdapterReachFinding -Lines ($script:loads + $script:closing) -Sources $held).Count | Should -Be 0
+    }
+    Context 'through the files a dot-sourced file loads' {
+        BeforeAll {
+            $script:outerName = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
+            $script:innerName = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
+            $script:innerFunction = Get-FunctionName
+            $script:sourceLoadText = @'
+. (Join-Path $PSScriptRoot {0})
+'@
+            function Get-SourceLoad([string]$Name) { $script:sourceLoadText -f "'$Name'" }
+            $script:chain = @{
+                $script:adapterName = $script:sources[$script:adapterName]
+                $script:outerName   = Split-Fixture (@'
+{0}
+function {1}([string]$Path) {{ {2} -Path $Path }}
+'@ -f (Get-SourceLoad $script:innerName), (Get-FunctionName), $script:innerFunction)
+                $script:innerName   = Split-Fixture (@'
+{0}
+function {1}([string]$Path) {{ {2} -Path $Path }}
+'@ -f (Get-SourceLoad $script:adapterName), $script:innerFunction, $script:readFunction)
+            }
+            $script:outerLoad = "    $(Get-SourceLoad $script:outerName)"
+            $script:chainLines = @(Split-Fixture @'
+BeforeAll {
+'@) + $script:outerLoad + $script:closing
+            $script:outerLine = [array]::IndexOf($script:chainLines, $script:outerLoad) + 1
+            $script:mockedChain = @(Split-Fixture @'
+BeforeAll {
+'@) + $script:outerLoad + (Split-Fixture (@'
+    Mock {0} {{ }}
+}}
+'@ -f $script:readFunction))
+            $script:cycle = @{
+                $script:outerName = Split-Fixture (Get-SourceLoad $script:innerName)
+                $script:innerName = Split-Fixture (Get-SourceLoad $script:outerName)
+            }
+        }
+        It 'must-fire: an adapter two loads down, reported at the test''s own load' {
+            $finding = @(Get-PowerShellAdapterReachFinding -Lines $script:chainLines -Sources $script:chain)
+            @($finding.Line, $finding.Raw) | Should -Be @($script:outerLine, ($script:adapterReachFormat -f $script:readFunction, $script:adapterName))
+        }
+        It 'control: an adapter two loads down that the test mocks' {
+            @(Get-PowerShellAdapterReachFinding -Lines $script:mockedChain -Sources $script:chain).Count | Should -Be 0
+        }
+        It 'control: two files that load each other end the walk' {
+            @(Get-PowerShellAdapterReachFinding -Lines $script:chainLines -Sources $script:cycle).Count | Should -Be 0
+        }
     }
 }
 

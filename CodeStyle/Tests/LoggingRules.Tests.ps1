@@ -268,4 +268,18 @@ Describe 'Get-LoggingFinding: dispatch' {
         $lines = @((Get-Local), $call)
         (Get-LoggingFinding -Lines $lines -Extension $script:powerShellScriptExtension).Line | Should -Be ($lines.IndexOf($call) + 1)
     }
+    It 'control: a Python file holding no logging or console keyword is never read line by line' {
+        Mock Get-LaunchScanLineIndex { throw [InvalidOperationException]::new() }
+        Get-Found -Extension $script:pythonModuleExtension -Source (Get-Local) | Should -HaveCount 0
+    }
+    It 'control: a script file holding no console keyword is never read line by line' {
+        Mock ConvertTo-CommentStrippedLine { throw [InvalidOperationException]::new() }
+        Get-Found -Extension (Get-Script) -Source (Get-Local) | Should -HaveCount 0
+    }
+    It 'must-read: a file of an extension with no keyword list is still read' {
+        Mock Get-LoggingKeyword { }
+        Get-Found -Extension (Get-PowerShell) -Source (@'
+{0} "{1}"
+'@ -f ($script:powerShellLoggingCommands[0]), (Get-Local)) | Should -HaveCount 1
+    }
 }

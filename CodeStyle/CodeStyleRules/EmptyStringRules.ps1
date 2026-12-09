@@ -29,7 +29,6 @@ $script:pythonNumberKind = 'number'
 $script:pythonOperatorKind = 'op'
 $script:pythonNewlineKind = 'newline'
 $script:pythonCommentKind = 'comment'
-$script:pythonTokenKinds = @($script:pythonNewlineKind, $script:pythonCommentKind, $script:pythonStringKind, $script:pythonNameKind, $script:pythonNumberKind, $script:pythonOperatorKind)
 $script:lineBreak = "`n"
 $script:pythonTokenPattern = [regex]::new(
     '(?<newline>\n)' +
@@ -50,12 +49,6 @@ function ConvertTo-EmptyStringFinding([int]$Line, [string]$Raw, [string]$Categor
     [pscustomobject]@{ Line = $Line; Raw = $Raw.Trim(); Category = $Category; Disposition = $script:useNullDisposition }
 }
 
-function Get-PythonMatchKind($Match) {
-    foreach ($kind in $script:pythonTokenKinds) {
-        if ($Match.Groups[$kind].Success) { return $kind }
-    }
-}
-
 function Test-PythonEmptyLiteral($Match) {
     $quote = if ($Match.Groups['tq'].Success) { $Match.Groups['tq'].Value } else { $Match.Groups['sq'].Value }
     $Match.Groups['string'].Length -eq $Match.Groups['prefix'].Length + 2 * $quote.Length
@@ -63,30 +56,43 @@ function Test-PythonEmptyLiteral($Match) {
 
 function Get-PythonToken([string]$Text) {
     $tokens = [pscustomobject]@{
-        Kind  = [Collections.Generic.List[string]]::new()
-        Text  = [Collections.Generic.List[string]]::new()
-        Line  = [Collections.Generic.List[int]]::new()
-        Empty = [Collections.Generic.List[bool]]::new()
+        Kind       = [Collections.Generic.List[string]]::new()
+        Text       = [Collections.Generic.List[string]]::new()
+        Line       = [Collections.Generic.List[int]]::new()
+        Empty      = [Collections.Generic.List[bool]]::new()
+        Candidates = [Collections.Generic.List[int]]::new()
     }
     $line = 1
     $depth = 0
     foreach ($match in $script:pythonTokenPattern.Matches($Text)) {
-        $kind = Get-PythonMatchKind $match
+        $groups = $match.Groups
         $value = $match.Value
-        if ($kind -eq $script:pythonCommentKind) { continue }
-        if ($kind -eq $script:pythonNewlineKind) {
+        if ($groups[$script:pythonNewlineKind].Success) {
             $line++
             if ($depth -gt 0) { continue }
+            $kind = $script:pythonNewlineKind
         }
+        elseif ($groups[$script:pythonCommentKind].Success) { continue }
+        elseif ($groups[$script:pythonStringKind].Success) { $kind = $script:pythonStringKind }
+        elseif ($groups[$script:pythonNameKind].Success) { $kind = $script:pythonNameKind }
+        elseif ($groups[$script:pythonNumberKind].Success) { $kind = $script:pythonNumberKind }
+        else { $kind = $script:pythonOperatorKind }
         $empty = $false
+        $candidate = $false
         if ($kind -eq $script:pythonStringKind) {
-            if ($match.Groups['prefix'].Value.ToLowerInvariant().Contains($script:pythonBytesPrefix)) { $kind = $script:pythonBytesKind }
-            else { $empty = Test-PythonEmptyLiteral $match }
+            $prefix = $groups['prefix'].Value.ToLowerInvariant()
+            if ($prefix.Contains($script:pythonBytesPrefix)) { $kind = $script:pythonBytesKind }
+            else {
+                $empty = Test-PythonEmptyLiteral $match
+                $candidate = $empty -or $prefix.Contains($script:pythonFormatPrefix)
+            }
         }
-        if ($kind -eq $script:pythonOperatorKind) {
+        elseif ($kind -eq $script:pythonOperatorKind) {
             if ($script:pythonOpeners -contains $value) { $depth++ }
             elseif ($script:pythonClosers -contains $value) { $depth = [Math]::Max(0, $depth - 1) }
         }
+        elseif ($kind -eq $script:pythonNameKind) { $candidate = $value -ceq $script:pythonStrFunction }
+        if ($candidate) { $tokens.Candidates.Add($tokens.Text.Count) }
         $tokens.Kind.Add($kind)
         $tokens.Text.Add($value)
         $tokens.Line.Add($(if ($kind -eq $script:pythonNewlineKind) { $line - 1 } else { $line }))
@@ -203,7 +209,7 @@ function Get-PythonFormatPrefix([string]$Literal) {
 }
 
 function Get-PythonTokenEmptyFinding($Tokens, [string[]]$Lines, [int]$LineOffset) {
-    for ($i = 0; $i -lt $Tokens.Text.Count; $i++) {
+    foreach ($i in $Tokens.Candidates) {
         $line = $Tokens.Line[$i] + $LineOffset
         if ($Tokens.Kind[$i] -eq $script:pythonStringKind) {
             $prefix = Get-PythonFormatPrefix $Tokens.Text[$i]
@@ -219,8 +225,12 @@ function Get-PythonTokenEmptyFinding($Tokens, [string[]]$Lines, [int]$LineOffset
     }
 }
 
+$script:pythonEmptyCandidate = [regex]::new('''''|""|\bstr\s*\((?:\s|\\|#[^\n]*)*\)')
+
 function Get-PythonEmptyStringFinding([string[]]$Lines) {
-    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text ($Lines -join $script:lineBreak)) -Lines $Lines -LineOffset 0
+    $text = $Lines -join $script:lineBreak
+    if (-not $script:pythonEmptyCandidate.IsMatch($text)) { return }
+    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text $text) -Lines $Lines -LineOffset 0
 }
 
 function Test-PowerShellEmptyNode($Node) {

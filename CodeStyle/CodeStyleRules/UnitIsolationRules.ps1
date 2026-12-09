@@ -18,11 +18,13 @@ $script:pythonEscapeHatch = '(?<![\w.])' + [regex]::Escape($script:pythonImportH
 $script:pythonTemporaryFixtures = @('tmp_path_factory', 'tmp_path', 'tmpdir_factory', 'tmpdir')
 $script:pythonTemporaryModule = 'tempfile'
 $script:pythonFixtureByNameCalls = @('getfixturevalue', 'usefixtures')
-$script:pythonUnitTestIo = '(?<![\w.])(?:' + (@($script:pythonTemporaryFixtures + $script:pythonTemporaryModule) -join '|') + ')(?!\w)'
+$script:pythonUnitTestIo = '(?<![\w.])(?:' + (@($script:pythonTemporaryFixtures + $script:pythonTemporaryModule) -join '|') + ')(?!\w)(?!\s*=(?!=))'
 $script:pythonFixtureByName = '(?<!\w)(?:' + ($script:pythonFixtureByNameCalls -join '|') + ')\s*\(\s*[''"](?:' + ($script:pythonTemporaryFixtures -join '|') + ')[''"]'
 $script:pythonLauncherPrefix = 'launch_'
 $script:csharpIoTypes = @('File', 'Directory')
-$script:csharpUnitIo = '(?<![\w.])(?:System\.IO\.)?(?:' + ($script:csharpIoTypes -join '|') + ')\.\w+\s*\(|(?<![\w.])Process\.Start\s*\(|\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\('
+$script:csharpProcessType = 'Process'
+$script:csharpHttpClientType = 'HttpClient'
+$script:csharpUnitIo = '(?<![\w.])(?:System\.IO\.)?(?:' + ($script:csharpIoTypes -join '|') + ')\.\w+\s*\(|(?<![\w.])' + $script:csharpProcessType + '\.Start\s*\(|\bnew\s+(?:System\.Net\.Http\.)?' + $script:csharpHttpClientType + '\s*\('
 $script:nodeModulePrefix = 'node:'
 $script:typeScriptIoModules = @('fs', 'fs/promises', 'child_process')
 $script:typeScriptIoModule = '[''"](?:' + [regex]::Escape($script:nodeModulePrefix) + ')?(?:' + (@($script:typeScriptIoModules | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')[''"]'
@@ -81,11 +83,19 @@ function Test-PowerShellIoCommandName([string]$Name) {
     ($script:powerShellIoCommands -contains $Name) -or (Test-PowerShellNativeName -Name $Name)
 }
 
+function Get-PowerShellMemberRoot([System.Management.Automation.Language.Ast]$Node) {
+    $root = $Node
+    while ($root -is [System.Management.Automation.Language.MemberExpressionAst] -and -not $root.Static) { $root = $root.Expression }
+    return $root
+}
+
 function Get-PowerShellCallOperatorIoName([System.Management.Automation.Language.CommandAst]$Node) {
     $target = $Node.CommandElements[0]
     $computed = $target -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -or
         $target -is [System.Management.Automation.Language.VariableExpressionAst] -or
-        $target -is [System.Management.Automation.Language.IndexExpressionAst]
+        $target -is [System.Management.Automation.Language.IndexExpressionAst] -or
+        ($target -is [System.Management.Automation.Language.MemberExpressionAst] -and
+            (Get-PowerShellMemberRoot -Node $target) -is [System.Management.Automation.Language.VariableExpressionAst])
     return $(if ($computed) { $null } else { "& $($target.Extent.Text)" })
 }
 
@@ -177,19 +187,36 @@ function Add-PowerShellCalledName($Called, [System.Management.Automation.Languag
     }
 }
 
+function Get-PowerShellDotSourceWalk([string[]]$Lines, [scriptblock]$Lookup) {
+    $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $queue = [Collections.Generic.Queue[object]]::new()
+    foreach ($source in @(Get-PowerShellDotSource -Lines $Lines)) { $queue.Enqueue($source) }
+    while ($queue.Count) {
+        $next = $queue.Dequeue()
+        if (-not $visited.Add($next.Name)) { continue }
+        $found = @(& $Lookup $next.Name)
+        if (-not $found.Count) { continue }
+        [pscustomobject]@{ Name = $next.Name; Line = $next.Line; Lines = $found }
+        if (Test-PowerShellAdapterFile -Name $next.Name -RelPath $next.Name) { continue }
+        foreach ($inner in @(Get-PowerShellDotSource -Lines $found)) { $queue.Enqueue([pscustomobject]@{ Name = $inner.Name; Line = $next.Line }) }
+    }
+}
+
 function Get-PowerShellAdapterReachFinding([string[]]$Lines, [hashtable]$Sources) {
     $ast = ConvertTo-PowerShellAst -Lines $Lines
     $replaced = @(Get-PowerShellFunctionName -Ast $ast -Nested $true) + @(Get-PowerShellMockTarget -Ast $ast)
     $called = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     Add-PowerShellCalledName -Called $called -Ast $ast
     $adapters = [ordered]@{}
-    foreach ($source in @(Get-PowerShellDotSource -Lines $Lines | Where-Object { $Sources.ContainsKey($_.Name) })) {
-        $sourceAst = ConvertTo-PowerShellAst -Lines $Sources[$source.Name]
+    foreach ($source in @(Get-PowerShellDotSourceWalk -Lines $Lines -Lookup { param($Name) $Sources[$Name] })) {
+        $sourceAst = ConvertTo-PowerShellAst -Lines $source.Lines
         if (-not (Test-PowerShellAdapterFile -Name $source.Name -RelPath $source.Name)) {
             Add-PowerShellCalledName -Called $called -Ast $sourceAst
             continue
         }
-        foreach ($definition in @(Get-PowerShellFunctionName -Ast $sourceAst -Nested $false)) { $adapters[$definition] = $source }
+        foreach ($definition in @(Get-PowerShellFunctionName -Ast $sourceAst -Nested $false)) {
+            if (-not $adapters.Contains($definition)) { $adapters[$definition] = $source }
+        }
     }
     foreach ($function in $adapters.Keys) {
         if (-not $called.Contains($function) -or $replaced -contains $function) { continue }
@@ -231,21 +258,25 @@ $script:escapeHatchCheck = @{ Category = 'escape-hatch-outside-adapter'; Disposi
 $script:unitTestIoCheck = @{ Category = 'unit-test-reaches-io'; Disposition = 'fake-the-adapter' }
 $script:logicIoCheck = @{ Category = 'io-outside-adapter'; Disposition = 'move-to-an-adapter' }
 
-function ConvertTo-UnitIsolationCheck([string]$Pattern, [hashtable]$Verdict, [switch]$InStrings) {
-    [pscustomobject]@{ Pattern = $Pattern; Category = $Verdict.Category; Disposition = $Verdict.Disposition; InStrings = [bool]$InStrings }
+$script:pythonEscapeHatchKeywords = @($script:pythonImportHatch, $script:pythonAttributeHatch)
+$script:pythonUnitTestIoKeywords = $script:pythonTemporaryFixtures + $script:pythonTemporaryModule
+$script:csharpUnitIoKeywords = $script:csharpIoTypes + @($script:csharpProcessType, $script:csharpHttpClientType)
+
+function ConvertTo-UnitIsolationCheck([string]$Pattern, [hashtable]$Verdict, [switch]$InStrings, [string[]]$Keywords) {
+    [pscustomobject]@{ Pattern = $Pattern; Category = $Verdict.Category; Disposition = $Verdict.Disposition; InStrings = [bool]$InStrings; Keywords = $Keywords }
 }
 
 function Get-UnitIsolationCheck([string]$Kind) {
     switch ($Kind) {
-        { $_ -eq $script:pythonLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck }
+        { $_ -eq $script:pythonLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck -Keywords $script:pythonEscapeHatchKeywords }
         { $_ -eq $script:pythonUnitTestKind } {
-            ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck
-            ConvertTo-UnitIsolationCheck -Pattern $script:pythonUnitTestIo -Verdict $script:unitTestIoCheck
-            ConvertTo-UnitIsolationCheck -Pattern $script:pythonFixtureByName -Verdict $script:unitTestIoCheck -InStrings
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonEscapeHatch -Verdict $script:escapeHatchCheck -Keywords $script:pythonEscapeHatchKeywords
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonUnitTestIo -Verdict $script:unitTestIoCheck -Keywords $script:pythonUnitTestIoKeywords
+            ConvertTo-UnitIsolationCheck -Pattern $script:pythonFixtureByName -Verdict $script:unitTestIoCheck -InStrings -Keywords $script:pythonFixtureByNameCalls
         }
-        { $_ -eq $script:csharpUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:csharpUnitIo -Verdict $script:unitTestIoCheck }
-        { $_ -eq $script:typeScriptUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:unitTestIoCheck -InStrings }
-        { $_ -eq $script:typeScriptLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:logicIoCheck -InStrings }
+        { $_ -eq $script:csharpUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:csharpUnitIo -Verdict $script:unitTestIoCheck -Keywords $script:csharpUnitIoKeywords }
+        { $_ -eq $script:typeScriptUnitTestKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:unitTestIoCheck -InStrings -Keywords $script:typeScriptIoModules }
+        { $_ -eq $script:typeScriptLogicKind } { ConvertTo-UnitIsolationCheck -Pattern $script:typeScriptIo -Verdict $script:logicIoCheck -InStrings -Keywords $script:typeScriptIoModules }
     }
 }
 
@@ -259,6 +290,7 @@ function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines) {
     if ($Kind.StartsWith($script:powerShellKindPrefix)) { return Get-PowerShellIoFinding -Lines $Lines -Kind $Kind }
     $checks = @(Get-UnitIsolationCheck -Kind $Kind)
     if (-not $checks.Count) { return }
+    if (-not (Test-TextHoldsKeyword -Lines $Lines -Keywords @($checks | ForEach-Object Keywords))) { return }
     $comment = if ($Kind.StartsWith($script:pythonKindPrefix)) { '^\s*#' } else { '^\s*//' }
     foreach ($index in @(Get-UnitIsolationCodeLineIndex -Kind $Kind -Lines $Lines)) {
         $line = $Lines[$index]

@@ -98,20 +98,12 @@ function Get-SleepFinding {
     ConvertTo-TimeoutFinding -Category $script:wallClockSleepCategory -Disposition $script:awaitConditionDisposition
 }
 
-function Get-ProductionTimeoutFinding([string]$code, [bool]$IsCSharp) {
-    if ($IsCSharp) {
-        if ($code -match $script:csharpSleepPattern -or ($code -match $script:taskDelayPattern -and $code -notmatch $script:timeProviderPattern)) { return Get-SleepFinding }
-        return
-    }
-    if ($code -match $script:waitForTimeoutPattern -or $code -match $script:promiseSleepPattern) { return Get-SleepFinding }
-}
-
 function Get-TimeoutFinding([string]$Area, [string]$Raw, [string]$Extension) {
+    if ($Area -eq $script:scanProductionArea) { return }
     $isCSharp = $Extension -eq $script:csharpSourceExtension
     $code = if ($isCSharp) { ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Raw) }
             else { ConvertTo-TsLiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Raw) }
     if ([string]::IsNullOrWhiteSpace($code)) { return }
-    if ($Area -eq $script:scanProductionArea) { return Get-ProductionTimeoutFinding -code $code -IsCSharp $isCSharp }
     if ($Area -eq $script:scanConfigArea) { return Get-ConfigTimeoutFinding -code $code }
     if ($isCSharp) { return Get-CSharpTimeoutFinding -code $code }
     Get-TypeScriptTimeoutFinding -code $code
@@ -158,17 +150,24 @@ function Get-TimeoutCodeLine([string]$Line, [string]$Extension) {
     ConvertTo-QuoteBlankedCodeLine -Line $Line -CommentMark $mark
 }
 
-function ConvertTo-TimeoutFilePattern([string]$Sleep, [string]$Timeout, [Text.RegularExpressions.RegexOptions]$Options, [string]$Argument) {
-    [pscustomobject]@{ Sleep = $Sleep; Timeout = $Timeout; Options = $Options; Argument = $Argument }
+$script:sleepWord = 'sleep'
+$script:pythonTimeoutKeywords = @($script:sleepWord, $script:timeoutKey)
+$script:powerShellTimeoutKeywords = @($script:sleepWord, $script:timeoutKey, $script:waitForExitCall)
+$script:shellTimeoutKeywords = @($script:sleepWord, $script:shellTimeoutCommand, $script:shellReadCommand) + $script:shellTimeoutOptions
+$script:sqlTimeoutKeywords = @($script:sleepWord, $script:timeoutKey) + $script:sqlWaitWords
+$script:yamlTimeoutKeywords = @($script:sleepWord)
+
+function ConvertTo-TimeoutFilePattern([string]$Sleep, [string]$Timeout, [Text.RegularExpressions.RegexOptions]$Options, [string]$Argument, [string[]]$Keywords) {
+    [pscustomobject]@{ Sleep = $Sleep; Timeout = $Timeout; Options = $Options; Argument = $Argument; Keywords = $Keywords }
 }
 
 function Get-TimeoutFilePattern([string]$Extension) {
     $exact, $caseless = [Text.RegularExpressions.RegexOptions]::None, [Text.RegularExpressions.RegexOptions]::IgnoreCase
-    if ($Extension -eq $script:pythonModuleExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:pythonSleepPattern -Timeout $script:pythonTimeoutPattern -Options $exact -Argument $script:pythonTimeoutArgumentPattern }
-    if ($script:powerShellExtensions -contains $Extension) { return ConvertTo-TimeoutFilePattern -Sleep $script:powerShellSleepPattern -Timeout $script:powerShellTimeoutPattern -Options $caseless }
-    if ($Extension -eq $script:shellExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:shellSleepPattern -Timeout $script:shellTimeoutPattern -Options $exact }
-    if ($Extension -eq $script:sqlExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:sqlSleepPattern -Timeout $script:sqlTimeoutPattern -Options $caseless }
-    if ($Extension -eq $script:yamlExtension -or $Extension -eq $script:yamlLongExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:yamlSleepPattern -Timeout $null -Options $exact }
+    if ($Extension -eq $script:pythonModuleExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:pythonSleepPattern -Timeout $script:pythonTimeoutPattern -Options $exact -Argument $script:pythonTimeoutArgumentPattern -Keywords $script:pythonTimeoutKeywords }
+    if ($script:powerShellExtensions -contains $Extension) { return ConvertTo-TimeoutFilePattern -Sleep $script:powerShellSleepPattern -Timeout $script:powerShellTimeoutPattern -Options $caseless -Keywords $script:powerShellTimeoutKeywords }
+    if ($Extension -eq $script:shellExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:shellSleepPattern -Timeout $script:shellTimeoutPattern -Options $exact -Keywords $script:shellTimeoutKeywords }
+    if ($Extension -eq $script:sqlExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:sqlSleepPattern -Timeout $script:sqlTimeoutPattern -Options $caseless -Keywords $script:sqlTimeoutKeywords }
+    if ($Extension -eq $script:yamlExtension -or $Extension -eq $script:yamlLongExtension) { return ConvertTo-TimeoutFilePattern -Sleep $script:yamlSleepPattern -Timeout $null -Options $exact -Keywords $script:yamlTimeoutKeywords }
 }
 
 function Test-BracketedMatch([string]$Code, [string]$Pattern, [int]$Depth) {
@@ -183,21 +182,22 @@ function Test-PerCallTimeout($Patterns, [string]$Code, [int]$Depth) {
     [bool]$Patterns.Argument -and (Test-BracketedMatch -Code $Code -Pattern $Patterns.Argument -Depth $Depth)
 }
 
-function Get-TimeoutLineFinding($Patterns, [string]$Code, [bool]$JudgesTimeouts, [int]$Depth) {
+function Get-TimeoutLineFinding($Patterns, [string]$Code, [int]$Depth) {
     if ([regex]::IsMatch($Code, $Patterns.Sleep, $Patterns.Options)) { return Get-SleepFinding }
-    if ($JudgesTimeouts -and (Test-PerCallTimeout -Patterns $Patterns -Code $Code -Depth $Depth)) {
+    if (Test-PerCallTimeout -Patterns $Patterns -Code $Code -Depth $Depth) {
         ConvertTo-TimeoutFinding -Category $script:perCallTimeoutCategory -Disposition $script:removeTimeoutDisposition
     }
 }
 
 function Get-TimeoutFileFinding([string[]]$Lines, [string]$Extension, [string]$Area) {
+    if ($Area -eq $script:scanProductionArea) { return }
     $patterns = Get-TimeoutFilePattern -Extension $Extension
     if (-not $patterns) { return }
-    $judgesTimeouts = $Area -ne $script:scanProductionArea
+    if (-not (Test-TextHoldsKeyword -Lines $Lines -Keywords $patterns.Keywords)) { return }
     $depth = 0
     foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $code = Get-TimeoutCodeLine -Line $Lines[$i] -Extension $Extension
-        $finding = Get-TimeoutLineFinding -Patterns $patterns -Code $code -JudgesTimeouts $judgesTimeouts -Depth $depth
+        $finding = Get-TimeoutLineFinding -Patterns $patterns -Code $code -Depth $depth
         $depth = [Math]::Max(0, $depth + (Get-BracketBalance -Code $code))
         if ($finding) { [pscustomobject]@{ Line = $i + 1; Raw = $Lines[$i].Trim(); Category = $finding.Category; Disposition = $finding.Disposition } }
     }

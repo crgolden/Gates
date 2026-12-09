@@ -145,7 +145,7 @@ A local gate makes the same check with its `Sonar = 'issues'` step.
 | `GATE_OWNER_VARIABLE` | environment | the name of the variable holding the gate's owner, for the queue |
 | `GATE_OWNER_PROCESS_VARIABLE` | environment | the name of the variable holding the owner's process id |
 | `GATE_ENVIRONMENT_DIRECTORY` | environment | the folder holding `<COMPUTERNAME>.environment.json`, variables a gate sets per machine |
-| `GATE_FLEET_MANIFEST` | environment | the fleet manifest the code-style catalog's rule 29 reads: which repositories are public, the fleet's repository names, machines and private URLs ([SCHEMA.md](SCHEMA.md)); unset, the catalog fails |
+| `GATE_FLEET_MANIFEST` | environment | the fleet manifest the code-style catalog's rule 29 reads: which repositories are public, the fleet's repository names, machines and private URLs ([SCHEMA.md](SCHEMA.md)); unset, rule 29 prints one line naming it and judges nothing |
 | `GATE_STEP_CONCURRENCY` | environment | overrides the Pester throttle, which defaults to physical cores less two, at most one per 2 GB of memory |
 | [`gate-settings.json`](gate-settings.json) | this repository | queue expiry, throttle defaults, the paths left out of the tree id; its shape is [`gate-settings.schema.json`](gate-settings.schema.json), which the gate checks |
 

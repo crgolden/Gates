@@ -131,6 +131,9 @@ Describe 'Test-ManifestUsesPowerShellModule' {
         $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-Name; Roots = @{ (Get-Name) = $script:pesterRunner } } }
         Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeTrue
     }
+    It 'must-find: a manifest with a ScriptAnalyzer step uses the pinned modules' {
+        Test-ManifestUsesPowerShellModule -Manifest @{ Steps = @(@{ Name = Get-Name; ScriptAnalyzer = $true }) } | Should -BeTrue
+    }
     It 'control: a manifest with neither uses none' {
         $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-Name; Roots = @{ (Get-Name) = Get-Name } } }
         Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeFalse
@@ -567,6 +570,17 @@ Describe 'Invoke-ManifestStepBody' {
         }
         Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
     }
+    It 'must-run: a ScriptAnalyzer step runs the library''s analyzer entry over the repo with its root settings file, judged by its exit' {
+        Mock Assert-StepExit { }
+        Mock Use-GateModule { }
+        $script:analyzerStep = @{ Name = Get-Word; ScriptAnalyzer = $true; Inputs = @($script:wholeRepoInput) }
+        Invoke-ManifestStepBody -Step $script:analyzerStep -Tokens $script:tokens -State $script:state
+        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
+            "$Command" -eq "$(Get-ManifestScriptAnalyzerCommand -Tokens $script:tokens)" -and $Folder -eq $script:tokens.repo
+        }
+        Should -Invoke Assert-StepExit -Times 1 -Exactly -ParameterFilter { $name -eq $script:analyzerStep.Name }
+        Should -Invoke Use-GateModule -Times $script:gateManifestAnalyzerToolFiles.Count -Exactly -ParameterFilter { $module -cin $script:gateManifestAnalyzerToolFiles }
+    }
     It 'must-publish: a Pester step''s runner lines leave the step body, where the step runner prints them' {
         $script:runnerLine = Get-Word
         Mock Invoke-ManifestCommand { $script:runnerLine }
@@ -931,6 +945,16 @@ Describe 'Get-ManifestTokenTable' {
         ($tokens.repo, $tokens.output, $tokens.inspectCache, $tokens.sonarBranch, $tokens.sonarProject) |
             Should -Be @("$TestDrive", $script:output, $script:cache, $script:branch, $key)
     }
+    It 'must-name: the Sonar branch the manifest names, over the machine''s own branch' {
+        $named = Get-Word
+        $tokens = Get-ManifestTokenTable -Manifest (Get-Manifest -With @{ Sonar = @{ ProjectKey = (Get-Word); Branch = $named } }) -RepoPath $TestDrive
+        $tokens.sonarBranch | Should -BeExactly $named
+    }
+    It 'control: a blank Sonar branch is the machine''s own branch' {
+        $blank = Get-BlankLine
+        $tokens = Get-ManifestTokenTable -Manifest (Get-Manifest -With @{ Sonar = @{ ProjectKey = (Get-Word); Branch = $blank } }) -RepoPath $TestDrive
+        $tokens.sonarBranch | Should -BeExactly $script:branch
+    }
     It 'must-name: the workflow, and each top-level property of the settings file as a setting token' {
         $workflow, $leaf, $property, $value = (Get-Word), (Get-Word), (Get-Word), (Get-Word)
         Add-FakeFile (Join-Path $TestDrive $leaf) (ConvertTo-FixtureJson @{ $property = $value })
@@ -1114,6 +1138,21 @@ Describe 'Invoke-ManifestProbe' {
         Mock Invoke-ManifestCommand { $script:runnerLine }
         @(Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only) | Should -Be @(0)
         $script:lines | Should -Contain $script:runnerLine
+    }
+}
+
+Describe 'Get-ManifestScriptAnalyzerCommand' {
+    It 'must-name: the analyzer entry in the library folder, the repo, and the settings file at the repo root' {
+        $library, $repo = (Get-Folder), (Get-Folder)
+        $command = Get-ManifestScriptAnalyzerCommand -Tokens @{ $script:repoToken = $repo } -LibraryRoot $library
+        $command | Should -Be (@($script:childPowerShell) + $script:childPowerShellFileArguments + @(
+                (Join-Path $library $script:gateManifestAnalyzerEntry), $script:gateManifestAnalyzerPathOption, $repo,
+                $script:gateManifestAnalyzerSettingsOption, (Join-Path $repo $script:gateManifestAnalyzerSettings)))
+    }
+    It 'control: the default library folder is the one holding the gate library' {
+        $repo = Get-Folder
+        (Get-ManifestScriptAnalyzerCommand -Tokens @{ $script:repoToken = $repo })[$script:childPowerShellFileArguments.Count + 1] |
+            Should -BeExactly (Join-Path (Split-Path -Parent (Get-Command Get-ManifestScriptAnalyzerCommand).ScriptBlock.File) $script:gateManifestAnalyzerEntry)
     }
 }
 

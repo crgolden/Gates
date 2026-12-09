@@ -256,3 +256,40 @@ $(Get-Upper) = $(Get-Lower)
 "@)).Count | Should -Be 0
     }
 }
+
+Describe 'the Python line checks' {
+    It 'must-hold: a line holding either triple quote' {
+        @($script:pythonTripleQuotes | Where-Object { -not (Test-PythonTripleHeld "$(Get-Lower)$_$(Get-Lower)") }) | Should -HaveCount 0
+    }
+    It 'control: a line holding no triple quote' {
+        Test-PythonTripleHeld (Get-Lower) | Should -BeFalse
+    }
+    It 'control: a line holding no bracket changes no depth, its literals unread' {
+        Mock Get-BracketBalance { throw [InvalidOperationException]::new() }
+        Get-PythonBracketChange (Get-Lower) | Should -Be 0
+    }
+    It 'must-count: a line opening a bracket' {
+        Get-PythonBracketChange "$(Get-Lower)$($script:pythonOpeners[0])" | Should -Be 1
+    }
+    It 'must-hold: an assignment to an upper-case name is a candidate' {
+        Test-PythonAliasCandidate "$(Get-Upper) $($script:pythonAssignmentMark) $(Get-Lower)" | Should -BeTrue
+    }
+    It 'must-hold: an assignment to a name opening with the underscore is a candidate' {
+        Test-PythonAliasCandidate "$($script:pythonConstantStart)$(Get-Upper) $($script:pythonAssignmentMark) $(Get-Lower)" | Should -BeTrue
+    }
+    It 'control: a line with no assignment is no candidate' {
+        Test-PythonAliasCandidate "$(Get-Upper) $(Get-Lower)" | Should -BeFalse
+    }
+    It 'control: an assignment to a lower-case name is no candidate' {
+        Test-PythonAliasCandidate "$(Get-Lower) $($script:pythonAssignmentMark) $(Get-Upper)" | Should -BeFalse
+    }
+    It 'must-hold: a function block among class blocks' {
+        Test-InsideNonClassBlock @([pscustomobject]@{ Kind = $script:pythonClassKeyword }, [pscustomobject]@{ Kind = $script:pythonBlockKeywords[-1] }) | Should -BeTrue
+    }
+    It 'control: only class blocks' {
+        Test-InsideNonClassBlock @([pscustomobject]@{ Kind = $script:pythonClassKeyword }) | Should -BeFalse
+    }
+    It 'control: no block' {
+        Test-InsideNonClassBlock @() | Should -BeFalse
+    }
+}

@@ -15,7 +15,10 @@ $script:pythonBlockKeywords = @($script:pythonClassKeyword, 'def', 'async def')
 $script:pythonTripleQuotes = @('"""', "'''")
 $script:pythonListSeparator = ','
 $script:pythonStringLiteral = '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'''
-$script:pythonAssignmentSplit = '(?<![=!<>:+\-*/%&|^@])=(?!=)'
+$script:pythonAssignmentMark = '='
+$script:pythonConstantStart = '_'
+$script:pythonBracketCharacters = [char[]](-join ($script:pythonOpeners + $script:pythonClosers))
+$script:pythonAssignmentSplit = '(?<![=!<>:+\-*/%&|^@])' + $script:pythonAssignmentMark + '(?!' + $script:pythonAssignmentMark + ')'
 $script:pythonAnnotation = '^\s*(?<target>' + $script:pythonConstantName + ')\s*:.*$'
 $script:typeScriptConstant = '^(?:export\s+)?const\s+(?<target>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?<value>' + $script:dottedName + ')\s*;?\s*$'
 $script:shellConstant = '^\s*(?:readonly|declare\s+-r|typeset\s+-r)\s+(?<target>[A-Za-z_]\w*)=(?<quote>"?)\$\{?(?<value>[A-Za-z_]\w*)\}?\k<quote>\s*$'
@@ -73,7 +76,26 @@ function Get-PythonTripleCount([string]$Line) {
 }
 
 function Get-PythonBracketChange([string]$Line) {
+    if ($Line.IndexOfAny($script:pythonBracketCharacters) -lt 0) { return 0 }
     Get-BracketBalance -Code ([regex]::Replace($Line, $script:pythonStringLiteral, ''))
+}
+
+function Test-PythonTripleHeld([string]$Line) {
+    foreach ($quote in $script:pythonTripleQuotes) {
+        if ($Line.Contains($quote)) { return $true }
+    }
+    $false
+}
+
+function Test-PythonAliasCandidate([string]$Stripped) {
+    $Stripped.Contains($script:pythonAssignmentMark) -and ([char]::IsUpper($Stripped[0]) -or $Stripped.StartsWith($script:pythonConstantStart))
+}
+
+function Test-InsideNonClassBlock($Blocks) {
+    foreach ($block in $Blocks) {
+        if ($block.Kind -ne $script:pythonClassKeyword) { return $true }
+    }
+    $false
 }
 
 function Get-PythonTripleIndex([string]$Line, [switch]$Last) {
@@ -125,7 +147,7 @@ function Get-PythonConstantAliasFinding([string[]]$Lines) {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
         $stripped = $raw.Trim()
-        $triples = Get-PythonTripleCount $raw
+        $triples = if (Test-PythonTripleHeld $raw) { Get-PythonTripleCount $raw } else { 0 }
         if ($inString) {
             if ($triples % 2) {
                 $inString = $false
@@ -148,8 +170,8 @@ function Get-PythonConstantAliasFinding([string[]]$Lines) {
             $blocks.Add([pscustomobject]@{ Indent = $indent; Kind = $kind })
             continue
         }
-        if (@($blocks | Where-Object { $_.Kind -ne $script:pythonClassKeyword }).Count) { continue }
-        if (Test-PythonConstantAlias $stripped) { ConvertTo-ConstantAliasFinding -Line ($i + 1) -Raw $raw }
+        if (Test-InsideNonClassBlock $blocks) { continue }
+        if ((Test-PythonAliasCandidate $stripped) -and (Test-PythonConstantAlias $stripped)) { ConvertTo-ConstantAliasFinding -Line ($i + 1) -Raw $raw }
     }
 }
 

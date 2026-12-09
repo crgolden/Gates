@@ -9,6 +9,7 @@ $script:consoleMethods = @('log', 'info', 'debug', 'warn', 'error', 'trace', 'di
 $script:pythonLoggingModule = 'logging'
 $script:pythonLoggerMethods = @('debug', 'info', 'warning', 'warn', 'error', 'exception', 'critical', 'log')
 $script:pythonLoggerFactory = 'getLogger'
+$script:loggerWord = 'logger'
 $script:powerShellLoggingCommands = @('Write-Verbose', 'Write-Debug')
 $script:shellLoggingCommand = 'logger'
 $script:shellCommandLeads = @('then', 'do', 'else')
@@ -21,7 +22,7 @@ $script:powerShellConsoleCommands = @('Write-Host', 'Write-Information')
 $script:loggingFileExtensions = @($script:pythonModuleExtension, $script:astroExtension, $script:shellExtension) + $script:powerShellExtensions + $script:scriptExtensions
 
 $script:consoleCallPattern = '(?<![\w$.])' + [regex]::Escape($script:consoleObject) + '\.' + (Join-ScanAlternative $script:consoleMethods) + '\s*\('
-$script:pythonLoggingPattern = '^\s*(?:import\s+' + $script:pythonLoggingModule + '\b|from\s+' + $script:pythonLoggingModule + '\s+import\b)|(?<![\w.])' + $script:pythonLoggingModule + '\.\w+\s*\(|\b\w*logger\.' + (Join-ScanAlternative $script:pythonLoggerMethods) + '\s*\(|\b' + $script:pythonLoggerFactory + '\s*\('
+$script:pythonLoggingPattern = '^\s*(?:import\s+' + $script:pythonLoggingModule + '\b|from\s+' + $script:pythonLoggingModule + '\s+import\b)|(?<![\w.])' + $script:pythonLoggingModule + '\.\w+\s*\(|\b\w*' + $script:loggerWord + '\.' + (Join-ScanAlternative $script:pythonLoggerMethods) + '\s*\(|\b' + $script:pythonLoggerFactory + '\s*\('
 $script:powerShellLoggingPattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellLoggingCommands) + '\b'
 $script:shellLoggingPattern = '(?:^|[;&|(]|\b' + (Join-ScanAlternative $script:shellCommandLeads) + '\s)\s*' + [regex]::Escape($script:shellLoggingCommand) + '\b'
 $script:streamNamePattern = (Join-ScanAlternative $script:standardStreams) + '\b'
@@ -78,7 +79,21 @@ function Get-HashLoggingFinding([string[]]$Lines, [string]$Extension, [string]$L
     }
 }
 
+function Get-LoggingKeyword([string]$Extension) {
+    if ($Extension -eq $script:pythonModuleExtension) { return @($script:pythonLoggingModule, $script:pythonLoggerFactory, $script:loggerWord, $script:pythonPrintCall, $script:pythonSystemModule) }
+    if ($script:powerShellExtensions -contains $Extension) { return $script:powerShellLoggingCommands + $script:powerShellConsoleCommands }
+    if ($Extension -eq $script:shellExtension) { return @($script:shellLoggingCommand) }
+    if ($script:scriptExtensions -contains $Extension) { return @($script:consoleObject, $script:nodeProcessObject) }
+}
+
+function Test-LoggingKeyword([string[]]$Lines, [string]$Extension) {
+    $keywords = @(Get-LoggingKeyword -Extension $Extension)
+    if (-not $keywords.Count) { return $true }
+    Test-TextHoldsKeyword -Lines $Lines -Keywords $keywords
+}
+
 function Get-LoggingFinding([string[]]$Lines, [string]$Extension, [bool]$Adapter = $false) {
+    if (-not (Test-LoggingKeyword -Lines $Lines -Extension $Extension)) { return }
     $writes = if ($Adapter) { $null } else { Get-ConsoleWritePattern -Extension $Extension }
     if ($script:scriptExtensions -contains $Extension) { return Get-ScriptLoggingFinding -Lines $Lines -Writes $writes }
     $logging = Get-LoggingPattern -Extension $Extension

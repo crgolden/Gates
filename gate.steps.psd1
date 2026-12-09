@@ -7,7 +7,7 @@
     Steps    = @(
         @{ Name = 'Install pinned PowerShell modules'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Install-GateModules.ps1'); Inputs = @('gate-dependencies.json', 'scripts/gate/Install-GateModules.ps1') }
         @{ Name = 'Gate settings'; Tier = 'Fast'; JsonSchema = @('gate-settings.json'); Inputs = @('gate-settings.json', 'gate-settings.schema.json') }
-        @{ Name = 'PSScriptAnalyzer'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'Invoke-GateScriptAnalyzer.ps1', '-Path', '{repo}', '-Settings', 'PSScriptAnalyzerSettings.psd1'); Inputs = @('*.ps1', '*.psd1') }
+        @{ Name = 'PSScriptAnalyzer'; Tier = 'Fast'; ScriptAnalyzer = $true; Inputs = @('*.ps1', '*.psd1') }
         @{ Name = 'Gate shape'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateShape.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1', '*.json') }
         @{ Name = 'Gate loads'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateLoads.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
         @{ Name = 'Entry loaders'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-EntryLoaders.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }

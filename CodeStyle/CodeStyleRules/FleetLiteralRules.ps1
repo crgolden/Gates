@@ -1,6 +1,7 @@
 $script:fleetLiteralRule = 29
 $script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
 $script:fleetManifestAbsent = 'rule 29 reads the fleet manifest {0}, which is absent'
+$script:fleetManifestUnnamed = 'rule 29 judges nothing: neither -FleetManifest nor {0} names a fleet manifest'
 $script:fleetPublicVisibility = 'PUBLIC'
 $script:fleetPathCharacter = '[^\s''"`)\]>,;|*{}<]'
 $script:fleetPathEnd = [char[]]@('.', ':')
@@ -130,7 +131,7 @@ function Get-FleetLiteralCategory([string]$Line, $Terms, [string]$Folder, [scrip
         if (-not (Test-FleetOwnPath -Folder $Folder -Path $path -Root $root -Holds $Holds -Names $Names)) { return $script:fleetPathCategory }
     }
     foreach ($fleetHost in $Terms.Hosts) {
-        if ($Line -match ('(?i)(?<![A-Za-z0-9-])' + [regex]::Escape($fleetHost) + '(?![A-Za-z0-9-])')) { return $script:fleetHostCategory }
+        if ($Line -match (Get-FleetHostPattern -FleetHost $fleetHost)) { return $script:fleetHostCategory }
     }
     foreach ($url in $Terms.Urls) {
         if ($Line.Contains($url, [StringComparison]::OrdinalIgnoreCase)) { return $script:fleetUrlCategory }
@@ -139,10 +140,28 @@ function Get-FleetLiteralCategory([string]$Line, $Terms, [string]$Folder, [scrip
     return $null
 }
 
+function Get-FleetHostPattern([string]$FleetHost) {
+    '(?i)(?<![A-Za-z0-9-])' + [regex]::Escape($FleetHost) + '(?![A-Za-z0-9-])'
+}
+
+function Test-FleetTextHoldsTerm([string]$Text, $Terms, [string]$PathPattern) {
+    if ([regex]::IsMatch($Text, $script:fleetActionToken) -or [regex]::IsMatch($Text, $PathPattern) -or [regex]::IsMatch($Text, $script:fleetProfilePath)) { return $true }
+    foreach ($fleetHost in $Terms.Hosts) {
+        if ($Text -match (Get-FleetHostPattern -FleetHost $fleetHost)) { return $true }
+    }
+    foreach ($url in $Terms.Urls) {
+        if ($Text.Contains($url, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    $false
+}
+
 function Get-FleetLiteralLine([string[]]$Lines, $Terms, [string]$Folder, [scriptblock]$Holds, [scriptblock]$Names = { $false }, [switch]$Json) {
     $pattern = Get-FleetPathPattern -Terms $Terms
+    [string[]]$texts = if ($Json) { @($Lines | ForEach-Object { ConvertFrom-FleetJsonEscape -Line $_ }) } else { $Lines }
+    if ($null -eq $texts) { return }
+    if (-not (Test-FleetTextHoldsTerm -Text ([string]::Join("`n", $texts)) -Terms $Terms -PathPattern $pattern)) { return }
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $text = if ($Json) { ConvertFrom-FleetJsonEscape -Line $Lines[$i] } else { $Lines[$i] }
+        $text = $texts[$i]
         $category = Get-FleetLiteralCategory -Line $text -Terms $Terms -Folder $Folder -Holds $Holds -Names $Names -PathPattern $pattern
         if ($category) { [pscustomobject]@{ Line = $i + 1; Raw = $Lines[$i].Trim(); Category = $category; Disposition = $script:fleetDisposition } }
     }

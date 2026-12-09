@@ -27,6 +27,14 @@ function Get-BracketBalance([string]$Code) {
     ([regex]::Matches($Code, $script:pythonOpenerPattern)).Count - ([regex]::Matches($Code, $script:pythonCloserPattern)).Count
 }
 
+function Test-TextHoldsKeyword([string[]]$Lines, [string[]]$Keywords) {
+    $text = [string]::Join("`n", $Lines)
+    foreach ($keyword in $Keywords) {
+        if ($text.IndexOf($keyword, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    $false
+}
+
 function ConvertTo-QuoteBlankedCodeLine([string]$Line, [string]$CommentMark) {
     $blanked = $Line -replace '"(?:[^"\\]|\\.)*"', '""' -replace "'(?:[^'\\]|\\.)*'", "''"
     $at = $blanked.IndexOf($CommentMark, [StringComparison]::Ordinal)

@@ -149,6 +149,15 @@ function Select-ScanPath {
     return @($Items | Where-Object { $PathSet.Contains($_.FullName) })
 }
 
+function ConvertTo-RepoListing([string]$Root, [string[]]$Listed) {
+    $full = [string[]]@($Listed | ForEach-Object { [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $_)) })
+    [pscustomobject]@{ Root = $Root.TrimEnd([IO.Path]::DirectorySeparatorChar); Paths = $full }
+}
+
+function Test-UnderListedRoot([string]$Path, [object[]]$Listings) {
+    [bool]@($Listings | Where-Object { $Path.StartsWith($_.Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }).Count
+}
+
 $script:repoCSharpInputExtensions = @($script:csharpSourceExtension, '.csproj', '.editorconfig')
 
 function Add-RepoCSharpScanPath {

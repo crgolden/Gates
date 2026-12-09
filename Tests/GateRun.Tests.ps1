@@ -143,6 +143,12 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         Should -Invoke Revoke-StepVerdict -Times 1 -Exactly -ParameterFilter { $Name -eq $moved }
         Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateDriftedVerdict }
     }
+    It 'must-fail: a drifted gate with no failing step says DRIFTED, never PASSED, and returns 1' {
+        Mock Get-GateDrift { [pscustomobject]@{ Steps = @(Get-Word) } }
+        Invoke-Gate -Body { Complete-Gate } | Should -Be 1
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict) }
+        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -eq ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict) }
+    }
     It 'control: a gate with no drift revokes nothing' {
         $null = Invoke-Gate -Body { Complete-Gate }
         Should -Invoke Revoke-StepVerdict -Times 0
@@ -270,11 +276,11 @@ Describe 'Test-StepCarried' {
         Should -Invoke Save-GateRun -Times 0
         Should -Invoke Get-StepCarryDecision -Times 0
     }
-    It 'control: the step a probe named runs, with nothing published' {
+    It 'control: the step a probe named runs, with nothing published but its start' {
         $script:gateProbeSteps = @($script:step)
         Mock Test-ProbedStep { $true }
         Test-StepCarried $script:step | Should -BeFalse
-        Should -Invoke Publish-GateLine -Times 0
+        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -notlike ($script:gateStepStartedLine -f $script:step, '*') }
     }
     It 'must-stop: a landing written since the gate started stops it before the step is judged' {
         $script:landing = @{ verdict = Get-Name }
@@ -291,6 +297,16 @@ Describe 'Test-StepCarried' {
         $null = Test-StepCarried $script:step
         $script:inFlight | Should -Be $script:step
         $script:inFlightAt | Should -Not -BeNullOrEmpty
+    }
+    It 'must-announce: an owed step prints its name and the moment it started before it runs' {
+        $null = Test-StepCarried $script:step
+        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateStepStartedLine -f $script:step, $script:gateCurrentStepStartedAt) }
+    }
+    It 'control: a carried step prints no start' {
+        Mock Get-StepCarryDecision { [ordered]@{ decision = $script:gateCarriedDecision } }
+        Mock Get-CarriedVerdict { @{ at = Get-Word } }
+        $null = Test-StepCarried $script:step
+        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -like ($script:gateStepStartedLine -f $script:step, '*') }
     }
 }
 
