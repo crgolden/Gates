@@ -281,10 +281,9 @@ Describe 'Get-DefaultGateStateDirectory' {
     It 'must-use: the account records directory for a session gate' {
         Get-DefaultGateStateDirectory (Get-Folder) | Should -Be $script:records
     }
-    It 'must-use: the gates folder beside the checkout for a runner gate' {
+    It 'must-use: the account records directory for a runner gate too, never a folder beside the checkout' {
         $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
-        $parent = Get-Folder
-        Get-DefaultGateStateDirectory (Join-Path $parent (Get-Word)) | Should -Be (Join-Path $parent $script:gateTriageStateFolder)
+        Get-DefaultGateStateDirectory (Join-Path (Get-Folder) (Get-Word)) | Should -Be $script:records
     }
 }
 

@@ -14,7 +14,6 @@ $script:gateVerdictsLeaf = '{0}.{1}.json'
 $script:gateRecordLeaf = '{0}.{1}.last.json'
 $script:gateStagingFormat = '{0}.{1}.tmp'
 $script:gateWriteFailed = 'GATE: FAILED (could not write {0}: {1})'
-$script:gateTriageStateFolder = 'gates'
 $script:gateTreeScratchPrefix = 'gate-tree-'
 $script:gitIndexName = 'index'
 $script:gitIndexPathArguments = @('rev-parse', '--git-path', $script:gitIndexName)
@@ -177,8 +176,7 @@ function Get-CleanRepoRefusal([string]$repoPath) {
 }
 
 function Get-DefaultGateStateDirectory([string]$repoPath) {
-    if ([string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))) { return Get-GateRecordsDirectory $repoPath }
-    return Join-Path (Split-Path -Parent $repoPath) $script:gateTriageStateFolder
+    Get-GateRecordsDirectory $repoPath
 }
 
 function Write-GatePhaseDuration([string]$phase) {
