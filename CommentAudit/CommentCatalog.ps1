@@ -51,7 +51,8 @@ $script:messageSuppressionAttribute = 'SuppressMessage'
 $script:actionShaDigits = 40
 $script:minifiedStyleSuffix = '.min.css'
 $script:numberedMigrationFolder = 'migrations'
-$script:numberedMigrationPattern = '[\\/]' + [regex]::Escape($script:numberedMigrationFolder) + '[\\/]\d{4}_'
+$script:migrationNumberDigits = 4
+$script:numberedMigrationPattern = '[\\/]' + [regex]::Escape($script:numberedMigrationFolder) + '[\\/]\d{' + $script:migrationNumberDigits + '}_'
 
 $excludeDirNames = @(
     'bin', 'obj', 'node_modules', 'dist', 'dist-test', 'dist-integration', '.angular', 'venv', '.venv', '__pycache__',
@@ -437,9 +438,9 @@ function Invoke-CommentCatalog {
     if ($Only) {
         $failing = @($rows | Where-Object { $_.Category -ceq $Only })
         Show-OnlyCategoryResult -Failing $failing -Only $Only -OutputPath $OutputPath
-        return $(if ($failing.Count) { 1 } else { 0 })
+        return $(if ($failing.Count) { $script:commandFailed } else { $script:commandSucceeded })
     }
 
     Show-CatalogSummary -Total $total -Rows $rows -OutputPath $OutputPath
-    return 0
+    return $script:commandSucceeded
 }

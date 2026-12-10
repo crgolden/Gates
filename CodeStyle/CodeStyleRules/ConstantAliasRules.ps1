@@ -17,6 +17,7 @@ $script:pythonListSeparator = ','
 $script:pythonStringLiteral = '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'''
 $script:pythonAssignmentMark = '='
 $script:pythonConstantStart = '_'
+$script:noBracketChange = 0
 $script:pythonBracketCharacters = [char[]](-join ($script:pythonOpeners + $script:pythonClosers))
 $script:pythonAssignmentSplit = '(?<![=!<>:+\-*/%&|^@])' + $script:pythonAssignmentMark + '(?!' + $script:pythonAssignmentMark + ')'
 $script:pythonAnnotation = '^\s*(?<target>' + $script:pythonConstantName + ')\s*:.*$'
@@ -76,7 +77,7 @@ function Get-PythonTripleCount([string]$Line) {
 }
 
 function Get-PythonBracketChange([string]$Line) {
-    if ($Line.IndexOfAny($script:pythonBracketCharacters) -lt 0) { return 0 }
+    if ($Line.IndexOfAny($script:pythonBracketCharacters) -lt 0) { return $script:noBracketChange }
     Get-BracketBalance -Code ([regex]::Replace($Line, $script:pythonStringLiteral, ''))
 }
 

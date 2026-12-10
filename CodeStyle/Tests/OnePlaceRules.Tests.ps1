@@ -1,7 +1,11 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\OnePlaceRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
-    function Get-ScannedName { (Get-LowercaseToken) + (Get-Random -InputObject $script:onePlaceExtensions) }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-ScannedName { (Get-LowercaseToken) + (Get-First $script:onePlaceExtensions) }
     $script:firstSpelling = Get-LowercaseToken
     $script:secondSpelling = Get-UppercaseToken
     $script:pythonOwner = Get-ScannedName
@@ -11,7 +15,7 @@ BeforeAll {
         Owners    = @($script:pythonOwner, $script:powerShellOwner)
         Spellings = @([regex]::Escape($script:firstSpelling), [regex]::Escape($script:secondSpelling))
     }
-    function Get-SpellingCount([string[]]$Lines) { @(Get-OnePlaceSpellingLine -Lines $Lines -Value $script:value).Count }
+    function Get-SpellingFound([string[]]$Lines) { @(Get-OnePlaceSpellingLine -Lines $Lines -Value $script:value).Raw }
     function Test-ValueFile([string]$Name) { Test-OnePlaceFile -File ([IO.FileInfo]::new((Join-Path (Get-LowercaseToken) $Name))) -Value $script:value }
 }
 
@@ -21,7 +25,7 @@ Describe 'ConvertTo-OnePlaceValue' {
         @(ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = $name; Owners = @($script:pythonOwner); Spellings = @($script:firstSpelling) }) }).Name | Should -Be @($name)
     }
     It 'must-read: settings with no OnePlace entry declare no value' {
-        @(ConvertTo-OnePlaceValue @{}).Count | Should -Be 0
+        @(ConvertTo-OnePlaceValue @{}) | Should -BeNullOrEmpty
     }
     It 'must-refuse: an entry with no owners' {
         { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = (Get-LowercaseToken); Spellings = @($script:firstSpelling) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
@@ -36,17 +40,17 @@ Describe 'ConvertTo-OnePlaceValue' {
 
 Describe 'Get-OnePlaceSpellingLine' {
     It 'must-fire: a line holding the first spelling' {
-        Get-SpellingCount @("$(Get-LowercaseToken) $script:firstSpelling $(Get-LowercaseToken)") | Should -Be 1
+        Get-SpellingFound ($fixture = @("$(Get-LowercaseToken) $script:firstSpelling $(Get-LowercaseToken)")) | Should -Be $fixture.Trim()
     }
     It 'must-fire: a line holding only another of the value''s spellings' {
-        Get-SpellingCount @("$(Get-LowercaseToken) $script:secondSpelling") | Should -Be 1
+        Get-SpellingFound ($fixture = @("$(Get-LowercaseToken) $script:secondSpelling")) | Should -Be $fixture.Trim()
     }
     It 'control: a line holding none of the spellings' {
-        Get-SpellingCount @("$(Get-LowercaseToken) $(Get-UppercaseToken)") | Should -Be 0
+        Get-SpellingFound @("$(Get-LowercaseToken) $(Get-UppercaseToken)") | Should -BeNullOrEmpty
     }
     It 'must-fire: the row names the line, the value''s category and the owner to call' {
         $lines = @((Get-LowercaseToken), $script:firstSpelling)
-        $finding = @(Get-OnePlaceSpellingLine -Lines $lines -Value $script:value)[0]
+        $finding = Get-First @(Get-OnePlaceSpellingLine -Lines $lines -Value $script:value)
         ($finding.Line, $finding.Category, $finding.Disposition) | Should -Be @($lines.Count, ($script:onePlaceCategory -f $script:value.Name), $script:onePlaceDisposition)
     }
 }

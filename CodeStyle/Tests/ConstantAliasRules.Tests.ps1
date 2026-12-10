@@ -9,6 +9,15 @@ BeforeAll {
     function Get-ScriptFound([string[]]$Lines) { Get-Found -Lines $Lines -Extension $script:typeScriptExtension }
     function Get-Upper { Get-UppercaseToken }
     function Get-Lower { Get-LowercaseToken }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-Last([object[]]$Items) {
+        $last = $null
+        foreach ($item in $Items) { $last = $item }
+        $last
+    }
 }
 
 Describe 'Get-ConstantAliasFinding: PowerShell' {
@@ -18,87 +27,87 @@ Describe 'Get-ConstantAliasFinding: PowerShell' {
 "@
         $lines = @((Get-Lower), $alias)
         $found = Get-PowerShellFound -Lines $lines
-        $found.Line | Should -Be @([array]::IndexOf($lines, $alias) + 1)
+        $found.Line | Should -Be $lines.Count
         $found.Category | Should -Be @($script:constantAliasCategory)
         $found.Disposition | Should -Be @($script:constantAliasDisposition)
     }
     It 'must-flag: a script-scope constant naming a member of a script-scope name' {
-        (Get-PowerShellFound -Lines @(@"
+        (Get-PowerShellFound -Lines ($source = @"
 `$script:$(Get-Lower) = `$script:$(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a script-scope constant naming a static member of a type' {
-        (Get-PowerShellFound -Lines @(@"
+        (Get-PowerShellFound -Lines ($source = @"
 `$script:$(Get-Lower) = [$(Get-Upper)]::$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'control: a script-scope constant holding a language literal' {
         (Get-PowerShellFound -Lines @(@"
-`$script:$(Get-Lower) = `$$(Get-Random -InputObject $script:powerShellLiteralNames)
-"@)).Count | Should -Be 0
+`$script:$(Get-Lower) = `$$(Get-First $script:powerShellLiteralNames)
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a script-scope constant holding a variable outside the script scope' {
         (Get-PowerShellFound -Lines @(@"
 `$script:$(Get-Lower) = `$$(Get-Lower)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: an unscoped variable naming a script-scope name' {
         (Get-PowerShellFound -Lines @(@"
 `$$(Get-Lower) = `$script:$(Get-Lower)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a script-scope constant built from two names' {
         (Get-PowerShellFound -Lines @(@"
 `$script:$(Get-Lower) = `$script:$(Get-Lower) + `$script:$(Get-Lower)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a script-scope constant holding a method call' {
         (Get-PowerShellFound -Lines @(@"
 `$script:$(Get-Lower) = `$script:$(Get-Lower).$(Get-Upper)()
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a script-scope assignment inside a function body' {
         (Get-PowerShellFound -Lines @(@"
 function $(Get-Upper) { `$script:$(Get-Lower) = `$script:$(Get-Lower) }
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-ConstantAliasFinding: Python' {
     It 'must-flag: a module constant naming another module''s constant' {
-        (Get-PythonFound -Lines @(@"
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Upper) = $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a module constant naming a bare name' {
-        (Get-PythonFound -Lines @(@"
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Upper) = $(Get-Lower)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: an annotated module constant naming a name' {
-        (Get-PythonFound -Lines @(@"
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Upper): $(Get-Lower) = $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a chain of constants ending in a name' {
-        (Get-PythonFound -Lines @(@"
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Upper) = $(Get-Upper) = $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: two constants unpacked from two names' {
-        (Get-PythonFound -Lines @(@"
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Upper), $(Get-Upper) = $(Get-Lower).$(Get-Upper), $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a class-body constant naming a name' {
         $alias = @"
     $(Get-Upper) = $(Get-Lower).$(Get-Upper)
 "@
         $lines = @("$($script:pythonClassKeyword) $(Get-Upper):", $alias)
-        (Get-PythonFound -Lines $lines).Line | Should -Be @([array]::IndexOf($lines, $alias) + 1)
+        (Get-PythonFound -Lines $lines).Line | Should -Be $lines.Count
     }
     It 'must-flag: a constant after a triple-quoted string opened inside brackets' {
-        $quote = $script:pythonTripleQuotes[0]
+        $quote = Get-First $script:pythonTripleQuotes
         $alias = @"
 $(Get-Upper) = $(Get-Lower).$(Get-Upper)
 "@
@@ -109,53 +118,53 @@ $quote
 )
 "@ -split "`n"
         $lines = $opening + $alias
-        (Get-PythonFound -Lines $lines).Line | Should -Be @([array]::IndexOf($lines, $alias) + 1)
+        (Get-PythonFound -Lines $lines).Line | Should -Be $lines.Count
     }
     It 'control: one constant holding a tuple of names' {
         (Get-PythonFound -Lines @(@"
 $(Get-Upper) = $(Get-Lower).$(Get-Upper), $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a parenthesized tuple of names' {
         (Get-PythonFound -Lines @(@"
 $(Get-Upper) = ($(Get-Lower).$(Get-Upper),)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: an assignment inside a function body' {
         $lines = @"
 def $(Get-Lower)():
     $(Get-Upper) = $(Get-Lower).$(Get-Upper)
 "@ -split "`n"
-        (Get-PythonFound -Lines $lines).Count | Should -Be 0
+        (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
     }
     It 'control: a lowercase name naming another' {
         (Get-PythonFound -Lines @(@"
 $(Get-Lower) = $(Get-Lower).$(Get-Upper)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a constant holding a language literal' {
         (Get-PythonFound -Lines @(@"
-$(Get-Upper) = $(Get-Random -InputObject $script:pythonLiteralNames)
-"@)).Count | Should -Be 0
+$(Get-Upper) = $(Get-First $script:pythonLiteralNames)
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a constant holding a call' {
         (Get-PythonFound -Lines @(@"
 $(Get-Upper) = $(Get-Lower).$(Get-Lower)()
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a comparison of two constants' {
         (Get-PythonFound -Lines @(@"
 $(Get-Upper) == $(Get-Upper)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: an assignment shape inside a triple-quoted string' {
-        $quote = $script:pythonTripleQuotes[-1]
+        $quote = Get-Last $script:pythonTripleQuotes
         $lines = @"
 $(Get-Upper) = $quote
 $(Get-Upper) = $(Get-Lower)
 $quote
 "@ -split "`n"
-        (Get-PythonFound -Lines $lines).Count | Should -Be 0
+        (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
     }
     It 'control: a keyword argument on the continuation line of a call' {
         $lines = @"
@@ -163,58 +172,58 @@ $(Get-Lower)(
 $(Get-Upper)=$(Get-Lower),
 )
 "@ -split "`n"
-        (Get-PythonFound -Lines $lines).Count | Should -Be 0
+        (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-ConstantAliasFinding: C#' {
     It 'must-flag: a const naming another type''s const' {
-        (Get-CSharpFound -Lines @(@"
+        (Get-CSharpFound -Lines ($source = @"
     public const string $(Get-Upper) = $(Get-Upper).$(Get-Upper);
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a static readonly field naming a name' {
-        (Get-CSharpFound -Lines @(@"
+        (Get-CSharpFound -Lines ($source = @"
     private static readonly $(Get-Upper) $(Get-Upper) = $(Get-Upper);
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'control: a const holding a language literal' {
         (Get-CSharpFound -Lines @(@"
-    private const string $(Get-Upper) = $(Get-Random -InputObject $script:csharpLiteralNames);
-"@)).Count | Should -Be 0
+    private const string $(Get-Upper) = $(Get-First $script:csharpLiteralNames);
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: an instance readonly field naming a name' {
         (Get-CSharpFound -Lines @(@"
     private readonly $(Get-Upper) $(Get-Lower) = $(Get-Lower);
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-ConstantAliasFinding: TypeScript and JavaScript' {
     It 'must-flag: an exported module const naming a member' {
-        (Get-ScriptFound -Lines @(@"
+        (Get-ScriptFound -Lines ($source = @"
 export const $(Get-Upper) = $(Get-Lower).$(Get-Upper);
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'must-flag: a module const naming a name in a JavaScript module' {
-        (Get-Found -Extension $script:javaScriptModuleExtension -Lines @(@"
+        (Get-Found -Extension $script:javaScriptModuleExtension -Lines ($source = @"
 const $(Get-Lower) = $(Get-Lower)
-"@)).Count | Should -Be 1
+"@)).Raw | Should -Be $source.Trim()
     }
     It 'control: an indented const inside a function' {
         (Get-ScriptFound -Lines @(@"
     const $(Get-Lower) = $(Get-Lower);
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a module const holding a language literal' {
         (Get-ScriptFound -Lines @(@"
-const $(Get-Lower) = $(Get-Random -InputObject $script:typeScriptLiteralNames);
-"@)).Count | Should -Be 0
+const $(Get-Lower) = $(Get-First $script:typeScriptLiteralNames);
+"@)) | Should -BeNullOrEmpty
     }
     It 'control: a module const holding a call' {
         (Get-ScriptFound -Lines @(@"
 const $(Get-Lower) = $(Get-Lower).$(Get-Lower)();
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
 }
 
@@ -228,24 +237,24 @@ readonly {0}=${1}
 '@ -f (Get-Upper), (Get-Upper))).Category | Should -Be $script:constantAliasCategory
     }
     It 'must-flag: a declare -r naming a quoted, braced variable' {
-        Get-ShellFound (@'
+        (Get-ShellFound ($source = (@'
   declare -r {0}="${{{1}}}"
-'@ -f (Get-Upper), (Get-Upper)) | Should -HaveCount 1
+'@ -f (Get-Upper), (Get-Upper)))).Raw | Should -Be $source.Trim()
     }
     It 'control: a readonly holding a literal' {
         Get-ShellFound (@'
 readonly {0}={1}
-'@ -f (Get-Upper), (Get-Lower)) | Should -HaveCount 0
+'@ -f (Get-Upper), (Get-Lower)) | Should -BeNullOrEmpty
     }
     It 'control: a readonly built from a variable and text' {
         Get-ShellFound (@'
 readonly {0}="${1}/{2}"
-'@ -f (Get-Upper), (Get-Upper), (Get-Lower)) | Should -HaveCount 0
+'@ -f (Get-Upper), (Get-Upper), (Get-Lower)) | Should -BeNullOrEmpty
     }
     It 'control: a plain assignment naming a variable' {
         Get-ShellFound (@'
 {0}=${1}
-'@ -f (Get-Upper), (Get-Upper)) | Should -HaveCount 0
+'@ -f (Get-Upper), (Get-Upper)) | Should -BeNullOrEmpty
     }
 }
 
@@ -253,23 +262,24 @@ Describe 'Get-ConstantAliasFinding: dispatch' {
     It 'control: an extension no arm reads reports nothing' {
         (Get-Found -Extension ".$(Get-Lower)" -Lines @(@"
 $(Get-Upper) = $(Get-Lower)
-"@)).Count | Should -Be 0
+"@)) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'the Python line checks' {
     It 'must-hold: a line holding either triple quote' {
-        @($script:pythonTripleQuotes | Where-Object { -not (Test-PythonTripleHeld "$(Get-Lower)$_$(Get-Lower)") }) | Should -HaveCount 0
+        @($script:pythonTripleQuotes | Where-Object { -not (Test-PythonTripleHeld "$(Get-Lower)$_$(Get-Lower)") }) | Should -BeNullOrEmpty
     }
     It 'control: a line holding no triple quote' {
         Test-PythonTripleHeld (Get-Lower) | Should -BeFalse
     }
     It 'control: a line holding no bracket changes no depth, its literals unread' {
         Mock Get-BracketBalance { throw [InvalidOperationException]::new() }
-        Get-PythonBracketChange (Get-Lower) | Should -Be 0
+        Get-PythonBracketChange (Get-Lower) | Should -Be $script:noBracketChange
     }
-    It 'must-count: a line opening a bracket' {
-        Get-PythonBracketChange "$(Get-Lower)$($script:pythonOpeners[0])" | Should -Be 1
+    It 'must-count: a line opening brackets' {
+        $openers = @([string[]]::new((Get-GeneratedNumber)) | ForEach-Object { Get-First $script:pythonOpeners })
+        Get-PythonBracketChange "$(Get-Lower)$(-join $openers)" | Should -Be $openers.Count
     }
     It 'must-hold: an assignment to an upper-case name is a candidate' {
         Test-PythonAliasCandidate "$(Get-Upper) $($script:pythonAssignmentMark) $(Get-Lower)" | Should -BeTrue
@@ -284,7 +294,7 @@ Describe 'the Python line checks' {
         Test-PythonAliasCandidate "$(Get-Lower) $($script:pythonAssignmentMark) $(Get-Upper)" | Should -BeFalse
     }
     It 'must-hold: a function block among class blocks' {
-        Test-InsideNonClassBlock @([pscustomobject]@{ Kind = $script:pythonClassKeyword }, [pscustomobject]@{ Kind = $script:pythonBlockKeywords[-1] }) | Should -BeTrue
+        Test-InsideNonClassBlock @([pscustomobject]@{ Kind = $script:pythonClassKeyword }, [pscustomobject]@{ Kind = (Get-Last $script:pythonBlockKeywords) }) | Should -BeTrue
     }
     It 'control: only class blocks' {
         Test-InsideNonClassBlock @([pscustomobject]@{ Kind = $script:pythonClassKeyword }) | Should -BeFalse

@@ -10,7 +10,7 @@ function Test-Trx([string]$name, [string]$trx, [int]$exit, [int]$floor) {
     [xml]$doc = Read-GateFileText -Path $trx
     $c = $doc.TestRun.ResultSummary.Counters
     $detail = $script:trxDetail -f [int]$c.executed, $floor, [int]$c.failed, [int]$c.notExecuted, $exit
-    if ($exit -ne 0 -or [int]$c.failed -ne 0 -or [int]$c.notExecuted -ne 0 -or [int]$c.executed -lt $floor) {
+    if ($exit -ne $script:commandSucceeded -or [int]$c.failed -ne 0 -or [int]$c.notExecuted -ne 0 -or [int]$c.executed -lt $floor) {
         $doc.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -ne $script:trxPassedOutcome } |
             ForEach-Object { Publish-GateLine -Text ($script:trxFailureLine -f $_.testName, $_.Output.ErrorInfo.Message) }
         Stop-GateRun $name $detail

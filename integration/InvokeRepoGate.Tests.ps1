@@ -30,7 +30,7 @@ BeforeAll {
     }
     function Invoke-FixtureGit([scriptblock]$Command) {
         $output = & $Command 2>&1
-        if ($LASTEXITCODE -ne 0) { throw [InvalidOperationException]::new("$output") }
+        if ($LASTEXITCODE -ne $script:commandSucceeded) { throw [InvalidOperationException]::new("$output") }
     }
     $author, $email, $message = (Get-Word), "$(Get-Word)@$(Get-Word)", (Get-Word)
     $run = @($script:childPowerShell) + $script:childPowerShellFileArguments + @($script:passingScript)
@@ -40,9 +40,10 @@ param([string]$Only)
 exit $LASTEXITCODE
 '@ -f $script:gateEntryScript
     Set-Content -LiteralPath (Join-Path $script:repo $script:gateScriptName) -Encoding utf8 -Value $gateScript
+    $schema, $null = $script:gateManifestSchemas
     Set-Content -LiteralPath (Join-Path $script:repo $script:gateManifestFile) -Encoding utf8 -Value @"
 @{
-    Schema = 1
+    Schema = $schema
     Repo   = '$script:repoName'
     Steps  = @(
         @{ Name = '$script:stepName'; Run = @('$($run -join "', '")'); Inputs = @('$script:wholeRepoInput') }
@@ -95,6 +96,11 @@ Describe 'A manifest repo''s gate.ps1 through the gate library' {
         $records = Read-GateRecord -Folder $script:state -Repo $script:repoName
         $rows = @($records.steps | Where-Object { $_.name -eq $script:stepName })
         $passed = $script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict
-        @($result.ExitCode, $text.Contains($passed), $records.Count, "$($records.verdict)", "$($rows.verdict)") | Should -Be @(0, $true, 1, $script:gatePassedVerdict, $script:gatePassVerdict) -Because $text
+        $record, $more = $records
+        $result.ExitCode | Should -Be $script:commandSucceeded -Because $text
+        $text.Contains($passed) | Should -BeTrue -Because $text
+        $more | Should -BeNullOrEmpty
+        $record.verdict | Should -Be $script:gatePassedVerdict
+        $rows.verdict | Should -Be @($script:gatePassVerdict)
     }
 }

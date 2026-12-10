@@ -1,5 +1,9 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateManifest.ps1')
+}
+
 BeforeAll {
     $script:library = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:library 'GateOutput.ps1')
@@ -13,11 +17,12 @@ BeforeAll {
     . (Join-Path $script:library 'Testing\Generated.ps1')
     $script:files = @{}
     $script:data = @{}
+    $script:schema, $null = $script:gateManifestSchemas
     function Add-FakeFile([string]$Path, [string]$Text = (Get-LowercaseToken)) { $script:files[$Path.Replace('/', '\')] = $Text }
     Mock Test-GateFile { $script:files.ContainsKey($Path.Replace('/', '\')) }
     Mock Test-GatePath {
         $key = $Path.Replace('/', '\')
-        $script:files.ContainsKey($key) -or @($script:files.Keys | Where-Object { $_.StartsWith("$key\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        $script:files.ContainsKey($key) -or @($script:files.Keys | Where-Object { $_.StartsWith("$key\", [StringComparison]::OrdinalIgnoreCase) }).Count
     }
     Mock Read-GateFileText { $script:files[$Path.Replace('/', '\')] }
     Mock Read-GateDataFile { $script:data[$Path.Replace('/', '\')] }
@@ -85,14 +90,27 @@ BeforeAll {
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
     function Get-Token([string]$Name) { $script:tokenFormat -f $Name }
     function Join-Only([string]$File, [string]$Test) { $File + $script:probeTestSeparator + $Test }
-    function Test-CommandPrefix([object[]]$Command, [object[]]$Opening, [int]$From = 0) { "$($Command[$From..($From + $Opening.Count - 1)])" -eq "$Opening" }
+    function Test-CommandPrefix([object[]]$Command, [object[]]$Opening, [object[]]$Before = @()) { "$($Command | Select-Object -Skip $Before.Count -First $Opening.Count)" -eq "$Opening" }
+    function Get-OptionValue([object[]]$Command, [string]$Option) {
+        $named = $false
+        foreach ($word in $Command) {
+            if ($named) { return $word }
+            $named = $word -eq $Option
+        }
+    }
+    function Get-LastWord([object[]]$Words) {
+        $last = $null
+        foreach ($word in $Words) { $last = $word }
+        $last
+    }
+    function Get-ScriptOpening { @($script:childPowerShell) + $script:childPowerShellFileArguments }
     function Get-RunStep([string]$Name = (Get-Word), [hashtable]$With = @{}) {
         $step = @{ Name = $Name; Run = @((Get-Word), (Get-Word)); Inputs = @($script:wholeRepoInput) }
         foreach ($key in $With.Keys) { $step[$key] = $With[$key] }
         return $step
     }
     function Get-Manifest([object[]]$Steps = @(Get-RunStep), [hashtable]$With = @{}) {
-        $manifest = @{ Schema = 1; Repo = Get-Name; Steps = $Steps }
+        $manifest = @{ Schema = $script:schema; Repo = Get-Name; Steps = $Steps }
         foreach ($key in $With.Keys) { $manifest[$key] = $With[$key] }
         return $manifest
     }
@@ -111,9 +129,11 @@ Describe 'Read-GateManifest' {
         $path = Join-Path (Get-Folder) $script:gateManifestFile
         $name = Get-Name
         Add-FakeFile $path
-        $script:data[$path] = @{ Schema = 1; Repo = $name }
+        $script:data[$path] = @{ Schema = $script:schema; Repo = $name }
+        $script:read = [Collections.Generic.List[string]]::new()
+        Mock Read-GateDataFile { $script:read.Add($Path); $script:data[$Path.Replace('/', '\')] }
         (Read-GateManifest -RepoPath (Split-Path -Parent $path)).Repo | Should -Be $name
-        Should -Invoke Read-GateDataFile -Times 1 -Exactly -ParameterFilter { $Path -eq $path }
+        $script:read | Should -Be $path
     }
     It 'control: a repo with no manifest reads as none' {
         Read-GateManifest -RepoPath (Get-Folder) | Should -BeNullOrEmpty
@@ -173,7 +193,7 @@ Describe 'Get-GateManifestProblem' {
     }
     It 'must-fail: a manifest key this library does not read' {
         $key = Get-Name
-        Get-GateManifestProblem -Manifest (Get-Manifest -With @{ $key = 1 }) | Should -Contain ($script:manifestUnreadKey -f $key)
+        Get-GateManifestProblem -Manifest (Get-Manifest -With @{ $key = Get-Word }) | Should -Contain ($script:manifestUnreadKey -f $key)
     }
     It 'must-fail: a probe key this library does not read' {
         $key = Get-Name
@@ -213,11 +233,12 @@ Describe 'Get-GateManifestProblem' {
     }
     It 'must-fail: a step that holds a key the library does not read' {
         $key = Get-Name
-        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ $key = 1 })) | Should -Contain ($script:manifestUnreadStepKey -f $script:step, $key)
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ $key = Get-Word })) | Should -Contain ($script:manifestUnreadStepKey -f $script:step, $key)
     }
     It 'must-fail: a step that is both a run and a tool check' {
         $kinds = $script:gateManifestStepKinds -join $script:manifestListJoin
-        $both = $script:gateManifestStepKinds[0..1] -join $script:manifestKindJoin
+        $run, $tool, $null = $script:gateManifestStepKinds
+        $both = @($run, $tool) -join $script:manifestKindJoin
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ Tool = Get-Word })) | Should -Contain ($script:manifestKindCount -f $script:step, $kinds, $both)
     }
     It 'must-fail: a step that is none of the kinds' {
@@ -241,10 +262,10 @@ Describe 'Get-GateManifestProblem' {
     }
     It 'must-fail: a step that holds a check the library does not read' {
         $check = Get-Name
-        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ Check = @{ $check = 1 } })) | Should -Contain ($script:manifestUnreadCheck -f $script:step, $check)
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ Check = @{ $check = Get-Word } })) | Should -Contain ($script:manifestUnreadCheck -f $script:step, $check)
     }
-    It 'must-fail: a mutation step missing a key it needs' {
-        $missing = $script:gateManifestMutationRequired | Get-Random
+    It 'must-fail: a mutation step missing the key <Missing>' -ForEach @($script:gateManifestMutationRequired | ForEach-Object { @{ Missing = $_ } }) {
+        $missing = $Missing
         $mutation = @{}
         @($script:gateManifestMutationRequired | Where-Object { $_ -ne $missing }) | ForEach-Object { $mutation[$_] = Get-Word }
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(@{ Name = $script:step; Inputs = @($script:wholeRepoInput); Mutation = $mutation })) |
@@ -252,7 +273,7 @@ Describe 'Get-GateManifestProblem' {
     }
     It 'must-fail: a mutation step that holds a key the library does not read' {
         $key = Get-Name
-        $mutation = @{ Folder = Get-Word; Config = Get-Word; Output = Get-Word; $key = 1 }
+        $mutation = @{ Folder = Get-Word; Config = Get-Word; Output = Get-Word; $key = Get-Word }
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(@{ Name = $script:step; Inputs = @($script:wholeRepoInput); Mutation = $mutation })) |
             Should -Contain ($script:manifestUnreadMutationKey -f $script:step, $key)
     }
@@ -402,34 +423,36 @@ Describe 'manifest paths and inputs' {
 Describe 'Complete-ManifestStep' {
     BeforeEach {
         $script:tokens = Get-TokenTable
-        Mock Test-Trx { }
-        Mock Test-Sarif { }
-        Mock Assert-SonarScanExit { }
-        Mock Assert-StepExit { }
+        $script:trxCalls = [Collections.Generic.List[string]]::new()
+        $script:sarifCalls = [Collections.Generic.List[string]]::new()
+        $script:scanCalls = [Collections.Generic.List[string]]::new()
+        $script:exitCalls = [Collections.Generic.List[string]]::new()
+        Mock Test-Trx { $script:trxCalls.Add("$name $trx $floor") }
+        Mock Test-Sarif { $script:sarifCalls.Add("$name $sarif") }
+        Mock Assert-SonarScanExit { $script:scanCalls.Add("$projectKey $branch") }
+        Mock Assert-StepExit { $script:exitCalls.Add($name) }
     }
     It 'must-check: a TRX check reads the TRX with its floor' {
         $script:expectedFloor, $script:leaf = (Get-GeneratedNumber), (Get-Word)
         $script:checked = Get-RunStep -With @{ Check = @{ Trx = $script:leaf; Floor = $script:expectedFloor } }
         Complete-ManifestStep -Step $script:checked -Tokens $script:tokens
-        Should -Invoke Test-Trx -Times 1 -Exactly -ParameterFilter {
-            $name -eq $script:checked.Name -and $trx -eq (Join-Path $script:tokens.repo $script:leaf) -and $floor -eq $script:expectedFloor
-        }
+        $script:trxCalls | Should -Be "$($script:checked.Name) $(Join-Path $script:tokens.repo $script:leaf) $($script:expectedFloor)"
     }
     It 'must-check: a SARIF check reads the report under the step''s own name' {
         $script:leaf = Get-Word
         $script:checked = Get-RunStep -With @{ Check = @{ Sarif = Join-Path (Get-Token $script:outputToken) $script:leaf } }
         Complete-ManifestStep -Step $script:checked -Tokens $script:tokens
-        Should -Invoke Test-Sarif -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $sarif -eq (Join-Path $script:tokens.output $script:leaf) }
+        $script:sarifCalls | Should -Be "$($script:checked.Name) $(Join-Path $script:tokens.output $script:leaf)"
     }
     It 'must-check: a Sonar scan step is judged by the Sonar scan exit check' {
         Complete-ManifestStep -Step (Get-RunStep -With @{ Sonar = $script:sonarScanRole }) -Tokens $script:tokens
-        Should -Invoke Assert-SonarScanExit -Times 1 -Exactly -ParameterFilter { $projectKey -eq $script:tokens.sonarProject -and $branch -eq $script:tokens.sonarBranch }
+        $script:scanCalls | Should -Be "$($script:tokens.sonarProject) $($script:tokens.sonarBranch)"
     }
     It 'control: a Sonar begin step is judged by its exit code' {
         $script:checked = Get-RunStep -With @{ Sonar = $script:sonarBeginRole }
         Complete-ManifestStep -Step $script:checked -Tokens $script:tokens
-        Should -Invoke Assert-SonarScanExit -Times 0 -Exactly
-        Should -Invoke Assert-StepExit -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name }
+        $script:scanCalls | Should -BeNullOrEmpty
+        $script:exitCalls | Should -Be $script:checked.Name
     }
 }
 
@@ -438,54 +461,63 @@ Describe 'Invoke-ManifestStepBody' {
         $script:tokens = Get-TokenTable
         $script:state = @{}
         $script:missingTool = $null
-        Mock Invoke-ManifestCommand { }
-        Mock Complete-ManifestStep { }
-        Mock Write-Row { }
-        Mock Stop-GateRun { }
-        Mock Assert-NoOpenSonarIssue { }
+        $script:ran = [Collections.Generic.List[object]]::new()
+        $script:completed = [Collections.Generic.List[object]]::new()
+        $script:rows = [Collections.Generic.List[object]]::new()
+        $script:stops = [Collections.Generic.List[string]]::new()
+        $script:issueChecks = [Collections.Generic.List[string]]::new()
+        Mock Invoke-ManifestCommand { $script:ran.Add([pscustomobject]@{ Folder = $Folder; Command = "$Command"; Environment = $Environment }) }
+        Mock Complete-ManifestStep { $script:completed.Add($Step) }
+        Mock Write-Row { $script:rows.Add([pscustomobject]@{ Name = $name; Verdict = $verdict; Detail = $detail }) }
+        Mock Stop-GateRun { $script:stops.Add("$name $detail") }
+        Mock Assert-NoOpenSonarIssue { $script:issueChecks.Add("$name $since") }
         Mock Get-SonarScannerJavaHome { }
     }
     It 'must-run: a run step runs its command, tokens expanded, in the repo' {
         $script:tool, $script:option = (Get-Word), "--$(Get-Word)="
-        Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Run = @($script:tool, "$($script:option)$(Get-Token $script:outputToken)") }) -Tokens $script:tokens -State $script:state
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { "$Command" -eq "$($script:tool) $($script:option)$($script:tokens.output)" -and $Folder -eq $script:tokens.repo }
-        Should -Invoke Complete-ManifestStep -Times 1 -Exactly
+        $step = Get-RunStep -With @{ Run = @($script:tool, "$($script:option)$(Get-Token $script:outputToken)") }
+        Invoke-ManifestStepBody -Step $step -Tokens $script:tokens -State $script:state
+        $script:ran | ForEach-Object { "$($_.Command) $($_.Folder)" } | Should -Be "$($script:tool) $($script:option)$($script:tokens.output) $($script:tokens.repo)"
+        $script:completed.Name | Should -Be $step.Name
     }
     It 'must-run: a step with a working directory runs there' {
         $script:working = Get-Word
         Invoke-ManifestStepBody -Step (Get-RunStep -With @{ WorkingDirectory = $script:working }) -Tokens $script:tokens -State $script:state
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { $Folder -eq (Join-Path $script:tokens.repo $script:working) }
+        $script:ran.Folder | Should -Be (Join-Path $script:tokens.repo $script:working)
     }
     It 'must-run: a step that names environment variables hands them to its command' {
         $script:variable, $script:value = (Get-Name), (Get-Word)
         Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Environment = @{ $script:variable = $script:value } }) -Tokens $script:tokens -State $script:state
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { $Environment[$script:variable] -eq $script:value }
+        $script:ran | ForEach-Object { $_.Environment[$script:variable] } | Should -Be $script:value
     }
     It 'control: a step that names no environment variables hands its command none' {
         Invoke-ManifestStepBody -Step (Get-RunStep) -Tokens $script:tokens -State $script:state
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { $Environment.Count -eq 0 }
+        $script:ran.Folder | Should -Be $script:tokens.repo
+        $script:ran | ForEach-Object { $_.Environment.Keys } | Should -BeNullOrEmpty
     }
     It 'must-remove: a path the step removes is gone before its command runs' {
         $script:stale = Get-Folder
         Add-FakeFile $script:stale
+        $script:removed = [Collections.Generic.List[string]]::new()
+        Mock Remove-GatePath { $script:removed.Add($Path); $script:files.Remove($Path.Replace('/', '\')) }
         Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Remove = @(Split-Path -Leaf $script:stale) }) -Tokens $script:tokens -State $script:state
-        Should -Invoke Remove-GatePath -Times 1 -Exactly -ParameterFilter { $Path -eq $script:stale }
+        $script:removed | Should -Be $script:stale
     }
     It 'control: a path the step removes that is not there is left alone' {
         Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Remove = @(Get-Word) }) -Tokens $script:tokens -State $script:state
-        Should -Invoke Remove-GatePath -Times 0
+        Should -Not -Invoke Remove-GatePath
     }
     It 'must-pass: a tool on PATH passes its row and runs nothing' {
         $script:checked = @{ Name = Get-Word; Tool = Get-Word; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $verdict -eq $script:gatePassVerdict -and $detail -eq $script:toolPresentDetail }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:rows | ForEach-Object { "$($_.Name) $($_.Verdict) $($_.Detail)" } | Should -Be "$($script:checked.Name) $($script:gatePassVerdict) $($script:toolPresentDetail)"
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-fail: a tool not on PATH stops the step' {
         $script:missingTool = Get-Word
         $script:checked = @{ Name = Get-Word; Tool = $script:missingTool; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $detail -eq $script:toolMissingDetail }
+        $script:stops | Should -Be "$($script:checked.Name) $($script:toolMissingDetail)"
     }
     It 'must-pass: a node install holding its markers and matching the lockfile passes its row' {
         $tool = Get-Word
@@ -493,9 +525,9 @@ Describe 'Invoke-ManifestStepBody' {
         Mock Get-NodeInstallDrift { }
         $script:checked = @{ Name = Get-Word; NodeInstall = @($tool); Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Stop-GateRun -Times 0 -Exactly
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $verdict -eq $script:gatePassVerdict }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:stops | Should -BeNullOrEmpty
+        $script:rows | ForEach-Object { "$($_.Name) $($_.Verdict) $($_.Detail)" } | Should -Be "$($script:checked.Name) $($script:gatePassVerdict) $($script:nodeInstalledDetail -f $tool)"
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-fail: a node install missing a tool''s marker stops the step, naming it' {
         $script:tool = Get-Word
@@ -503,47 +535,46 @@ Describe 'Invoke-ManifestStepBody' {
         Mock Get-NodeInstallDrift { }
         $script:checked = @{ Name = Get-Word; NodeInstall = @($script:tool); Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $detail -eq ($script:nodeIncomplete -f ($script:nodeBinMarker -f $script:tool)) }
+        $script:stops | Should -Be "$($script:checked.Name) $($script:nodeIncomplete -f ($script:nodeBinMarker -f $script:tool))"
     }
     It 'must-fail: a node install that is not the lockfile''s tree stops the step, naming the difference' {
         $tool = Get-Word
         $script:tokens.repo = Initialize-NodeRepo -Tool @($tool)
-        $script:drift = Get-Word
+        $script:drift = @((Get-Word), (Get-Word))
         Mock Get-NodeInstallDrift { $script:drift }
         $script:checked = @{ Name = Get-Word; NodeInstall = @($tool); Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $detail -eq ($script:nodeDrift -f 1, $script:drift) }
+        $script:stops | Should -Be "$($script:checked.Name) $($script:nodeDrift -f $script:drift.Count, ($script:drift -join $script:nodeDriftJoin))"
     }
     It 'must-run: a Playwright install hands its dry run and its install to the browser check, each run in the repo' {
         $script:dryRun, $script:install = @((Get-Word), (Get-Word)), @((Get-Word), (Get-Word))
-        Mock Install-PlaywrightBrowser { & $dryRun; & $install }
+        $script:browserChecks = [Collections.Generic.List[string]]::new()
+        Mock Install-PlaywrightBrowser { $script:browserChecks.Add($name); & $dryRun; & $install }
         $script:checked = @{ Name = Get-Word; PlaywrightInstall = @{ DryRun = $script:dryRun; Install = $script:install }; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Install-PlaywrightBrowser -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name }
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { "$Command" -eq "$($script:dryRun)" -and $Folder -eq $script:tokens.repo }
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { "$Command" -eq "$($script:install)" -and $Folder -eq $script:tokens.repo }
-        Should -Invoke Complete-ManifestStep -Times 0 -Exactly
+        $script:browserChecks | Should -Be $script:checked.Name
+        $script:ran | ForEach-Object { "$($_.Command) $($_.Folder)" } | Should -Be @("$($script:dryRun) $($script:tokens.repo)", "$($script:install) $($script:tokens.repo)")
+        $script:completed | Should -BeNullOrEmpty
     }
     It 'must-run: a publish-command check reads the manifest''s workflow, its app and its messages file, tokens expanded' {
         $script:app, $script:messages, $setting = (Get-Name), (Get-Word), (Get-Word)
         $script:tokens[($script:settingTokenFormat -f $setting)] = $script:messages
-        Mock Test-PublishCommandLine { }
+        $script:published = [Collections.Generic.List[string]]::new()
+        Mock Test-PublishCommandLine { $script:published.Add("$name $workflowPath $app $workingDirectory $messagesPath") }
         $script:checked = @{ Name = Get-Word; PublishCommand = @{ App = $script:app; Messages = Get-Token ($script:settingTokenFormat -f $setting) }; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Test-PublishCommandLine -Times 1 -Exactly -ParameterFilter {
-            $name -eq $script:checked.Name -and $workflowPath -eq (Join-Path $script:tokens.repo $script:tokens.workflow) -and $app -eq $script:app -and
-            $workingDirectory -eq $script:tokens.repo -and $messagesPath -eq $script:messages
-        }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:published | Should -Be "$($script:checked.Name) $(Join-Path $script:tokens.repo $script:tokens.workflow) $($script:app) $($script:tokens.repo) $($script:messages)"
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-read: a node install with a working directory reads its markers and its lockfile there' {
         $tool = Get-Word
         $script:packageRoot = Initialize-NodeRepo -Tool @($tool)
-        Mock Get-NodeInstallDrift { }
+        $script:driftReads = [Collections.Generic.List[string]]::new()
+        Mock Get-NodeInstallDrift { $script:driftReads.Add($packageRoot) }
         $checked = @{ Name = Get-Word; NodeInstall = @($tool); WorkingDirectory = (Split-Path -Leaf $script:packageRoot); Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Stop-GateRun -Times 0 -Exactly
-        Should -Invoke Get-NodeInstallDrift -Times 1 -Exactly -ParameterFilter { $packageRoot -eq $script:packageRoot }
+        $script:stops | Should -BeNullOrEmpty
+        $script:driftReads | Should -Be $script:packageRoot
     }
     It 'must-run: a Playwright install with a working directory runs its commands there' {
         $script:working = Get-Word
@@ -554,31 +585,29 @@ Describe 'Invoke-ManifestStepBody' {
     }
     It 'must-run: a publish-command check with a working directory reads its messages file from there' {
         $script:working = Get-Word
-        Mock Test-PublishCommandLine { }
+        $script:published = [Collections.Generic.List[string]]::new()
+        Mock Test-PublishCommandLine { $script:published.Add($workingDirectory) }
         $checked = @{ Name = Get-Word; PublishCommand = @{ App = Get-Name; Messages = Get-Word }; WorkingDirectory = $script:working; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $checked -Tokens $script:tokens -State $script:state
-        Should -Invoke Test-PublishCommandLine -Times 1 -Exactly -ParameterFilter { $workingDirectory -eq (Join-Path $script:tokens.repo $script:working) }
+        $script:published | Should -Be (Join-Path $script:tokens.repo $script:working)
     }
     It 'must-check: a JsonSchema step checks the fingerprinted files its patterns name, under its own name' {
-        Mock Test-JsonSchemaStep { }
+        $script:schemaChecks = [Collections.Generic.List[string]]::new()
+        Mock Test-JsonSchemaStep { $script:schemaChecks.Add("$Name|$RepoPath|$Patterns|$Files") }
         $script:gateManifest = [ordered]@{ (Get-Word) = Get-Word; (Get-Word) = Get-Word }
         $script:schemaStep = @{ Name = Get-Word; JsonSchema = @(Get-Word); Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:schemaStep -Tokens $script:tokens -State $script:state
-        Should -Invoke Test-JsonSchemaStep -Times 1 -Exactly -ParameterFilter {
-            $Name -eq $script:schemaStep.Name -and $RepoPath -eq $script:tokens.repo -and "$Patterns" -eq "$($script:schemaStep.JsonSchema)" -and
-            "$Files" -eq "$(@($script:gateManifest.Keys))"
-        }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:schemaChecks | Should -Be "$($script:schemaStep.Name)|$($script:tokens.repo)|$($script:schemaStep.JsonSchema)|$(@($script:gateManifest.Keys))"
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-run: a ScriptAnalyzer step runs the library''s analyzer entry over the repo with its root settings file, judged by its exit' {
-        Mock Assert-StepExit { }
+        $script:exited = [Collections.Generic.List[string]]::new()
+        Mock Assert-StepExit { $script:exited.Add($name) }
         Mock Use-GateModule { }
         $script:analyzerStep = @{ Name = Get-Word; ScriptAnalyzer = $true; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:analyzerStep -Tokens $script:tokens -State $script:state
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            "$Command" -eq "$(Get-ManifestScriptAnalyzerCommand -Tokens $script:tokens)" -and $Folder -eq $script:tokens.repo
-        }
-        Should -Invoke Assert-StepExit -Times 1 -Exactly -ParameterFilter { $name -eq $script:analyzerStep.Name }
+        $script:ran | ForEach-Object { "$($_.Command) $($_.Folder)" } | Should -Be "$(Get-ManifestScriptAnalyzerCommand -Tokens $script:tokens) $($script:tokens.repo)"
+        $script:exited | Should -Be $script:analyzerStep.Name
         Should -Invoke Use-GateModule -Times $script:gateManifestAnalyzerToolFiles.Count -Exactly -ParameterFilter { $module -cin $script:gateManifestAnalyzerToolFiles }
     }
     It 'must-publish: a Pester step''s runner lines leave the step body, where the step runner prints them' {
@@ -586,7 +615,7 @@ Describe 'Invoke-ManifestStepBody' {
         Mock Invoke-ManifestCommand { $script:runnerLine }
         $checked = @{ Name = Get-Word; Pester = @{ Paths = @(Get-Word) }; Inputs = @($script:wholeRepoInput) }
         @(Invoke-ManifestStepBody -Step $checked -Tokens $script:tokens -State $script:state) | Should -Contain $script:runnerLine
-        Should -Invoke Complete-ManifestStep -Times 0 -Exactly
+        Should -Not -Invoke Complete-ManifestStep
     }
     It 'control: a run step''s command lines leave the step body the same way' {
         $script:runnerLine = Get-Word
@@ -597,7 +626,8 @@ Describe 'Invoke-ManifestStepBody' {
         Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Sonar = $script:sonarBeginRole }) -Tokens $script:tokens -State $script:state
         $script:issues = @{ Name = Get-Word; Sonar = $script:sonarIssuesRole; Inputs = @($script:wholeRepoInput) }
         Invoke-ManifestStepBody -Step $script:issues -Tokens $script:tokens -State $script:state
-        Should -Invoke Assert-NoOpenSonarIssue -Times 1 -Exactly -ParameterFilter { $name -eq $script:issues.Name -and $since -eq $script:state.SonarStartedAt -and $null -ne $since }
+        $script:state.SonarStartedAt | Should -Not -BeNullOrEmpty
+        $script:issueChecks | Should -Be "$($script:issues.Name) $($script:state.SonarStartedAt)"
     }
     Context 'the scanner JRE' {
         BeforeEach {
@@ -606,16 +636,16 @@ Describe 'Invoke-ManifestStepBody' {
         }
         It 'must-set: a Sonar analysis step runs with the scanner''s bundled JRE as JAVA_HOME' {
             Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Sonar = $script:sonarScanRole }) -Tokens $script:tokens -State $script:state
-            Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { $Environment[$script:javaHomeVariable] -eq $script:javaHome }
+            $script:ran | ForEach-Object { $_.Environment[$script:javaHomeVariable] } | Should -Be $script:javaHome
         }
         It 'must-keep: a Sonar step''s own environment variables beside the JRE' {
             $script:variable = Get-Name
             Invoke-ManifestStepBody -Step (Get-RunStep -With @{ Sonar = $script:sonarScanRole; Environment = @{ $script:variable = $script:javaHome } }) -Tokens $script:tokens -State $script:state
-            Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { $Environment[$script:javaHomeVariable] -eq $script:javaHome -and $Environment[$script:variable] -eq $script:javaHome }
+            $script:ran | ForEach-Object { "$($_.Environment[$script:javaHomeVariable]) $($_.Environment[$script:variable])" } | Should -Be "$($script:javaHome) $($script:javaHome)"
         }
         It 'control: a step that runs no Sonar analysis never looks up the scanner JRE' {
             Invoke-ManifestStepBody -Step (Get-RunStep) -Tokens $script:tokens -State $script:state
-            Should -Invoke Get-SonarScannerJavaHome -Times 0 -Exactly
+            Should -Not -Invoke Get-SonarScannerJavaHome
         }
     }
 }
@@ -656,7 +686,8 @@ Describe 'a node probe' {
         function Get-NodeManifest([string]$Runner) {
             Get-Manifest -With @{ Probe = @{ Kind = $script:nodeProbeKind; Roots = @{ $script:root = $Runner }; PlaywrightArguments = @($script:argument) } }
         }
-        function Get-Verdict([string]$Runner, $Report, [int]$ExitCode = 0) {
+        function Get-Verdict([string]$Runner, [string[]]$Passed, [string[]]$Failed = @(), [int]$ExitCode = $script:commandSucceeded) {
+            $Report = if ($Runner -eq $script:playwrightRunner) { @{ stats = @{ expected = $Passed.Count; unexpected = $Failed.Count } } } else { @{ numPassedTests = $Passed.Count; numFailedTests = $Failed.Count } }
             Add-FakeFile $script:report (ConvertTo-FixtureJson $Report)
             Get-NodeProbeVerdict -Report $script:report -Runner $Runner -ExitCode $ExitCode -Only (Join-Only $script:file $script:test)
         }
@@ -683,35 +714,38 @@ Describe 'a node probe' {
             Should -Be (@($script:playwrightProbeCommand) + @($script:argument) + $script:playwrightProbeOptions + @($script:test))
     }
     It 'must-pass: vitest reporting one passed test, none failed, exit 0' {
-        (Get-Verdict $script:vitestRunner @{ numPassedTests = 1; numFailedTests = 0 }).Code | Should -Be 0
+        (Get-Verdict $script:vitestRunner -Passed @($script:test)).Code | Should -Be $script:commandSucceeded
     }
-    It 'must-block: vitest reporting more than one passed test' {
-        (Get-Verdict $script:vitestRunner @{ numPassedTests = Get-GeneratedNumber; numFailedTests = 0 }).Code | Should -Be 1
+    It 'must-pass: vitest reporting every row of the test named passed' {
+        (Get-Verdict $script:vitestRunner -Passed @((Get-Word), (Get-Word))).Code | Should -Be $script:commandSucceeded
+    }
+    It 'must-block: vitest reporting no test ran' {
+        (Get-Verdict $script:vitestRunner -Passed @()).Code | Should -Be $script:commandFailed
     }
     It 'must-block: vitest reporting a failed test' {
-        (Get-Verdict $script:vitestRunner @{ numPassedTests = 1; numFailedTests = 1 }).Code | Should -Be 1
+        (Get-Verdict $script:vitestRunner -Passed @($script:test) -Failed @(Get-Word)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: vitest leaving a failing exit code' {
-        (Get-Verdict $script:vitestRunner @{ numPassedTests = 1; numFailedTests = 0 } -ExitCode (Get-GeneratedNumber)).Code | Should -Be 1
+        (Get-Verdict $script:vitestRunner -Passed @($script:test) -ExitCode (Get-GeneratedNumber)).Code | Should -Be $script:commandFailed
     }
     It 'must-pass: playwright reporting one passed test, none failed, exit 0' {
-        (Get-Verdict $script:playwrightRunner @{ stats = @{ expected = 1; unexpected = 0 } }).Code | Should -Be 0
+        (Get-Verdict $script:playwrightRunner -Passed @($script:test)).Code | Should -Be $script:commandSucceeded
     }
     It 'must-block: playwright reporting a failed test' {
-        (Get-Verdict $script:playwrightRunner @{ stats = @{ expected = 1; unexpected = 1 } }).Code | Should -Be 1
+        (Get-Verdict $script:playwrightRunner -Passed @($script:test) -Failed @(Get-Word)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: no report written' {
-        (Get-NodeProbeVerdict -Report $script:report -Runner $script:vitestRunner -ExitCode 0 -Only (Join-Only $script:file $script:test)).Code | Should -Be 1
+        (Get-NodeProbeVerdict -Report $script:report -Runner $script:vitestRunner -ExitCode $script:commandSucceeded -Only (Join-Only $script:file $script:test)).Code | Should -Be $script:commandFailed
     }
     It 'must-run: the probe runs the runner''s command in the repo and returns the verdict''s code' {
         $script:code = Get-GeneratedNumber
         Mock Get-GateOutputDirectory { Get-Folder }
-        Mock Invoke-ManifestCommand { }
+        $script:ran = [Collections.Generic.List[object]]::new()
+        Mock Invoke-ManifestCommand { $script:ran.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }) }
         Mock Get-NodeProbeVerdict { [pscustomobject]@{ Code = $script:code; Line = Get-Word } }
         Invoke-ManifestProbe -Manifest (Get-NodeManifest $script:vitestRunner) -RepoPath $TestDrive -Only (Join-Only $script:file $script:test) | Should -Be $script:code
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            (Test-CommandPrefix $Command $script:vitestProbeCommand) -and $Command[$script:vitestProbeCommand.Count] -eq $script:file -and $Folder -eq "$TestDrive"
-        }
+        $script:ran.Folder | Should -Be "$TestDrive"
+        $script:ran | ForEach-Object { Test-CommandPrefix -Command $_.Command -Opening (@($script:vitestProbeCommand) + @($script:file)) } | Should -Be $true
     }
 }
 
@@ -729,8 +763,8 @@ Describe 'a probe of a runner in a subfolder' {
                 Before = @{ $script:root = @($script:before) }; Wrap = @{ $script:root = @($script:wrapper) }
             } }
         Mock Get-GateOutputDirectory { Get-Folder }
-        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = 0 }
-        Mock Get-NodeProbeVerdict { [pscustomobject]@{ Code = 0; Line = Get-Word } }
+        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = $script:commandSucceeded }
+        Mock Get-NodeProbeVerdict { [pscustomobject]@{ Code = $script:commandSucceeded; Line = Get-Word } }
     }
     It 'must-name: the runner sees the file relative to the probe folder' {
         (Get-ManifestProbeTarget -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$($script:inner)" $script:test)).RunnerFile | Should -Be $script:inner
@@ -739,15 +773,14 @@ Describe 'a probe of a runner in a subfolder' {
         $null = Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$($script:inner)" $script:test)
         $folderPath = Join-Path $TestDrive $script:folder
         $script:commands.Folder | Should -Be @($folderPath, $folderPath)
-        $script:commands[0].Command | Should -Be @($script:before)
-        $script:commands[1].Command[0] | Should -Be $script:wrapper
-        Test-CommandPrefix -Command $script:commands[1].Command -Opening $script:playwrightProbeCommand -From 1 | Should -BeTrue
-        $script:commands[1].Command[-1] | Should -Be $script:test
+        $before, $probe = $script:commands
+        $before.Command | Should -Be @($script:before)
+        $probe.Command | Should -Be (@($script:wrapper) + @($script:playwrightProbeCommand) + $script:playwrightProbeOptions + @($script:test))
     }
     It 'must-block: a command before the probe that fails runs no probe' {
-        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = 1 }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$($script:inner)" $script:test) | Should -Be 1
-        $script:commands.Count | Should -Be 1
+        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = Get-GeneratedNumber }
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$($script:inner)" $script:test) | Should -Be $script:commandFailed
+        $script:commands.Command | Should -Be @($script:before)
     }
 }
 
@@ -762,7 +795,7 @@ Describe 'a node test-runner probe' {
         $script:manifest = Get-Manifest -With @{ Probe = @{ Kind = $script:nodeProbeKind; Roots = @{ $script:source = $script:nodeRunner }; Compiled = @{ $script:source = $script:compiled } } }
         function Get-TapVerdict([string]$Tap) {
             Add-FakeFile $script:report $Tap
-            Get-NodeProbeVerdict -Report $script:report -Runner $script:nodeRunner -ExitCode 0 -Only (Join-Only $script:file $script:test)
+            Get-NodeProbeVerdict -Report $script:report -Runner $script:nodeRunner -ExitCode $script:commandSucceeded -Only (Join-Only $script:file $script:test)
         }
     }
     It 'must-run: node runs the compiled file the source maps to, filtered to the test, writing a TAP report' {
@@ -771,39 +804,42 @@ Describe 'a node test-runner probe' {
         Get-NodeProbeCommand -Target $target -Report $script:report |
             Should -Be (@($script:nodeProbeCommand) + @(($script:nodeReportOption -f $script:report), ($script:nodeNameOption -f $script:test), $compiledFile))
     }
-    It 'must-pass: one test passed, none failed or skipped, exit 0' {
+    It 'must-pass: tests passed, none failed or skipped, exit 0' {
+        $none = @()
         $tap = @"
-# pass 1
-# fail 0
-# skipped 0
+# pass $(Get-GeneratedNumber)
+# fail $($none.Count)
+# skipped $($none.Count)
 "@
-        (Get-TapVerdict $tap).Code | Should -Be 0
+        (Get-TapVerdict $tap).Code | Should -Be $script:commandSucceeded
     }
     It 'must-block: a TAP report with a failed test' {
         $tap = @"
-# pass 1
-# fail 1
+# pass $(Get-GeneratedNumber)
+# fail $(Get-GeneratedNumber)
 "@
-        (Get-TapVerdict $tap).Code | Should -Be 1
+        (Get-TapVerdict $tap).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a TAP report with a skipped test' {
+        $none = @()
         $tap = @"
-# pass 1
-# fail 0
-# skipped 1
+# pass $(Get-GeneratedNumber)
+# fail $($none.Count)
+# skipped $(Get-GeneratedNumber)
 "@
-        (Get-TapVerdict $tap).Code | Should -Be 1
+        (Get-TapVerdict $tap).Code | Should -Be $script:commandFailed
     }
 }
 
 Describe 'a pytest probe' {
     BeforeEach {
         $script:report = Get-Folder
-        function Get-JunitVerdict([int]$Tests, [int]$Failures, [int]$Errors, [int]$Skipped) {
+        function Get-JunitVerdict([string[]]$Passed, [string[]]$Failures = @(), [string[]]$Errors = @(), [string[]]$Skipped = @()) {
+            $tests = $Passed.Count + $Failures.Count + $Errors.Count + $Skipped.Count
             Add-FakeFile $script:report @"
-<testsuites><testsuite tests="$Tests" failures="$Failures" errors="$Errors" skipped="$Skipped" /></testsuites>
+<testsuites><testsuite tests="$tests" failures="$($Failures.Count)" errors="$($Errors.Count)" skipped="$($Skipped.Count)" /></testsuites>
 "@
-            Get-NodeProbeVerdict -Report $script:report -Runner $script:pytestRunner -ExitCode 0 -Only (Get-Word)
+            Get-NodeProbeVerdict -Report $script:report -Runner $script:pytestRunner -ExitCode $script:commandSucceeded -Only (Get-Word)
         }
     }
     It 'must-run: pytest runs the one test by its node id, without coverage, writing a JUnit report' {
@@ -812,16 +848,22 @@ Describe 'a pytest probe' {
             Should -Be (@($script:pytestProbeCommand) + @(($script:pytestNodeId -f $file, $test)) + $script:pytestProbeOptions + @(($script:pytestReportOption -f $script:report)))
     }
     It 'must-pass: one test passed, none failed, errored or skipped, exit 0' {
-        (Get-JunitVerdict -Tests 1 -Failures 0 -Errors 0 -Skipped 0).Code | Should -Be 0
+        (Get-JunitVerdict -Passed @(Get-Word)).Code | Should -Be $script:commandSucceeded
+    }
+    It 'must-pass: every parametrized row of the test named passed' {
+        (Get-JunitVerdict -Passed @((Get-Word), (Get-Word))).Code | Should -Be $script:commandSucceeded
+    }
+    It 'must-block: a JUnit report holding no test' {
+        (Get-JunitVerdict -Passed @()).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a JUnit report with a skipped test' {
-        (Get-JunitVerdict -Tests 1 -Failures 0 -Errors 0 -Skipped 1).Code | Should -Be 1
+        (Get-JunitVerdict -Passed @() -Skipped @(Get-Word)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a JUnit report with a failed test' {
-        (Get-JunitVerdict -Tests 1 -Failures 1 -Errors 0 -Skipped 0).Code | Should -Be 1
+        (Get-JunitVerdict -Passed @() -Failures @(Get-Word)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a JUnit report with an errored test' {
-        (Get-JunitVerdict -Tests 1 -Failures 0 -Errors 1 -Skipped 0).Code | Should -Be 1
+        (Get-JunitVerdict -Passed @() -Errors @(Get-Word)).Code | Should -Be $script:commandFailed
     }
 }
 
@@ -835,9 +877,11 @@ Describe 'a mutation step' {
         $script:folder, $script:output = (Get-Word), (Get-Word)
         $script:commands = [Collections.Generic.List[object]]::new()
         function Get-MutationStep([bool]$Dashboard) { @{ Name = Get-Word; Inputs = @($script:wholeRepoInput); Mutation = @{ Folder = $script:folder; Config = $script:config; Output = $script:output; Dashboard = $Dashboard } } }
-        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = 0 }
-        Mock Assert-StepExit { }
-        Mock Stop-GateRun { }
+        Mock Invoke-ManifestCommand { $script:commands.Add([pscustomobject]@{ Folder = $Folder; Command = $Command }); $global:LASTEXITCODE = $script:commandSucceeded }
+        $script:exited = [Collections.Generic.List[string]]::new()
+        $script:stops = [Collections.Generic.List[string]]::new()
+        Mock Assert-StepExit { $script:exited.Add($name) }
+        Mock Stop-GateRun { $script:stops.Add("$name $detail") }
         $script:strykerKey = $null
         Mock Get-GateVariable { $script:strykerKey } -ParameterFilter { $Name -eq $script:strykerKeyVariable }
         $script:gateManifestStrykerUploader = Get-Folder
@@ -856,79 +900,88 @@ Describe 'a mutation step' {
     It 'must-fail: a dashboard run with no API key stops the step and runs nothing' {
         $script:checked = Get-MutationStep -Dashboard $true
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State @{}
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $detail -eq ($script:strykerKeyMissing -f $script:strykerKeyVariable) }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:stops | Should -Be "$($script:checked.Name) $($script:strykerKeyMissing -f $script:strykerKeyVariable)"
+        $script:commands | Should -BeNullOrEmpty
     }
     It 'must-run: a dashboard run runs Stryker in its folder, then uploads the report under the project and the Sonar branch' {
         $script:strykerKey = Get-Word
-        Invoke-ManifestStepBody -Step (Get-MutationStep -Dashboard $true) -Tokens $script:tokens -State @{}
-        $script:commands[0].Folder | Should -Be (Join-Path $TestDrive $script:folder)
-        "$($script:commands[0].Command[0..1])" | Should -Be "$($script:strykerCommand)"
-        $script:commands[1].Folder | Should -Be $script:tokens.repo
-        $script:commands[1].Command | Should -Be @($script:nodeCommand, $script:gateManifestStrykerUploader, (Join-Path $script:outputPath $script:strykerReport), $script:project, $script:tokens.sonarBranch)
-        Should -Invoke Assert-StepExit -Times 1 -Exactly
+        $step = Get-MutationStep -Dashboard $true
+        Invoke-ManifestStepBody -Step $step -Tokens $script:tokens -State @{}
+        $stryker, $upload = $script:commands
+        $stryker.Folder | Should -Be (Join-Path $TestDrive $script:folder)
+        Test-CommandPrefix -Command $stryker.Command -Opening $script:strykerCommand | Should -BeTrue
+        $upload.Folder | Should -Be $script:tokens.repo
+        $upload.Command | Should -Be @($script:nodeCommand, $script:gateManifestStrykerUploader, (Join-Path $script:outputPath $script:strykerReport), $script:project, $script:tokens.sonarBranch)
+        $script:exited | Should -Be $step.Name
     }
     It 'must-fail: a dashboard run with no uploader named by the entry point stops the step and runs nothing' {
         $script:strykerKey = Get-Word
         $script:gateManifestStrykerUploader = $null
         $script:checked = Get-MutationStep -Dashboard $true
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State @{}
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:checked.Name -and $detail -eq $script:strykerNoUploader }
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:stops | Should -Be "$($script:checked.Name) $($script:strykerNoUploader)"
+        $script:commands | Should -BeNullOrEmpty
     }
     It 'must-free: Stryker runs with the gate slot given back, so a peer''s gate runs beside the mutation run' {
         $script:freed = Get-Word
         Mock Invoke-SlotFreeStep { $script:commands.Add($script:freed); & $Step }
         Invoke-ManifestStepBody -Step (Get-MutationStep -Dashboard $false) -Tokens $script:tokens -State @{}
-        $script:commands[0] | Should -Be $script:freed
-        $script:commands[1].Folder | Should -Be (Join-Path $TestDrive $script:folder)
+        $freed, $stryker = $script:commands
+        $freed | Should -Be $script:freed
+        $stryker.Folder | Should -Be (Join-Path $TestDrive $script:folder)
     }
     It 'control: a run with no dashboard uploads nothing' {
         Invoke-ManifestStepBody -Step (Get-MutationStep -Dashboard $false) -Tokens $script:tokens -State @{}
-        $script:commands.Count | Should -Be 1
-        Should -Invoke Stop-GateRun -Times 0 -Exactly
+        $script:commands.Folder | Should -Be (Join-Path $TestDrive $script:folder)
+        $script:stops | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-DotnetProbeVerdict' {
     BeforeEach {
         $script:trx = Get-Folder
-        function Get-TrxVerdict([int]$Executed, [int]$Failed, [int]$ExitCode = 0) {
+        function Get-TrxVerdict([string[]]$Passed, [string[]]$Failed = @(), [int]$ExitCode = $script:commandSucceeded) {
+            $executed = $Passed.Count + $Failed.Count
             Add-FakeFile $script:trx @"
-<TestRun><ResultSummary><Counters executed="$Executed" failed="$Failed" /></ResultSummary></TestRun>
+<TestRun><ResultSummary><Counters executed="$executed" failed="$($Failed.Count)" /></ResultSummary></TestRun>
 "@
             Get-DotnetProbeVerdict -Trx $script:trx -ExitCode $ExitCode -Only (Get-Word)
         }
     }
     It 'must-pass: one executed test, none failed, exit 0' {
-        (Get-TrxVerdict -Executed 1 -Failed 0).Code | Should -Be 0
+        (Get-TrxVerdict -Passed @(Get-Word)).Code | Should -Be $script:commandSucceeded
     }
-    It 'must-block: more than one executed test' {
-        (Get-TrxVerdict -Executed (Get-GeneratedNumber) -Failed 0).Code | Should -Be 1
+    It 'must-pass: every row of a theory executed and passed' {
+        (Get-TrxVerdict -Passed @((Get-Word), (Get-Word))).Code | Should -Be $script:commandSucceeded
+    }
+    It 'must-block: no test executed' {
+        (Get-TrxVerdict -Passed @()).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a failed test' {
-        (Get-TrxVerdict -Executed 1 -Failed 1).Code | Should -Be 1
+        (Get-TrxVerdict -Passed @() -Failed @(Get-Word)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: a failing exit code' {
-        (Get-TrxVerdict -Executed 1 -Failed 0 -ExitCode (Get-GeneratedNumber)).Code | Should -Be 1
+        (Get-TrxVerdict -Passed @(Get-Word) -ExitCode (Get-GeneratedNumber)).Code | Should -Be $script:commandFailed
     }
     It 'must-block: no TRX written' {
-        (Get-DotnetProbeVerdict -Trx $script:trx -ExitCode 0 -Only (Get-Word)).Code | Should -Be 1
+        (Get-DotnetProbeVerdict -Trx $script:trx -ExitCode $script:commandSucceeded -Only (Get-Word)).Code | Should -Be $script:commandFailed
     }
 }
 
 Describe 'Invoke-ManifestCommand' {
     It 'must-run: the command''s first word runs with the rest as its arguments in the folder named, its output passed on' {
         $script:folder, $script:tool, $script:argument, $line = (Get-Folder), (Get-Word), (Get-Word), (Get-Word)
-        Mock Invoke-GateStreamedCommand { $line }
+        $script:streamed = [Collections.Generic.List[string]]::new()
+        Mock Invoke-GateStreamedCommand { $script:streamed.Add("$Command $Arguments $WorkingDirectory"); $line }
         Invoke-ManifestCommand -Command @($script:tool, $script:argument) -Folder $script:folder | Should -Be $line
-        Should -Invoke Invoke-GateStreamedCommand -Times 1 -Exactly -ParameterFilter { $Command -eq $script:tool -and "$Arguments" -eq $script:argument -and $WorkingDirectory -eq $script:folder }
+        $script:streamed | Should -Be "$($script:tool) $($script:argument) $($script:folder)"
     }
     It 'must-set: the command is handed the environment named, never the process''s' {
         $script:values = @{ (Get-Name) = Get-Word }
-        Mock Invoke-GateStreamedCommand { }
+        $script:handed = [Collections.Generic.List[object]]::new()
+        Mock Invoke-GateStreamedCommand { $script:handed.Add($Environment) }
         Invoke-ManifestCommand -Command @(Get-Word) -Folder (Get-Folder) -Environment $script:values
-        Should -Invoke Invoke-GateStreamedCommand -Times 1 -Exactly -ParameterFilter { [object]::ReferenceEquals($Environment, $script:values) }
+        $script:handed | ForEach-Object { [object]::ReferenceEquals($_, $script:values) } | Should -Be $true
     }
 }
 
@@ -969,21 +1022,24 @@ Describe 'Get-ManifestTokenTable' {
 
 Describe 'Register-ManifestStep' {
     BeforeEach {
-        Mock Register-GateStep { }
-        Mock Register-StepInput { }
-        Mock Register-VolatileStep { }
+        $script:steps = [Collections.Generic.List[string]]::new()
+        $script:stepInputs = [Collections.Generic.List[string]]::new()
+        $script:volatile = [Collections.Generic.List[string]]::new()
+        Mock Register-GateStep { $script:steps.Add("$Name") }
+        Mock Register-StepInput { $script:stepInputs.Add("$Step $Pattern") }
+        Mock Register-VolatileStep { $script:volatile.Add("$Name") }
     }
     It 'must-register: every step that is no delivery, with its inputs' {
         $script:registered = Get-RunStep
         Register-ManifestStep -Manifest (Get-Manifest -Steps @($script:registered, @{ Name = Get-Word; Delivery = $true }))
-        Should -Invoke Register-GateStep -Times 1 -Exactly -ParameterFilter { "$Name" -eq $script:registered.Name }
-        Should -Invoke Register-StepInput -Times 1 -Exactly -ParameterFilter { $Step -eq $script:registered.Name -and "$Pattern" -eq $script:wholeRepoInput }
-        Should -Invoke Register-VolatileStep -Times 0 -Exactly
+        $script:steps | Should -Be $script:registered.Name
+        $script:stepInputs | Should -Be "$($script:registered.Name) $($script:wholeRepoInput)"
+        $script:volatile | Should -BeNullOrEmpty
     }
     It 'must-register: a volatile step as volatile' {
         $script:registered = Get-RunStep -With @{ Volatile = $true }
         Register-ManifestStep -Manifest (Get-Manifest -Steps @($script:registered))
-        Should -Invoke Register-VolatileStep -Times 1 -Exactly -ParameterFilter { "$Name" -eq $script:registered.Name }
+        $script:volatile | Should -Be $script:registered.Name
     }
 }
 
@@ -998,9 +1054,13 @@ Describe 'Invoke-ManifestGate' {
         Mock Invoke-ManifestStepBody { }
         Mock Test-StepCarried { $name -in $script:carried }
         Mock Get-ManifestTokenTable { @{} }
-        Mock Write-Row { }
-        Mock Complete-Gate { }
-        Mock Initialize-GateState { }
+        $script:rows = [Collections.Generic.List[string]]::new()
+        $script:completions = [Collections.Generic.List[string]]::new()
+        $script:states = [Collections.Generic.List[string]]::new()
+        $script:completeMark = Get-Word
+        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
+        Mock Complete-Gate { $script:completions.Add($script:completeMark) }
+        Mock Initialize-GateState { $script:states.Add("$repo $repoPath") }
         $script:build = Get-RunStep -With @{ Sonar = $script:sonarBuildRole }
         $script:test = Get-RunStep -With @{ Needs = @($script:build.Name) }
         $script:issues = @{ Name = Get-Word; Sonar = $script:sonarIssuesRole; Inputs = @($script:wholeRepoInput) }
@@ -1011,8 +1071,8 @@ Describe 'Invoke-ManifestGate' {
         Invoke-ManifestGate -Manifest $script:manifest -RepoPath $TestDrive | Should -Be $script:exit
         $script:ran | Should -Be @($script:build.Name, $script:test.Name, $script:issues.Name)
         Should -Invoke Invoke-ManifestStepBody -Times $script:ran.Count -Exactly
-        Should -Invoke Initialize-GateState -Times 1 -Exactly -ParameterFilter { $repo -eq $script:manifest.Repo -and $repoPath -eq "$TestDrive" }
-        Should -Invoke Complete-Gate -Times 1 -Exactly
+        $script:states | Should -Be "$($script:manifest.Repo) $TestDrive"
+        $script:completions | Should -Be $script:completeMark
     }
     It 'must-run: a Sonar step every time, and any other full-tier step only when owed' {
         $null = Invoke-ManifestGate -Manifest $script:manifest -RepoPath $TestDrive
@@ -1022,7 +1082,7 @@ Describe 'Invoke-ManifestGate' {
         $script:carried = @($script:issues.Name)
         $null = Invoke-ManifestGate -Manifest $script:manifest -RepoPath $TestDrive
         $script:ran | Should -Be @($script:build.Name, $script:test.Name, $script:issues.Name)
-        Should -Invoke Test-StepCarried -Times 0 -Exactly
+        Should -Not -Invoke Test-StepCarried
     }
     It 'must-run: the fast tier first, every fast step every time and the catalogs last within it, then the tier boundary and the full tier' {
         $fast, $tool = (Get-RunStep -With @{ Tier = $script:fastTier }), @{ Name = Get-Word; Tool = Get-Word; Inputs = @($script:wholeRepoInput) }
@@ -1042,11 +1102,11 @@ Describe 'Invoke-ManifestGate' {
         Mock Invoke-GateCatalogStep { $script:ran.Add($script:catalogs) }
         $null = Invoke-ManifestGate -Manifest (Get-SonarManifest -Steps @($fast, $script:build, $script:test, $script:issues, $script:delivery)) -RepoPath $TestDrive
         $script:ran | Should -Be @($fast.Name, $script:catalogs)
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $name -eq $script:delivery.Name -and $verdict -eq $script:gateNotRunVerdict }
+        $script:rows | Should -Be "$($script:delivery.Name) $($script:gateNotRunVerdict) $($script:deliveryDetail)"
     }
     It 'must-report: a delivery step is a row that did not run' {
         $null = Invoke-ManifestGate -Manifest $script:manifest -RepoPath $TestDrive
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $name -eq $script:delivery.Name -and $verdict -eq $script:gateNotRunVerdict -and $detail -eq $script:deliveryDetail }
+        $script:rows | Should -Be "$($script:delivery.Name) $($script:gateNotRunVerdict) $($script:deliveryDetail)"
     }
 }
 
@@ -1059,84 +1119,86 @@ Describe 'Invoke-ManifestProbe' {
         Add-FakeFile (Join-Path $TestDrive $script:file)
         Mock Get-GateOutputDirectory { Get-Folder }
         Mock Publish-GateLine { $script:lines.Add($Text) }
-        Mock Invoke-ManifestCommand { }
-        Mock Get-DotnetProbeVerdict { [pscustomobject]@{ Code = 0; Line = Get-Word } }
+        $script:ran = [Collections.Generic.List[object]]::new()
+        Mock Invoke-ManifestCommand { $script:ran.Add([pscustomobject]@{ Command = $Command; Environment = $Environment }) }
+        Mock Get-DotnetProbeVerdict { [pscustomobject]@{ Code = $script:commandSucceeded; Line = Get-Word } }
         $script:only = Join-Only $script:file $script:test
     }
     It 'must-run: the one test named, by its class, in its project, and returns the verdict''s code' {
         $script:code = Get-GeneratedNumber
         Mock Get-DotnetProbeVerdict { [pscustomobject]@{ Code = $script:code; Line = Get-Word } }
         Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:code
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            (Test-CommandPrefix $Command $script:dotnetProbeCommand) -and $Command[$script:dotnetProbeCommand.Count] -eq $script:project -and
-            $Command[[array]::IndexOf($Command, $script:dotnetFilterOption) + 1] -eq ($script:dotnetProbeFilter -f $script:class, $script:test)
-        }
+        $script:ran | ForEach-Object {
+            (Test-CommandPrefix -Command $_.Command -Opening (@($script:dotnetProbeCommand) + @($script:project))) -and
+            (Get-OptionValue -Command $_.Command -Option $script:dotnetFilterOption) -eq ($script:dotnetProbeFilter -f $script:class, $script:test)
+        } | Should -Be $true
     }
     It 'must-run: a project''s own variables and the command its test runs through reach the probe' {
         $script:variable, $script:value, $script:wrapper = (Get-Name), (Get-Word), (Get-Word)
         $script:manifest.Probe.Environment = @{ $script:project = @{ $script:variable = $script:value } }
         $script:manifest.Probe.Wrap = @{ $script:project = @($script:wrapper) }
         $null = Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            $Command[0] -eq $script:wrapper -and (Test-CommandPrefix -Command $Command -Opening $script:dotnetProbeCommand -From 1) -and $Environment[$script:variable] -eq $script:value
-        }
+        $script:ran | ForEach-Object {
+            (Test-CommandPrefix -Command $_.Command -Opening (@($script:wrapper) + @($script:dotnetProbeCommand))) -and $_.Environment[$script:variable] -eq $script:value
+        } | Should -Be $true
     }
     It 'control: variables and a wrapper named for another project reach no probe of this one' {
         $other = Get-Name
         $script:manifest.Probe.Environment = @{ $other = @{ (Get-Name) = Get-Word } }
         $script:manifest.Probe.Wrap = @{ $other = @(Get-Word) }
         $null = Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { (Test-CommandPrefix $Command $script:dotnetProbeCommand) -and $null -eq $Environment }
+        $script:ran | ForEach-Object { (Test-CommandPrefix -Command $_.Command -Opening $script:dotnetProbeCommand) -and $null -eq $_.Environment } | Should -Be $true
     }
     It 'must-block: a name that is no test of a probe project runs nothing, naming the projects' {
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$(Get-Name)/$($script:class).$($script:extension)" $script:test) | Should -Be 1
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
-        $script:lines[-1] | Should -Be ($script:probeNoTargetLine -f $script:project)
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$(Get-Name)/$($script:class).$($script:extension)" $script:test) | Should -Be $script:commandFailed
+        $script:ran | Should -BeNullOrEmpty
+        Get-LastWord $script:lines | Should -Be ($script:probeNoTargetLine -f $script:project)
     }
     It 'must-run: a catalog named by its path in the library runs that one rule over the probed repo, which is no library folder' {
         $script:folder = Get-Name
         $script:catalog = Join-Path (Join-Path $script:library $script:folder) (Get-Name)
         $script:rule = "$(Get-GeneratedNumber)"
         Mock Get-GateCatalogScriptMap { [ordered]@{ (Get-Word) = $script:catalog } }
-        Mock Invoke-ManifestCommand { $global:LASTEXITCODE = 1 }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$([IO.Path]::GetFileName($script:catalog))" $script:rule) | Should -Be 1
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            $Command[$script:childPowerShellFileArguments.Count + 1] -eq $script:catalog -and $Command[[array]::IndexOf($Command, $script:repoPathOption) + 1] -eq "$TestDrive" -and $Command[-1] -eq $script:rule
-        }
+        Mock Invoke-ManifestCommand { $script:ran.Add([pscustomobject]@{ Command = $Command }); $global:LASTEXITCODE = Get-GeneratedNumber }
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only "$($script:folder)/$([IO.Path]::GetFileName($script:catalog))" $script:rule) | Should -Be $script:commandFailed
+        $script:ran | ForEach-Object {
+            (Test-CommandPrefix -Command $_.Command -Opening @($script:catalog) -Before (Get-ScriptOpening)) -and
+            (Get-OptionValue -Command $_.Command -Option $script:repoPathOption) -eq "$TestDrive" -and (Get-LastWord $_.Command) -eq $script:rule
+        } | Should -Be $true
     }
     It 'control: a catalog''s file name without its library folder is no catalog probe' {
         $script:catalog = Join-Path (Join-Path $script:library (Get-Name)) (Get-Name)
         Mock Get-GateCatalogScriptMap { [ordered]@{ (Get-Word) = $script:catalog } }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only ([IO.Path]::GetFileName($script:catalog)) "$(Get-GeneratedNumber)") | Should -Be 1
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only (Join-Only ([IO.Path]::GetFileName($script:catalog)) "$(Get-GeneratedNumber)") | Should -Be $script:commandFailed
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'control: a test file that is no catalog script takes the probe kind of the manifest' {
         Mock Get-GateCatalogScriptMap { [ordered]@{ (Get-Word) = Get-Folder } }
         $null = Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter { Test-CommandPrefix $Command $script:dotnetProbeCommand }
+        $script:ran | ForEach-Object { Test-CommandPrefix -Command $_.Command -Opening $script:dotnetProbeCommand } | Should -Be $true
     }
     It 'must-block: a manifest with no probe runs nothing' {
-        Invoke-ManifestProbe -Manifest (Get-Manifest) -RepoPath $TestDrive -Only $script:only | Should -Be 1
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        Invoke-ManifestProbe -Manifest (Get-Manifest) -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-block: a checkout behind origin fails the probe with the catch-up''s remedy before its test runs' {
         $script:remedy = Get-Word
         Mock Assert-OriginCatchUp { $script:remedy } -ParameterFilter { $repoPath -eq "$TestDrive" }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be 1
-        $script:lines[-1] | Should -Be ($script:probeBehindLine -f $script:remedy)
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
+        Get-LastWord $script:lines | Should -Be ($script:probeBehindLine -f $script:remedy)
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-block: a lint finding in a probed test file of any runner fails the probe before its test runs' {
         $script:finding = Get-Word
         Mock Get-ProbeLintFailure { $script:finding } -ParameterFilter { $file -eq (Join-Path $TestDrive $script:file) }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be 1
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
         $script:lines | Should -Contain $script:finding
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:ran | Should -BeNullOrEmpty
     }
     It 'must-publish: the runner''s own lines reach the console and only the verdict''s code is returned' {
         $script:runnerLine = Get-Word
         Mock Invoke-ManifestCommand { $script:runnerLine }
-        @(Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only) | Should -Be @(0)
+        @(Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only) | Should -Be @($script:commandSucceeded)
         $script:lines | Should -Contain $script:runnerLine
     }
 }
@@ -1151,8 +1213,8 @@ Describe 'Get-ManifestScriptAnalyzerCommand' {
     }
     It 'control: the default library folder is the one holding the gate library' {
         $repo = Get-Folder
-        (Get-ManifestScriptAnalyzerCommand -Tokens @{ $script:repoToken = $repo })[$script:childPowerShellFileArguments.Count + 1] |
-            Should -BeExactly (Join-Path (Split-Path -Parent (Get-Command Get-ManifestScriptAnalyzerCommand).ScriptBlock.File) $script:gateManifestAnalyzerEntry)
+        $entry = Join-Path (Split-Path -Parent (Get-Command Get-ManifestScriptAnalyzerCommand).ScriptBlock.File) $script:gateManifestAnalyzerEntry
+        Test-CommandPrefix -Command (Get-ManifestScriptAnalyzerCommand -Tokens @{ $script:repoToken = $repo }) -Opening @($entry) -Before (Get-ScriptOpening) | Should -BeTrue
     }
 }
 
@@ -1176,7 +1238,7 @@ Describe 'Get-ManifestPesterCommand' {
     It 'must-name: a step with coverage hands the step runner its sources and its own report, under the repo' {
         $coverage, $report = (Get-Word), (Get-Word)
         $command = @(Get-ManifestPesterCommand -Pester @{ Paths = $script:paths; Coverage = @($coverage); Report = $report } -Tokens $script:tokens -Throttle $script:throttle)
-        @($command[[array]::IndexOf($command, $script:coverageOption) + 1], $command[[array]::IndexOf($command, $script:reportOption) + 1]) | Should -Be @($coverage, (Join-Path $script:tokens.repo $report))
+        @((Get-OptionValue -Command $command -Option $script:coverageOption), (Get-OptionValue -Command $command -Option $script:reportOption)) | Should -Be @($coverage, (Join-Path $script:tokens.repo $report))
     }
 }
 
@@ -1194,25 +1256,28 @@ Describe 'a Pester probe' {
     }
     It 'must-run: the Pester step runner on the one file and test, publishing its lines and returning 0 when it passes' {
         $script:runnerLine = Get-Word
-        Mock Invoke-ManifestCommand { $global:LASTEXITCODE = 0; $script:runnerLine }
-        @(Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only) | Should -Be @(0)
+        $script:ran = [Collections.Generic.List[object]]::new()
+        Mock Invoke-ManifestCommand { $script:ran.Add($Command); $global:LASTEXITCODE = $script:commandSucceeded; $script:runnerLine }
+        @(Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only) | Should -Be @($script:commandSucceeded)
         $script:lines | Should -Contain $script:runnerLine
-        Should -Invoke Invoke-ManifestCommand -Times 1 -Exactly -ParameterFilter {
-            $Command[$script:childPowerShellFileArguments.Count + 1] -eq (Join-Path $script:library $script:pesterStepRunner) -and
-            $Command[[array]::IndexOf($Command, $script:onlyOption) + 1] -eq $script:test -and $Command[-1] -eq $script:file
-        }
+        $script:ran | ForEach-Object {
+            (Test-CommandPrefix -Command $_ -Opening @(Join-Path $script:library $script:pesterStepRunner) -Before (Get-ScriptOpening)) -and
+            (Get-OptionValue -Command $_ -Option $script:onlyOption) -eq $script:test -and (Get-LastWord $_) -eq $script:file
+        } | Should -Be $true
     }
     It 'must-fail: a runner that exits non-zero fails the probe' {
-        Mock Invoke-ManifestCommand { $global:LASTEXITCODE = 1 }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be 1
-        $script:lines[-1] | Should -Be ($script:probePesterFailedLine -f $script:test, 1)
+        $script:exitCode = Get-GeneratedNumber
+        Mock Invoke-ManifestCommand { $global:LASTEXITCODE = $script:exitCode }
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
+        Get-LastWord $script:lines | Should -Be ($script:probePesterFailedLine -f $script:test, $script:exitCode)
     }
     It 'must-block: a lint finding in the probed file fails the probe before its test runs' {
         $script:finding = Get-Word
         Mock Get-ProbeLintFailure { $script:finding }
-        Mock Invoke-ManifestCommand { }
-        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be 1
+        $script:ran = [Collections.Generic.List[object]]::new()
+        Mock Invoke-ManifestCommand { $script:ran.Add($Command) }
+        Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
         $script:lines | Should -Contain $script:finding
-        Should -Invoke Invoke-ManifestCommand -Times 0 -Exactly
+        $script:ran | Should -BeNullOrEmpty
     }
 }

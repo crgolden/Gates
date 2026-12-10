@@ -39,46 +39,51 @@ Describe 'Get-SarifResult' {
 Describe 'Format-SarifResult' {
     It 'names the rule, the file and its line, then the message' {
         $result = Get-SarifFixtureResult
-        $location = $result.locations[0].physicalLocation
+        $located, $null = $result.locations
+        $location = $located.physicalLocation
         Format-SarifResult $result | Should -Be ($script:sarifResultLine -f $result.ruleId, $location.artifactLocation.uri, $location.region.startLine, $result.message.text)
     }
 }
 
 Describe 'Test-Sarif' {
     BeforeEach {
-        Mock Use-GateModule { }
-        Mock Write-Row { }
-        Mock Publish-GateLine { }
-        Mock Stop-GateRun { throw $detail }
+        $script:modules = [Collections.Generic.List[string]]::new()
+        $script:rows = [Collections.Generic.List[string]]::new()
+        $script:published = [Collections.Generic.List[string]]::new()
+        $script:stopped = [Collections.Generic.List[string]]::new()
+        $script:reads = [Collections.Generic.List[string]]::new()
+        Mock Use-GateModule { $script:modules.Add($module) }
+        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
+        Mock Publish-GateLine { $script:published.Add($Text) }
+        Mock Stop-GateRun { $script:stopped.Add($name); throw $detail }
         $script:sarif = Get-LowercaseToken
         $script:step = Get-LowercaseToken
         $script:results = @()
         Mock Test-GateFile { $true }
-        Mock Read-GateFileText { '{}' }
+        Mock Read-GateFileText { $script:reads.Add($Path); '{}' }
         Mock Get-SarifResult { $script:results }
         Mock Format-SarifResult { $Result.ruleId }
     }
 
     It 'passes a report with no result, under the step''s own name, so the pass carries' {
         Test-Sarif -Name $script:step -Sarif $script:sarif
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $name -eq $script:step -and $verdict -eq $script:gatePassVerdict -and $detail -eq $script:sarifClean }
-        Should -Invoke Read-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $script:sarif }
+        $script:rows | Should -Be "$($script:step) $($script:gatePassVerdict) $($script:sarifClean)"
+        $script:reads | Should -Be $script:sarif
     }
     It 'prints every result and stops the step it names' {
         $script:results = @((Get-SarifFixtureResult), (Get-SarifFixtureResult))
         { Test-Sarif -Name $script:step -Sarif $script:sarif } | Should -Throw ($script:sarifFailed -f $script:results.Count)
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:results[0].ruleId }
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:results[1].ruleId }
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $name -eq $script:step }
+        $script:published | Should -Be $script:results.ruleId
+        $script:stopped | Should -Be $script:step
     }
     It 'records the module that defines it, so an edit to that file reruns the step' {
         Test-Sarif -Name $script:step -Sarif $script:sarif
-        Should -Invoke Use-GateModule -Times 1 -Exactly -ParameterFilter { $module -eq (Split-Path -Leaf (Get-Command Test-Sarif).ScriptBlock.File) }
+        $script:modules | Should -Be (Split-Path -Leaf (Get-Command Test-Sarif).ScriptBlock.File)
     }
     It 'stops when no report was written' {
         Mock Test-GateFile { $false }
         { Test-Sarif -Name $script:step -Sarif $script:sarif } | Should -Throw $script:sarifMissing
-        Should -Invoke Read-GateFileText -Times 0 -Exactly
+        Should -Not -Invoke Read-GateFileText
     }
     It 'stops on a report that is not JSON' {
         Mock Read-GateFileText { Get-LowercaseToken }
@@ -88,10 +93,11 @@ Describe 'Test-Sarif' {
 
 Describe 'New-InspectCodeCache' {
     It 'clears the caches folder under the gate output and returns it' {
-        Mock Clear-GateDirectory { }
+        $script:cleared = [Collections.Generic.List[string]]::new()
+        Mock Clear-GateDirectory { $script:cleared.Add($Path) }
         $output = Get-LowercaseToken
         $caches = Join-Path $output $script:inspectCodeCacheFolder
         New-InspectCodeCache -gateOutput $output | Should -Be $caches
-        Should -Invoke Clear-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq $caches }
+        $script:cleared | Should -Be $caches
     }
 }

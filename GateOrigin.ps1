@@ -42,6 +42,7 @@ $script:originOutputJoin = ' '
 $script:originFetchedNow = 'fetched now'
 $script:originTriageRefs = 'against the refs the triage runner fetched for this job'
 $script:originPassDetail = 'HEAD contains {0} ({1})'
+$script:originLevel = 0
 $script:originSourceJoin = '; '
 
 function Get-PackageSourceFile([string]$directory) {
@@ -235,10 +236,10 @@ function Get-OriginCurrency([string]$repoPath) {
     }
     $behind = Get-OriginCount -RepoPath $repoPath -Range ($script:originBehindRange -f $default)
     if ($null -eq $behind) { return [pscustomobject]@{ Default = $default; Problem = $script:originNoCompare -f $default } }
-    if ([int]$behind -eq 0) { return [pscustomobject]@{ Default = $default; Problem = $null } }
+    if ([int]$behind -eq $script:originLevel) { return [pscustomobject]@{ Default = $default; Problem = $null } }
     if ($script:gateOriginCatchUpFailed) { return [pscustomobject]@{ Default = $default; Problem = $script:gateOriginFastForward } }
     $ahead = Get-OriginCount -RepoPath $repoPath -Range ($script:originAheadRange -f $default)
-    $remedy = if ([int]$ahead -eq 0) { $script:originMergeRemedy -f $repoPath, $default }
+    $remedy = if ([int]$ahead -eq $script:originLevel) { $script:originMergeRemedy -f $repoPath, $default }
         else { $script:originDivergedRemedy -f $ahead, $default }
     [pscustomobject]@{ Default = $default; Problem = $script:originBehind -f $behind, $default, $remedy }
 }
@@ -250,7 +251,7 @@ function Invoke-OriginFastForward([string]$repoPath) {
     $script:gateOriginFetchFailure = $null
     if (-not [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))) { return }
     $fetch = Invoke-OriginFetch -repoPath $repoPath
-    if ($fetch.ExitCode -ne 0) {
+    if ($fetch.ExitCode -ne $script:commandSucceeded) {
         $script:gateOriginFetchFailure = $script:originFetchFailed -f $fetch.ExitCode, $fetch.Output
         return
     }
@@ -264,13 +265,13 @@ function Invoke-OriginFastForward([string]$repoPath) {
         [string]::Equals($branch, $owner, [StringComparison]::Ordinal)
     if (-not $onDefault -and -not $onSession) { return }
     $behind = Get-OriginCount -RepoPath $repoPath -Range ($script:originBehindRange -f $default)
-    if ($null -eq $behind -or [int]$behind -eq 0) { return }
+    if ($null -eq $behind -or [int]$behind -eq $script:originLevel) { return }
     $ahead = Get-OriginCount -RepoPath $repoPath -Range ($script:originAheadRange -f $default)
     if ($null -eq $ahead) { return }
-    if ((Invoke-GateGit -RepoPath $repoPath -Arguments $script:originStagedArguments).ExitCode -ne 0) { return }
-    if ([int]$ahead -ne 0) { return }
+    if ((Invoke-GateGit -RepoPath $repoPath -Arguments $script:originStagedArguments).ExitCode -ne $script:commandSucceeded) { return }
+    if ([int]$ahead -ne $script:originLevel) { return }
     $merged = Invoke-GateGitWithError -RepoPath $repoPath -Arguments ($script:originMergeArguments + $default)
-    if ($merged.ExitCode -eq 0) { $script:gateOriginFastForward = $script:originFastForwarded -f $behind, $default; return }
+    if ($merged.ExitCode -eq $script:commandSucceeded) { $script:gateOriginFastForward = $script:originFastForwarded -f $behind, $default; return }
     $script:gateOriginCatchUpFailed = $true
     $script:gateOriginFastForward = $script:originMergeFailed -f $default, $merged.ExitCode, ($merged.Output -join $script:originOutputJoin).Trim()
 }
@@ -279,7 +280,7 @@ function Get-OriginRefsSource([string]$step, [string]$repoPath) {
     $kind = Get-GateVariable $script:gateRunKindVariable
     if ([string]::IsNullOrWhiteSpace($kind)) {
         $fetch = Invoke-OriginFetch -repoPath $repoPath
-        if ($fetch.ExitCode -ne 0) {
+        if ($fetch.ExitCode -ne $script:commandSucceeded) {
             Stop-GateRun $step ($script:originFetchFailed -f $fetch.ExitCode, $fetch.Output)
         }
         return $script:originFetchedNow

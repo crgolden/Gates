@@ -40,20 +40,21 @@ Describe 'Get-GateRepoFile' {
 Describe 'Invoke-GateGit' {
     It 'returns the command''s output and its exit code' {
         $result = Invoke-GateGit -RepoPath $script:repo -Arguments $script:gitRepoFileArguments
-        $result.ExitCode | Should -Be 0
+        $result.ExitCode | Should -Be $script:commandSucceeded
         $result.Output | Should -Contain $script:tracked
     }
     It 'control: a failing command returns its exit code and leaves its error out of the output' {
         $result = Invoke-GateGit -RepoPath $script:repo -Arguments @(Get-LowercaseToken)
-        $result.ExitCode | Should -Not -Be 0
-        $result.Output.Count | Should -Be 0
+        $result.ExitCode | Should -Not -Be $script:commandSucceeded
+        $result.Output | Should -BeNullOrEmpty
     }
     It 'must-pass: git reads the index file the variables it runs under name' {
         $index = Join-Path $TestDrive (Get-LowercaseToken)
-        $listCached = @($script:gitRepoFileArguments[0])
+        $listFiles, $null = $script:gitRepoFileArguments
+        $listCached = @($listFiles)
         (Invoke-GateGit -RepoPath $script:repo -Arguments $listCached).Output | Should -Contain $script:tracked
         $result = Use-GateVariable -Environment @{ ($script:gitIndexVariable) = $index } -Body { Invoke-GateGit -RepoPath $script:repo -Arguments $listCached }
-        $result.Output.Count | Should -Be 0
+        $result.Output | Should -BeNullOrEmpty
         [Environment]::GetEnvironmentVariable($script:gitIndexVariable) | Should -BeNullOrEmpty
     }
 }
@@ -62,7 +63,7 @@ Describe 'Invoke-GateGitWithError' {
     It 'must-keep: a failing command''s error words are in the output' {
         $command = Get-LowercaseToken
         $result = Invoke-GateGitWithError -RepoPath $script:repo -Arguments @($command)
-        $result.ExitCode | Should -Not -Be 0
+        $result.ExitCode | Should -Not -Be $script:commandSucceeded
         ($result.Output -join ' ') | Should -Match ([regex]::Escape($command))
     }
 }

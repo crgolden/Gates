@@ -1,6 +1,7 @@
 $script:generatedTokenLength = 8
 $script:smallestGeneratedNumber = 2
 $script:largestGeneratedNumber = 100000
+$script:largestGeneratedCount = 64
 $script:fixtureJsonDepth = 100
 $script:hexTokenBytes = 16
 $script:hexDigitsPerByte = 2
@@ -29,4 +30,8 @@ function Get-BlankLine([int]$Width = (Get-Random -Minimum 1 -Maximum ($script:la
 
 function Get-GeneratedNumber([int]$Minimum = $script:smallestGeneratedNumber, [int]$Maximum = $script:largestGeneratedNumber) {
     Get-Random -Minimum $Minimum -Maximum $Maximum
+}
+
+function Get-GeneratedCount {
+    Get-GeneratedNumber -Maximum $script:largestGeneratedCount
 }

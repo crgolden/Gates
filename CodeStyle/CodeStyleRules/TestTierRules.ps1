@@ -12,6 +12,7 @@ $script:pythonPackageModule = '__init__'
 $script:pythonImportJoin = ','
 $script:pythonAdapterSuffix = '_io'
 $script:powerShellAdapterSuffix = 'IO'
+$script:fileFindingLine = 1
 $script:processLaunch = @{
     ($script:pythonModuleExtension)     = '\bsubprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\s*\(|^\s*from\s+subprocess\s+import\b.*\b(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b|\bos\.(?:system|popen|startfile|exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\basyncio\.create_subprocess_(?:exec|shell)\s*\('
     ($script:powerShellScriptExtension) = '\bStart-Process\b|\[(?:System\.)?Diagnostics\.Process\]::Start\b|\[(?:System\.)?Net\.Sockets\.TcpListener\]::new\b|(?:^|[=({;|]|&&)\s*(?:&\s*)?(?:git|pwsh|powershell|python3?|py|pytest|node|npm|npx|dotnet|claude|gh|az|cmd|wsl|schtasks|icacls|taskkill|robocopy)(?:\.exe)?(?=\s|\)|$)(?!\s*=)'
@@ -48,7 +49,10 @@ function Get-IntegrationTierFinding([string]$Extension, [string]$Name, [string[]
         return @(Get-PythonTestsStartingNoProcess -Lines $Lines -LaunchLines @($Launches | ForEach-Object Line) -Adapter $adapter -Reached $reached)
     }
     $startsNone = -not $Launches.Count -and $Lines.Count -and -not (Test-PowerShellAdapterSuite -FileName $Name -Lines $Lines)
-    if ($startsNone) { [pscustomobject]@{ Line = 1; Raw = $Lines[0] } }
+    if ($startsNone) {
+        $first, $null = $Lines
+        [pscustomobject]@{ Line = $script:fileFindingLine; Raw = $first }
+    }
 }
 
 function Get-TestTierFinding([string]$Extension, [string]$Name, [string]$Area, [string[]]$Lines, [hashtable]$Modules = @{}, [scriptblock]$ReadLines = {}, [hashtable]$Memo = @{}) {

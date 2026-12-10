@@ -21,7 +21,8 @@ BeforeAll {
 
 Describe 'Set-GateMachineEnvironment' {
     BeforeEach {
-        Mock Publish-GateLine { }
+        $script:published = [Collections.Generic.List[string]]::new()
+        Mock Publish-GateLine { $script:published.Add($Text) }
         $script:repo = Get-LowercaseToken
         $script:plainName, $script:plainValue = (Get-UppercaseToken), (Get-LowercaseToken)
         $script:secretName, $script:secretValue = (Get-UppercaseToken), (Get-LowercaseToken)
@@ -66,7 +67,7 @@ Describe 'Set-GateMachineEnvironment' {
         Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $script:reader
 
         $script:variables.ContainsKey("$($script:plainName)") | Should -BeFalse
-        $script:reads.Count | Should -Be 0
+        $script:reads | Should -BeNullOrEmpty
     }
     It 'must-skip: a triage gate never looks for the machine environment file it does not apply' {
         $script:variables[$script:gateRunKindVariable] = Get-LowercaseToken
@@ -74,20 +75,21 @@ Describe 'Set-GateMachineEnvironment' {
 
         Set-GateMachineEnvironment -Repo $script:repo -ReadSecret $script:reader
 
-        Should -Invoke Get-GateMachineEnvironmentPath -Times 0 -Exactly
+        Should -Not -Invoke Get-GateMachineEnvironmentPath
     }
     It 'control: an operator gate given no path looks the machine environment file up' {
-        Mock Get-GateMachineEnvironmentPath { $script:path }
+        $script:lookups = [Collections.Generic.List[string]]::new()
+        Mock Get-GateMachineEnvironmentPath { $script:lookups.Add($script:path); $script:path }
 
         Set-GateMachineEnvironment -Repo $script:repo -ReadSecret $script:reader
 
-        Should -Invoke Get-GateMachineEnvironmentPath -Times 1 -Exactly
+        $script:lookups | Should -Be $script:path
         $script:variables["$($script:plainName)"] | Should -BeExactly $script:plainValue
     }
     It 'control: a machine with no environment file changes nothing' {
         Set-GateMachineEnvironment -Repo $script:repo -Path $null -ReadSecret $script:reader
 
-        Should -Invoke Set-GateVariable -Times 0 -Exactly
+        Should -Not -Invoke Set-GateVariable
     }
     It 'must-fail: a secret the vault cannot return stops the gate instead of falling back to a local default' {
         $failing = { param($Vault, $Name) throw [InvalidOperationException]::new("$Vault/$Name") }
@@ -98,7 +100,8 @@ Describe 'Set-GateMachineEnvironment' {
         Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $script:reader
 
         $count = @($script:sharedName, $script:plainName, $script:secretName).Count
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:machineEnvironmentLine -f $count, $script:repo, $script:path) }
+        $line = $script:machineEnvironmentLine -f $count, $script:repo, $script:path
+        $script:published | Where-Object { $_ -eq $line } | Should -Be $line
     }
 }
 
@@ -143,17 +146,15 @@ Describe 'Read-GateKeyVaultSecret' {
     }
     It 'returns the secret az prints for the vault and name it is given' {
         $secret = Get-LowercaseToken
-        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@($secret) } } -ParameterFilter {
-            $Command -eq $script:azCommand -and
-            $Arguments[[array]::IndexOf($Arguments, $script:vaultNameOption) + 1] -eq $script:vault -and
-            $Arguments[[array]::IndexOf($Arguments, $script:secretNameOption) + 1] -eq $script:name }
+        $expected = Get-KeyVaultSecretArgument -Vault $script:vault -Name $script:name
+        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@($secret) } } -ParameterFilter {
+            $Command -eq $script:azCommand -and "$Arguments" -ceq "$expected" }
         Mock Invoke-GateCommand { throw [InvalidOperationException]::new() }
         Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name | Should -BeExactly $secret
     }
     It 'must-ask: az shows the secret and prints its value alone' {
         $arguments = Get-KeyVaultSecretArgument -Vault $script:vault -Name $script:name
-        $arguments[0..($script:keyVaultShowArguments.Count - 1)] | Should -Be $script:keyVaultShowArguments
-        $arguments[(-$script:secretValueArguments.Count)..-1] | Should -Be $script:secretValueArguments
+        $arguments | Should -Be (@($script:keyVaultShowArguments) + @($script:vaultNameOption, $script:vault, $script:secretNameOption, $script:name) + @($script:secretValueArguments))
     }
     It 'must-fail: an az exit that is not zero stops the gate, naming the exit' {
         $code = Get-GeneratedNumber
@@ -161,8 +162,8 @@ Describe 'Read-GateKeyVaultSecret' {
         { Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name } | Should -Throw -ExpectedMessage ($script:keyVaultUnreadable -f $script:vault, $script:name, $code)
     }
     It 'must-fail: a secret that comes back empty stops the gate' {
-        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@(' ') } }
-        { Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name } | Should -Throw -ExpectedMessage ($script:keyVaultUnreadable -f $script:vault, $script:name, 0)
+        Mock Invoke-GateCommand { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@(' ') } }
+        { Read-GateKeyVaultSecret -Vault $script:vault -Name $script:name } | Should -Throw -ExpectedMessage ($script:keyVaultUnreadable -f $script:vault, $script:name, $script:commandSucceeded)
     }
 }
 

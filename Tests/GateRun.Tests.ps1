@@ -17,7 +17,8 @@ BeforeAll {
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
     function Register-RowPublisher {
-        Mock Publish-GateLine { }
+        $script:published = [Collections.Generic.List[string]]::new()
+        Mock Publish-GateLine { $script:published.Add($Text) }
         Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
     }
     function Get-RowLine([string]$Name, [string]$Verdict, [string]$Detail) { [GateRow]::new($Name, $Verdict, $Detail, $null).ToString() }
@@ -33,33 +34,33 @@ Describe 'Invoke-Gate' {
     It 'must-keep: what a body wrote before its GateFailure, returning 1' {
         $written = Get-Word
         $script:written = $null
-        Invoke-Gate -Body { $script:written = $written; throw [GateFailure]::new((Get-Word)) } | Should -Be 1
+        Invoke-Gate -Body { $script:written = $written; throw [GateFailure]::new((Get-Word)) } | Should -Be $script:commandFailed
         $script:written | Should -Be $written
     }
     It 'must-print: a body that throws something else returns 1 and prints the error' {
         $message = Get-Word
-        Invoke-Gate -Body { throw $message } | Should -Be 1
+        Invoke-Gate -Body { throw $message } | Should -Be $script:commandFailed
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewLine -f $message) }
     }
     It 'must-fail: a body that ended without Complete-Gate returns 1, saying so' {
-        Invoke-Gate -Body { $null = Get-Word } | Should -Be 1
+        Invoke-Gate -Body { $null = Get-Word } | Should -Be $script:commandFailed
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq $script:gateNoCompleteLine }
     }
     It 'control: a code an earlier run recorded is never read' {
-        $script:gateExitCode = 0
-        Invoke-Gate -Body { $null = Get-Word } | Should -Be 1
+        $script:gateExitCode = $script:commandSucceeded
+        Invoke-Gate -Body { $null = Get-Word } | Should -Be $script:commandFailed
     }
     It 'must-return: only the code, never the output a body''s native command wrote' {
         $line = Get-Word
-        $returned = @(Invoke-Gate -Body { Write-Output $line; Exit-GateRun -Code 0 })
-        $returned | Should -Be @(0)
+        $returned = @(Invoke-Gate -Body { Write-Output $line; Exit-GateRun -Code $script:commandSucceeded })
+        $returned | Should -Be @($script:commandSucceeded)
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq $line }
     }
     It 'must-stop: a library failure returns 1 and prints its own line once, never a thrown-script line' {
         $line = Get-Word
-        Invoke-Gate -Body { Exit-GateFailure -Text $line } | Should -Be 1
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $line }
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -eq ($script:gateThrewLine -f $line) }
+        Invoke-Gate -Body { Exit-GateFailure -Text $line } | Should -Be $script:commandFailed
+        $script:published | Where-Object { $_ -eq $line } | Should -Be $line
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewLine -f $line) }
     }
 }
 
@@ -70,16 +71,16 @@ Describe 'Exit-GateRun' {
     }
     It 'control: outside Invoke-Gate it throws a GateFailure rather than ending the process' {
         $script:gateInsideInvoke = $false
-        { Exit-GateRun -Code 0 } | Should -Throw -ErrorId $script:gateFailureId
+        { Exit-GateRun -Code $script:commandSucceeded } | Should -Throw -ErrorId $script:gateFailureId
     }
     It 'must-stop: inside Invoke-Gate the body ends at the call, returning its code and printing no thrown-error line' {
         $code = Get-GeneratedNumber
         Invoke-Gate -Body { Exit-GateRun -Code $code; $script:after = Get-Word } | Should -Be $code
         $script:after | Should -BeNullOrEmpty
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -eq ($script:gateThrewLine -f $script:gateRunCompleted) }
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewLine -f $script:gateRunCompleted) }
     }
     It 'must-leave: Invoke-Gate before the next run, so a call outside it is refused instead of unwinding' {
-        $null = Invoke-Gate -Body { Exit-GateRun -Code 0 }
+        $null = Invoke-Gate -Body { Exit-GateRun -Code $script:commandSucceeded }
         $script:gateInsideInvoke | Should -BeFalse
     }
 }
@@ -101,7 +102,7 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         function Get-StepDuration { throw [InvalidOperationException]::new() }
     }
     BeforeEach {
-        $script:failures = 0
+        Initialize-GateRunCount
         $script:gateProbeSteps = $null
         $script:gateSlot = $null
         $script:gateReportedSteps = @()
@@ -111,10 +112,15 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         Register-RowPublisher
         Mock Get-GateSupersedingLanding { $null }
         Mock Get-GateDrift { $null }
-        Mock Revoke-StepVerdict { }
-        Mock Save-GateRun { }
-        Mock Exit-GateSlot { }
-        Mock Write-UnreachedStep { }
+        $script:revoked = [Collections.Generic.List[string]]::new()
+        $script:saved = [Collections.Generic.List[string]]::new()
+        $script:freed = [Collections.Generic.List[string]]::new()
+        $script:unreached = [Collections.Generic.List[string]]::new()
+        $script:mark = Get-Word
+        Mock Revoke-StepVerdict { $script:revoked.Add($Name) }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
+        Mock Exit-GateSlot { $script:freed.Add($script:mark) }
+        Mock Write-UnreachedStep { $script:unreached.Add($script:mark) }
         Mock Add-GateRunRow { }
         Mock Save-StepVerdict { }
         Mock Get-StepDuration { $null }
@@ -127,51 +133,52 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         Mock Save-GateRun { $script:calls.Add($verdict) }
         Mock Exit-GateSlot { $script:calls.Add($exit) }
         Mock Publish-GateLine { $script:calls.Add($Text) }
-        Invoke-Gate -Body { Complete-Gate } | Should -Be 0
+        Invoke-Gate -Body { Complete-Gate } | Should -Be $script:commandSucceeded
         @($script:calls) | Should -Be @($landing, $drift, $script:gatePassedVerdict, $exit,($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict))
     }
     It 'must-fail: a gate with failing steps saves FAILED, says how many and returns 1' {
         $script:failures = Get-GeneratedNumber
-        Invoke-Gate -Body { Complete-Gate } | Should -Be 1
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateFailedVerdict }
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateFailedLine -f $script:failures) }
+        Invoke-Gate -Body { Complete-Gate } | Should -Be $script:commandFailed
+        $script:saved | Should -Be $script:gateFailedVerdict
+        $script:published | Where-Object { $_ -eq ($script:gateFailedLine -f $script:failures) } | Should -Be ($script:gateFailedLine -f $script:failures)
     }
     It 'must-fail: a gate whose verdicts drifted revokes the moved ones and saves DRIFTED' {
         $moved = Get-Word
         Mock Get-GateDrift { [pscustomobject]@{ Steps = @($moved) } }
         $null = Invoke-Gate -Body { Complete-Gate }
-        Should -Invoke Revoke-StepVerdict -Times 1 -Exactly -ParameterFilter { $Name -eq $moved }
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateDriftedVerdict }
+        $script:revoked | Should -Be $moved
+        $script:saved | Should -Be $script:gateDriftedVerdict
     }
     It 'must-fail: a drifted gate with no failing step says DRIFTED, never PASSED, and returns 1' {
         Mock Get-GateDrift { [pscustomobject]@{ Steps = @(Get-Word) } }
-        Invoke-Gate -Body { Complete-Gate } | Should -Be 1
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict) }
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -eq ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict) }
+        Invoke-Gate -Body { Complete-Gate } | Should -Be $script:commandFailed
+        $drifted = $script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict
+        $script:published | Where-Object { $_ -eq $drifted } | Should -Be $drifted
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict) }
     }
     It 'control: a gate with no drift revokes nothing' {
         $null = Invoke-Gate -Body { Complete-Gate }
-        Should -Invoke Revoke-StepVerdict -Times 0
+        $script:revoked | Should -BeNullOrEmpty
     }
     It 'must-free: a probe frees the slot and saves no run' {
         $script:gateProbeSteps = @(Get-Word)
-        Invoke-Gate -Body { Complete-Gate } | Should -Be 0
-        Should -Invoke Exit-GateSlot -Times 1 -Exactly
-        Should -Invoke Save-GateRun -Times 0
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $script:probePassedLine }
+        Invoke-Gate -Body { Complete-Gate } | Should -Be $script:commandSucceeded
+        $script:freed | Should -Be $script:mark
+        $script:saved | Should -BeNullOrEmpty
+        $script:published | Where-Object { $_ -eq $script:probePassedLine } | Should -Be $script:probePassedLine
     }
     It 'must-stop: a gate superseded by a landing ends on that landing''s code and saves no run of its own' {
         $code = Get-GeneratedNumber
         Mock Get-GateSupersedingLanding { @{ verdict = Get-Name } }
         Mock Stop-SupersededGate { Exit-GateRun -Code $code }
         Invoke-Gate -Body { Complete-Gate } | Should -Be $code
-        Should -Invoke Save-GateRun -Times 0
+        $script:saved | Should -BeNullOrEmpty
     }
     It 'must-stop: Stop-GateRun names the unreached steps, saves FAILED and ends the body there' {
-        Invoke-Gate -Body { Stop-GateRun (Get-Word) (Get-Word); $script:after = Get-Word } | Should -Be 1
+        Invoke-Gate -Body { Stop-GateRun (Get-Word) (Get-Word); $script:after = Get-Word } | Should -Be $script:commandFailed
         $script:after | Should -BeNullOrEmpty
-        Should -Invoke Write-UnreachedStep -Times 1 -Exactly
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateFailedVerdict }
+        $script:unreached | Should -Be $script:mark
+        $script:saved | Should -Be $script:gateFailedVerdict
     }
 }
 
@@ -182,10 +189,11 @@ Describe 'Get-GateOutputDirectory' {
     It 'must-make: the repo''s own folder under the gate slot directory' {
         $script:slot = Get-Folder
         Mock Get-GateSlotDirectory { $script:slot }
-        Mock New-GateDirectory { }
+        $script:made = [Collections.Generic.List[string]]::new()
+        Mock New-GateDirectory { $script:made.Add($Path) }
         $repo = Get-Name
         Get-GateOutputDirectory $repo | Should -Be (Join-Path $script:slot $repo)
-        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $script:slot $repo) }
+        $script:made | Should -Be (Join-Path $script:slot $repo)
     }
 }
 
@@ -195,30 +203,32 @@ Describe 'Assert-StepInputsDeclared' {
         $script:stray = Get-Word
         $script:gateDeclaredSteps = @($script:step)
         $script:gateVolatileSteps = @()
-        Mock Stop-GateRun { }
-        Mock Write-Row { }
+        $script:stops = [Collections.Generic.List[string]]::new()
+        $script:rows = [Collections.Generic.List[string]]::new()
+        Mock Stop-GateRun { $script:stops.Add($detail) }
+        Mock Write-Row { $script:rows.Add("$verdict $detail") }
     }
     It 'must-block: a registered step that declares no inputs stops the gate' {
         $script:gateStepInputs = @{}
         Assert-StepInputsDeclared
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $detail -eq ($script:gateNoInputsProblem -f $script:step) }
+        $script:stops | Should -Be ($script:gateNoInputsProblem -f $script:step)
     }
     It 'control: every registered step declaring inputs passes, counting them' {
         $script:gateStepInputs = @{ $script:step = @(Get-Word) }
         Assert-StepInputsDeclared
-        Should -Invoke Stop-GateRun -Times 0
-        Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:gateInputsDeclaredDetail -f 1) }
+        $script:stops | Should -BeNullOrEmpty
+        $script:rows | Should -Be "$($script:gatePassVerdict) $($script:gateInputsDeclaredDetail -f $script:gateDeclaredSteps.Count)"
     }
     It 'must-block: inputs declared for a step that is not registered' {
         $script:gateStepInputs = @{ $script:step = @(Get-Word); $script:stray = @(Get-Word) }
         Assert-StepInputsDeclared
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $detail -eq ($script:gateInputsUnregistered -f $script:stray) }
+        $script:stops | Should -Be ($script:gateInputsUnregistered -f $script:stray)
     }
     It 'must-block: a volatile step that is not registered' {
         $script:gateStepInputs = @{ $script:step = @(Get-Word) }
         $script:gateVolatileSteps = @($script:stray)
         Assert-StepInputsDeclared
-        Should -Invoke Stop-GateRun -Times 1 -Exactly -ParameterFilter { $detail -eq ($script:gateVolatileUnregistered -f $script:stray) }
+        $script:stops | Should -Be ($script:gateVolatileUnregistered -f $script:stray)
     }
 }
 
@@ -250,7 +260,8 @@ Describe 'Test-StepCarried' {
         Mock Test-VolatileStep { $false }
         Mock Format-CarryDecision { $script:reason }
         Mock Add-GateRunRow { }
-        Mock Save-GateRun { }
+        $script:saved = [Collections.Generic.List[string]]::new()
+        Mock Save-GateRun { $script:saved.Add($verdict) }
         Mock Get-StepCarryDecision { [ordered]@{ decision = Get-Word } }
         Mock Get-CarriedVerdict { $null }
     }
@@ -260,35 +271,36 @@ Describe 'Test-StepCarried' {
         Mock Get-CarriedVerdict { @{ at = $at } }
         Test-StepCarried $script:step | Should -BeTrue
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateCarriedVerdict -Detail ($script:gateCarriedDetail -f $at)) }
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateOwedVerdict -Detail $script:reason) }
-        Should -Invoke Save-GateRun -Times 0
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateOwedVerdict -Detail $script:reason) }
+        Should -Not -Invoke Save-GateRun
     }
     It 'must-run: an owed step, naming why it is owed and saving the run as RUNNING' {
         Test-StepCarried $script:step | Should -BeFalse
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateOwedVerdict -Detail $script:reason) }
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateRunningVerdict }
+        $script:saved | Should -Be $script:gateRunningVerdict
     }
     It 'must-skip: a step a probe did not name, saving nothing' {
         $script:gateProbeSteps = @(Get-Word)
         Mock Test-ProbedStep { $false }
         Test-StepCarried $script:step | Should -BeTrue
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateSkippedVerdict -Detail $script:gateNotProbedDetail) }
-        Should -Invoke Save-GateRun -Times 0
-        Should -Invoke Get-StepCarryDecision -Times 0
+        Should -Not -Invoke Save-GateRun
+        Should -Not -Invoke Get-StepCarryDecision
     }
     It 'control: the step a probe named runs, with nothing published but its start' {
         $script:gateProbeSteps = @($script:step)
         Mock Test-ProbedStep { $true }
         Test-StepCarried $script:step | Should -BeFalse
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -notlike ($script:gateStepStartedLine -f $script:step, '*') }
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -notlike ($script:gateStepStartedLine -f $script:step, '*') }
     }
     It 'must-stop: a landing written since the gate started stops it before the step is judged' {
         $script:landing = @{ verdict = Get-Name }
         Mock Get-GateSupersedingLanding { $script:landing }
-        Mock Stop-SupersededGate { throw [OperationCanceledException]::new() }
+        $script:stopped = [Collections.Generic.List[object]]::new()
+        Mock Stop-SupersededGate { $script:stopped.Add($landing); throw [OperationCanceledException]::new() }
         { Test-StepCarried $script:step } | Should -Throw -ExceptionType ([OperationCanceledException])
-        Should -Invoke Stop-SupersededGate -Times 1 -Exactly -ParameterFilter { $landing -eq $script:landing }
-        Should -Invoke Get-StepCarryDecision -Times 0
+        $script:stopped | ForEach-Object { [object]::ReferenceEquals($_, $script:landing) } | Should -Be $true
+        Should -Not -Invoke Get-StepCarryDecision
     }
     It 'must-report: an owed step becomes the record''s step in flight, with its start' {
         $script:gateCurrentStep = $null
@@ -300,13 +312,14 @@ Describe 'Test-StepCarried' {
     }
     It 'must-announce: an owed step prints its name and the moment it started before it runs' {
         $null = Test-StepCarried $script:step
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateStepStartedLine -f $script:step, $script:gateCurrentStepStartedAt) }
+        $started = $script:gateStepStartedLine -f $script:step, $script:gateCurrentStepStartedAt
+        $script:published | Where-Object { $_ -eq $started } | Should -Be $started
     }
     It 'control: a carried step prints no start' {
         Mock Get-StepCarryDecision { [ordered]@{ decision = $script:gateCarriedDecision } }
         Mock Get-CarriedVerdict { @{ at = Get-Word } }
         $null = Test-StepCarried $script:step
-        Should -Invoke Publish-GateLine -Times 0 -ParameterFilter { $Text -like ($script:gateStepStartedLine -f $script:step, '*') }
+        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -like ($script:gateStepStartedLine -f $script:step, '*') }
     }
 }
 
@@ -325,27 +338,30 @@ Describe 'Write-Row' {
         $script:gateProbeSteps = $null
         Register-RowPublisher
         Mock Get-StepDuration { $null }
-        Mock Add-GateRunRow { }
-        Mock Save-StepVerdict { }
-        Mock Save-GateRun { }
+        $script:runRows = [Collections.Generic.List[string]]::new()
+        $script:verdicts = [Collections.Generic.List[string]]::new()
+        $script:saved = [Collections.Generic.List[string]]::new()
+        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict") }
+        Mock Save-StepVerdict { $script:verdicts.Add("$name $verdict") }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
     }
     It 'must-save: a gate''s PASS as the step''s verdict' {
         Write-Row $script:step $script:gatePassVerdict (Get-Word)
-        Should -Invoke Save-StepVerdict -Times 1 -Exactly -ParameterFilter { $name -eq $script:step -and $verdict -eq $script:gatePassVerdict }
+        $script:verdicts | Should -Be "$($script:step) $($script:gatePassVerdict)"
     }
     It 'control: a probe''s FAIL is a run row and saves no verdict' {
         $script:gateProbeSteps = @($script:step)
         Write-Row $script:step $script:gateFailVerdict (Get-Word)
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $name -eq $script:step -and $verdict -eq $script:gateFailVerdict }
-        Should -Invoke Save-StepVerdict -Times 0
+        $script:runRows | Should -Be "$($script:step) $($script:gateFailVerdict)"
+        $script:verdicts | Should -BeNullOrEmpty
     }
     It 'must-clear: a finished row is saved while the gate runs, its step no longer in flight' {
         $script:gateStartedAt = Get-Word
         $script:gateCurrentStep = $script:step
         $script:gateCurrentStepStartedAt = Get-Word
-        Mock Save-GateRun { $script:savedStep = $script:gateCurrentStep; $script:savedAt = $script:gateCurrentStepStartedAt }
+        Mock Save-GateRun { $script:saved.Add($verdict); $script:savedStep = $script:gateCurrentStep; $script:savedAt = $script:gateCurrentStepStartedAt }
         Write-Row $script:step $script:gatePassVerdict (Get-Word)
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateRunningVerdict }
+        $script:saved | Should -Be $script:gateRunningVerdict
         $script:savedStep | Should -BeNullOrEmpty
         $script:savedAt | Should -BeNullOrEmpty
     }
@@ -361,28 +377,28 @@ Describe 'Write-UnreachedStep' {
         $script:gateProbeSteps = $null
         $script:gateReportedSteps = @($script:first)
         Register-RowPublisher
-        Mock Add-GateRunRow { }
+        $script:runRows = [Collections.Generic.List[object]]::new()
+        Mock Add-GateRunRow { $script:runRows.Add([pscustomobject]@{ Name = $name; Verdict = $verdict; Detail = $detail }) }
     }
     It 'must-find: a step the gate never reported is NOT REACHED, and one reported under a longer row name is not' {
         $script:gateReportedSteps = @("$($script:first) $(Get-Word)")
         Write-UnreachedStep
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $name -eq $script:second -and $verdict -eq $script:gateNotReachedVerdict }
-        Should -Invoke Add-GateRunRow -Times 0 -ParameterFilter { $name -eq $script:first }
+        $script:runRows | ForEach-Object { "$($_.Name) $($_.Verdict)" } | Should -Be "$($script:second) $($script:gateNotReachedVerdict)"
     }
     It 'must-say: a gate stopped by fail-fast says so by default' {
         Write-UnreachedStep
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $detail -eq $script:gateFailFastReason }
+        $script:runRows.Detail | Should -Be $script:gateFailFastReason
     }
     It 'control: a run with no fail-fast names its own reason instead' {
         $reason = Get-Word
         Write-UnreachedStep -Reason $reason
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $detail -eq $reason }
+        $script:runRows.Detail | Should -Be $reason
     }
     It 'control: a probe names no unreached step' {
         $script:gateProbeSteps = @($script:first)
         $script:gateReportedSteps = @()
         Write-UnreachedStep
-        Should -Invoke Add-GateRunRow -Times 0
+        Should -Not -Invoke Add-GateRunRow
     }
 }
 
@@ -407,13 +423,13 @@ Describe 'Get-StepConcurrency' {
     It 'must-cap: at one worker per the memory each worker takes' {
         $workers = Get-GeneratedNumber
         $script:cores = $script:reserved + $workers + $workers
-        $script:memoryGb = $script:perWorker * $workers - 1
+        $script:memoryGb = $script:perWorker * $workers - $script:memoryRoundingGb
         Get-StepConcurrency -Settings $script:settings | Should -Be $workers
     }
     It 'must-run: one on a machine with no core to spare, never none' {
         $script:cores = $script:reserved
         $script:memoryGb = $script:perWorker * $script:cores
-        Get-StepConcurrency -Settings $script:settings | Should -Be 1
+        Get-StepConcurrency -Settings $script:settings | Should -Be $script:leastConcurrency
     }
     It 'must-take: the concurrency variable over the hardware' {
         $script:concurrency = Get-GeneratedNumber
@@ -423,7 +439,7 @@ Describe 'Get-StepConcurrency' {
         $workers = Get-GeneratedNumber
         $script:cores = $script:reserved + $workers
         $script:memoryGb = $script:perWorker * $script:cores
-        $script:concurrency = 0
+        $script:concurrency = $script:leastConcurrency - (Get-GeneratedNumber)
         Get-StepConcurrency -Settings $script:settings | Should -Be $workers
     }
 }
@@ -435,7 +451,8 @@ Describe 'Get-FailedStep and Write-PrerequisiteUnreached' {
     BeforeEach {
         $script:gateReportedSteps = @()
         Mock Publish-GateRow { }
-        Mock Add-GateRunRow { }
+        $script:runRows = [Collections.Generic.List[string]]::new()
+        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict $detail") }
         $script:producer, $script:independent, $script:consumer = (Get-Word), (Get-Word), (Get-Word)
     }
     It 'must-skip: a consumer whose producer failed is NOT REACHED naming that producer, never PASS' {
@@ -443,9 +460,7 @@ Describe 'Get-FailedStep and Write-PrerequisiteUnreached' {
         $failed = @(Get-FailedStep -Step @($script:producer, $script:independent))
         $failed | Should -Be @($script:producer)
         Write-PrerequisiteUnreached -Step @($script:consumer) -Failed $failed
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter {
-            $name -eq $script:consumer -and $verdict -eq $script:gateNotReachedVerdict -and $detail -eq ($script:gatePrerequisiteReason -f $script:producer) }
-        Should -Invoke Add-GateRunRow -Times 0 -ParameterFilter { $verdict -eq $script:gatePassVerdict }
+        $script:runRows | Should -Be "$($script:consumer) $($script:gateNotReachedVerdict) $($script:gatePrerequisiteReason -f $script:producer)"
     }
     It 'control: with every producer passed no step is failed, so the consumer runs' {
         $script:gateRunRows = @([ordered]@{ name = $script:producer; verdict = $script:gatePassVerdict }, [ordered]@{ name = $script:independent; verdict = $script:gatePassVerdict })
@@ -459,8 +474,7 @@ Describe 'Invoke-GateStep' {
         function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
     }
     BeforeEach {
-        $script:gateStepDepth = 0
-        $script:failures = 0
+        Initialize-GateRunCount
         $script:gateReportedSteps = @()
         $script:gateRunRows = [Collections.Generic.List[object]]::new()
         $script:ran = [Collections.Generic.List[string]]::new()
@@ -468,9 +482,13 @@ Describe 'Invoke-GateStep' {
         Mock Publish-GateRow { }
         Mock Add-GateRunRow { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
         Mock Write-Row { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
-        Mock Write-UnreachedStep { }
-        Mock Complete-Gate { }
-        Mock Save-GateRun { }
+        $script:mark = Get-Word
+        $script:unreached = [Collections.Generic.List[string]]::new()
+        $script:completed = [Collections.Generic.List[string]]::new()
+        $script:saved = [Collections.Generic.List[string]]::new()
+        Mock Write-UnreachedStep { $script:unreached.Add($script:mark) }
+        Mock Complete-Gate { $script:completed.Add($script:mark) }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
         $script:build, $script:tests, $script:lint = (Get-Word), (Get-Word), (Get-Word)
     }
     It 'must-continue: a red step ends only its own block, its consumer is NOT REACHED naming it, and an independent step still runs' {
@@ -479,17 +497,19 @@ Describe 'Invoke-GateStep' {
         Invoke-GateStep -Name $script:tests -Needs @($script:build) -Body { $script:ran.Add($script:tests) }
         Invoke-GateStep -Name $script:lint -Body { $script:ran.Add($script:lint) }
         @($script:ran) | Should -Be @($script:build, $script:lint)
-        $script:failures | Should -Be 1
+        $failed = @($script:gateRunRows | Where-Object { $_.verdict -eq $script:gateFailVerdict })
+        $failed.name | Should -Be $script:build
+        $script:failures | Should -Be $failed.Count
         $consumer = @($script:gateRunRows | Where-Object { $_.name -eq $script:tests })
         $consumer.verdict | Should -Be $script:gateNotReachedVerdict
         $consumer.detail | Should -Be ($script:gatePrerequisiteReason -f $script:build)
-        Should -Invoke Complete-Gate -Times 0
-        Should -Invoke Write-UnreachedStep -Times 0
+        Should -Not -Invoke Complete-Gate
+        Should -Not -Invoke Write-UnreachedStep
     }
     It 'control: a Stop-GateRun outside any step block still ends the gate, naming the steps it never reached' {
         Stop-GateRun $script:build (Get-Word)
-        Should -Invoke Write-UnreachedStep -Times 1 -Exactly
-        Should -Invoke Complete-Gate -Times 1 -Exactly
+        $script:unreached | Should -Be $script:mark
+        $script:completed | Should -Be $script:mark
     }
     It 'control: a step whose prerequisite passed runs its body' {
         Invoke-GateStep -Name $script:build -Body { $script:gateRunRows.Add([ordered]@{ name = $script:build; verdict = $script:gatePassVerdict }) }
@@ -510,26 +530,29 @@ Describe 'Invoke-GateStep' {
         $script:gateProbeSteps = $null
         Invoke-GateStep -Name $script:build -Always -Body { $script:ran.Add($script:gateCurrentStep) }
         @($script:ran) | Should -Be @($script:build)
-        Should -Invoke Test-StepCarried -Times 0 -Exactly
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateRunningVerdict }
+        Should -Not -Invoke Test-StepCarried
+        $script:saved | Should -Be $script:gateRunningVerdict
     }
 }
 
 Describe 'Complete-FastTier' {
     BeforeEach {
-        Mock Write-UnreachedStep { }
-        Mock Complete-Gate { }
+        $script:mark = Get-Word
+        $script:unreached = [Collections.Generic.List[string]]::new()
+        $script:completed = [Collections.Generic.List[string]]::new()
+        Mock Write-UnreachedStep { $script:unreached.Add($Reason) }
+        Mock Complete-Gate { $script:completed.Add($script:mark) }
     }
     It 'must-end: a failed fast step leaves every step not yet reported NOT REACHED, naming the tier, and completes the gate' {
         $script:failures = Get-GeneratedNumber
         Complete-FastTier
-        Should -Invoke Write-UnreachedStep -Times 1 -Exactly -ParameterFilter { $Reason -eq ($script:gateFastTierReason -f $script:failures) }
-        Should -Invoke Complete-Gate -Times 1 -Exactly
+        $script:unreached | Should -Be ($script:gateFastTierReason -f $script:failures)
+        $script:completed | Should -Be $script:mark
     }
     It 'control: a fast tier with no failure goes on to the full tier' {
-        $script:failures = 0
+        Initialize-GateRunCount
         Complete-FastTier
-        Should -Invoke Write-UnreachedStep -Times 0 -Exactly
-        Should -Invoke Complete-Gate -Times 0 -Exactly
+        $script:unreached | Should -BeNullOrEmpty
+        $script:completed | Should -BeNullOrEmpty
     }
 }

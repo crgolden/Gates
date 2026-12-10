@@ -46,12 +46,16 @@ Describe 'The gate slot across processes' {
     It 'must-take: a gate in its own process takes the free slot and names itself the holder' {
         $repo = Get-UppercaseToken
         $result = Invoke-SlotChild -Repo $repo
-        @($result.ExitCode, @($result.Output -like ($script:gateSlotOwnerFormat -f $repo, '*', '*')).Count) | Should -Be @(0, 1) -Because ($result.Output -join [Environment]::NewLine)
+        $owner, $more = @($result.Output -like ($script:gateSlotOwnerFormat -f $repo, '*', '*'))
+        $result.ExitCode | Should -Be $script:commandSucceeded -Because ($result.Output -join [Environment]::NewLine)
+        $more | Should -BeNullOrEmpty
+        $owner | Should -BeLike ($script:gateSlotOwnerFormat -f $repo, '*', '*')
     }
     It 'must-refuse: a gate in another process is refused while one holds the slot, naming the holder' {
         $holder = Get-LowercaseToken
         $result = Invoke-ContendedChild -Holder $holder
         $refusal = $script:gateSlotHeldRefusal -f ($script:gateSlotHolderFormat -f $holder, '*', '*')
-        @($result.ExitCode, [bool]@($result.Output -like "*$refusal*").Count) | Should -Be @(1, $true) -Because ($result.Output -join [Environment]::NewLine)
+        $result.ExitCode | Should -Be $script:commandFailed -Because ($result.Output -join [Environment]::NewLine)
+        @($result.Output -like "*$refusal*") | Should -Not -BeNullOrEmpty
     }
 }

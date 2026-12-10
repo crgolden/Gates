@@ -1,111 +1,127 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
-    function Get-FindingCount([string]$Kind, [string[]]$Lines) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines).Count }
+    function Get-FindingFound([string]$Kind, [string[]]$Lines) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines).Raw }
     function Get-FunctionName { "$(Get-UppercaseToken)-$(Get-UppercaseToken)" }
-    function Get-IoCommand { Get-Random -InputObject $script:powerShellIoCommands }
-    function Get-IoModule { Get-Random -InputObject $script:typeScriptIoModules }
-    function Get-TemporaryFixture { Get-Random -InputObject $script:pythonTemporaryFixtures }
-    function Get-FixtureByName { Get-Random -InputObject $script:pythonFixtureByNameCalls }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-LineNumber([string[]]$Lines, [string]$Line) {
+        $through = foreach ($each in $Lines) {
+            $each
+            if ($each -ceq $Line) { break }
+        }
+        @($through).Count
+    }
+    function Get-IoCommand { Get-First $script:powerShellIoCommands }
+    function Get-IoModule { Get-First $script:typeScriptIoModules }
+    function Get-TemporaryFixture { Get-First $script:pythonTemporaryFixtures }
+    function Get-FixtureByName { Get-First $script:pythonFixtureByNameCalls }
 }
 
 Describe 'Get-UnitIsolationLine' {
     It 'control: a Python unit test holding no check''s keyword is never read line by line' {
         Mock Get-UnitIsolationCodeLineIndex { throw [InvalidOperationException]::new() }
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines @((Get-LowercaseToken), (Get-LowercaseToken)) | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines @((Get-LowercaseToken), (Get-LowercaseToken)) | Should -BeNullOrEmpty
     }
     It 'must-fire: a C# unit test starting a process' {
         $lines = Split-Fixture (@'
         {0}.Start({1});
 '@ -f $script:csharpProcessType, (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a Python module imported by its name at run time' {
         $lines = Split-Fixture (@'
     return {0}({1})
 '@ -f $script:pythonImportHatch, (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a member of an escape-hatch module reached by its name' {
+    It 'must-fire: a member of an escape-hatch module reached by its name (<_>)' -ForEach @($script:pythonHatchModules) {
         $lines = Split-Fixture (@'
 {0} = {1}({2}, "{3}")
-'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-Random -InputObject $script:pythonHatchModules), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 1
+'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, ($_), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a C# unit test calling a file or folder type' {
+    It 'must-fire: a C# unit test calling a file or folder type (<_>)' -ForEach @($script:csharpIoTypes) {
         $lines = Split-Fixture (@'
         var {0} = {1}.{2}({3});
-'@ -f (Get-LowercaseToken), (Get-Random -InputObject $script:csharpIoTypes), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+'@ -f (Get-LowercaseToken), ($_), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a C# unit test calling a file type by its namespace' {
+    It 'must-fire: a C# unit test calling a file type by its namespace (<_>)' -ForEach @($script:csharpIoTypes) {
         $lines = Split-Fixture (@'
         var {0} = System.IO.{1}.{2}({3});
-'@ -f (Get-LowercaseToken), (Get-Random -InputObject $script:csharpIoTypes), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+'@ -f (Get-LowercaseToken), ($_), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a C# unit test starting a process' {
         $lines = Split-Fixture (@'
         using var {0} = Process.Start({1});
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a C# unit test building an HttpClient' {
         $lines = Split-Fixture (@'
         var {0} = new HttpClient();
 '@ -f (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a TypeScript module importing named members of a node module' {
         $lines = Split-Fixture (@'
 import {{ {0} }} from '{1}{2}';
 '@ -f (Get-LowercaseToken), $script:nodeModulePrefix, (Get-IoModule))
-        Get-FindingCount -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a TypeScript module requiring a node module' {
         $lines = Split-Fixture (@'
 const {0} = require('{1}');
 '@ -f (Get-LowercaseToken), (Get-IoModule))
-        Get-FindingCount -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a TypeScript module importing a node module at run time' {
         $lines = Split-Fixture (@'
 const {0} = await import('{1}');
 '@ -f (Get-LowercaseToken), (Get-IoModule))
-        Get-FindingCount -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a unit spec importing a node module' {
         $lines = Split-Fixture (@'
 import * as {0} from '{1}';
 '@ -f (Get-LowercaseToken), (Get-IoModule))
-        Get-FindingCount -Kind $script:typeScriptUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:typeScriptUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'control: a getattr of an object other than an escape-hatch module' {
         $lines = Split-Fixture (@'
-{0} = {1}({2}, "{3}", 0)
-'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-LowercaseToken), (Get-UppercaseToken))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+{0} = {1}({2}, "{3}", {4})
+'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-LowercaseToken), (Get-UppercaseToken), (Get-GeneratedNumber))
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a method named like the escape hatch' {
         $lines = Split-Fixture (@'
 {0}.{1}({2})
 '@ -f (Get-LowercaseToken), $script:pythonImportHatch, (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the escape hatch named in a string' {
         $word = Get-LowercaseToken
         $lines = Split-Fixture (@'
 {0} = "{1}"
 '@ -f (Get-LowercaseToken), "$word $script:pythonImportHatch($word)")
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the escape hatch named in a comment' {
         $lines = Split-Fixture (@'
 # {0}({1}) {2}
 '@ -f $script:pythonImportHatch, (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the escape hatch named in a docstring' {
         $lines = Split-Fixture (@'
@@ -113,189 +129,189 @@ def {0}():
     """{1}.{2}(...), {3} {1}
     {4}("{1}")."""
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), $script:pythonImportHatch)
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a C# path built without reading it' {
         $lines = Split-Fixture (@'
         var {0} = Path.Combine({1}, {2});
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a C# member whose name ends in a file type' {
         $lines = Split-Fixture (@'
         var {0} = {1}.{2}{3}.{4}();
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-Random -InputObject $script:csharpIoTypes), (Get-UppercaseToken))
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-First $script:csharpIoTypes), (Get-UppercaseToken))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a C# file call named in a string' {
         $word = Get-LowercaseToken
         $lines = Split-Fixture (@'
         var {0} = "{1}";
-'@ -f (Get-LowercaseToken), "$(Get-Random -InputObject $script:csharpIoTypes).$(Get-UppercaseToken)($word)")
-        Get-FindingCount -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be 0
+'@ -f (Get-LowercaseToken), "$(Get-First $script:csharpIoTypes).$(Get-UppercaseToken)($word)")
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a TypeScript import of a local module named like a node module' {
         $lines = Split-Fixture (@'
 import {{ {0} }} from './{1}-{2}';
 '@ -f (Get-LowercaseToken), (Get-IoModule), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a commented-out TypeScript import' {
         $lines = Split-Fixture (@'
 // import {{ {0} }} from '{1}';
 '@ -f (Get-LowercaseToken), (Get-IoModule))
-        Get-FindingCount -Kind $script:typeScriptLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: a PowerShell script running an I/O command by its cmdlet or alias' {
         $lines = Split-Fixture (@'
 ${0} = {1} ${2}
 '@ -f (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a PowerShell script starting a native command' {
         $lines = Split-Fixture (@'
 ${0} = {1} -{2} ${3} {4}
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a PowerShell script invoking a script by path' {
         $lines = Split-Fixture (@'
 & "{0}" -{1} {2}
 '@ -f (Join-Path $TestDrive "$(Get-UppercaseToken)$script:powerShellScriptExtension"), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a PowerShell script calling a file, process or web type' {
+    It 'must-fire: a PowerShell script calling a file, process or web type (<_>)' -ForEach @($script:powerShellIoTypes) {
         $lines = Split-Fixture (@'
 [{0}]::{1}(${2}, ${3})
-'@ -f (Get-Random -InputObject $script:powerShellIoTypes), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+'@ -f ($_), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a PowerShell script parsing a file from disk' {
+    It 'must-fire: a PowerShell script parsing a file from disk (<_>)' -ForEach @($script:powerShellParserTypes) {
         $lines = Split-Fixture (@'
 ${0} = [{1}]::{2}(${3}, [ref]$null, [ref]$null)
-'@ -f (Get-LowercaseToken), (Get-Random -InputObject $script:powerShellParserTypes), $script:powerShellParseFileMember, (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+'@ -f (Get-LowercaseToken), ($_), $script:powerShellParseFileMember, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'control: a PowerShell script parsing text it was given' {
         $lines = Split-Fixture (@'
 ${0} = [{1}]::{2}(${3}, [ref]$null, [ref]$null)
-'@ -f (Get-LowercaseToken), (Get-Random -InputObject $script:powerShellParserTypes), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+'@ -f (Get-LowercaseToken), (Get-First $script:powerShellParserTypes), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell path joined without reading it' {
         $lines = Split-Fixture (@'
 ${0} = Join-Path ${1} '{2}'
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell file read named in a string' {
         $lines = Split-Fixture (@'
 ${0} = '{1} ${2}'
 '@ -f (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell file read named in a comment' {
         $lines = Split-Fixture (@'
 # {0} ${1}
 '@ -f (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell script block invoked' {
         $lines = Split-Fixture (@'
 & {{ param(${0}) ${0} }} {1}
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell script block a handed-in object holds, invoked' {
         $lines = Split-Fixture (@'
 & ${0}.{1} {2}
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell script block a handed-in object holds two members down, invoked' {
         $lines = Split-Fixture (@'
 & ${0}.{1}.{2} {3}
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: a PowerShell call operator on a static member' {
         $lines = Split-Fixture (@'
 & [{0}]::{1} {2}
 '@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a PowerShell call operator on a member of a command''s result' {
         $lines = Split-Fixture (@'
 & (Get-Command {0}).{1} {2}
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'control: a PowerShell pipeline of pure aliases' {
         $lines = Split-Fixture (@'
 ${0} = ${1} | {2} {{ $_.{3} }}
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-Random -InputObject $script:powerShellPureAliases), (Get-UppercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-First $script:powerShellPureAliases), (Get-UppercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell dot-source of a sibling' {
         $lines = Split-Fixture (@'
 . (Join-Path $PSScriptRoot '{0}')
 '@ -f "$(Get-UppercaseToken)$script:powerShellScriptExtension")
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell call of a function defined in the file' {
         $lines = Split-Fixture (@'
 function {0}([string]${1}) {{ ${1} }}; {0} {2}
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell path type member' {
         $lines = Split-Fixture (@'
 ${0} = [System.IO.Path]::{1}(${2})
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: an I/O command on a provider path' {
         $lines = Split-Fixture (@'
 {0} '{1}:{2}'
-'@ -f (Get-IoCommand), (Get-Random -InputObject $script:providerDrives), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+'@ -f (Get-IoCommand), (Get-First $script:providerDrives), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell dispatch table entry invoked' {
         $lines = Split-Fixture (@'
 & ${0}[${1}] ${2}
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: a PowerShell unit test mocking an I/O command' {
         $lines = Split-Fixture (@'
 Mock {0} {{ '{1}' }}
 '@ -f (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a PowerShell unit test mocking a native command' {
         $lines = Split-Fixture (@'
-Mock {0} {{ $global:LASTEXITCODE = 0 }} -ParameterFilter {{ $args -contains '{1}' }}
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be 1
+Mock {0} {{ $global:LASTEXITCODE = {2} }} -ParameterFilter {{ $args -contains '{1}' }}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'control: a PowerShell unit test mocking a pipeline alias' {
         $lines = Split-Fixture (@'
 Mock {0} {{ $true }}
-'@ -f (Get-Random -InputObject $script:powerShellPureAliases))
-        Get-FindingCount -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be 0
+'@ -f (Get-First $script:powerShellPureAliases))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell unit test mocking an adapter function and reading a file of its own' {
         $lines = Split-Fixture (@'
 Mock {0} {{ '{1}' }}
 ${2} = {3} ${4}
 '@ -f (Get-FunctionName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a support script mocking an adapter function, since Mock is Pester''s and no native command' {
         $lines = Split-Fixture (@'
 Mock {0} {{ ${1}.{2}[${3}] }}
 '@ -f (Get-FunctionName), (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: a support script mocking an I/O command, once on its line' {
         $command = Get-IoCommand
@@ -310,14 +326,15 @@ Mock {0} {{ {0} ${1} }}
 {1} `${2}
 '@
 "@ -f (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:powerShellLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
-    It 'must-fire: the finding is on the escape hatch''s own line' {
+    It 'must-fire: the finding is on the escape hatch''s own line (<_>)' -ForEach @($script:pythonHatchModules) {
         $lines = Split-Fixture (@'
 import {0}
 {1} = {2}({0}, "{3}")
-'@ -f (Get-Random -InputObject $script:pythonHatchModules), (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-LowercaseToken))
-        @(Get-UnitIsolationLine -Kind $script:pythonLogicKind -Lines $lines)[0].Line | Should -Be $lines.Count
+'@ -f ($_), (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-LowercaseToken))
+        $first, $null = @(Get-UnitIsolationLine -Kind $script:pythonLogicKind -Lines $lines)
+        $first.Line | Should -Be $lines.Count
     }
     It 'must-fire: a Python unit test taking a temporary-folder fixture, on each line naming it' {
         $lines = Split-Fixture (@'
@@ -325,37 +342,37 @@ def {0}{1}({2}):
     assert {2}
 '@ -f $script:pythonTestPrefix, (Get-LowercaseToken), (Get-TemporaryFixture))
         $found = @(Get-UnitIsolationLine -Kind $script:pythonUnitTestKind -Lines $lines)
-        $found.Line | Should -Be @(1, $lines.Count)
+        $found.Line | Should -Be @($lines | ForEach-Object { Get-LineNumber $lines $_ })
         @($found.Category) + @($found.Disposition) | Should -Be @($script:unitTestIoCheck.Category, $script:unitTestIoCheck.Category, $script:unitTestIoCheck.Disposition, $script:unitTestIoCheck.Disposition)
     }
     It 'must-fire: a Python fixture asking for a temporary-folder fixture' {
         $lines = Split-Fixture (@'
 def {0}({1}):
 '@ -f (Get-LowercaseToken), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a Python unit test importing the temporary-file module' {
         $lines = Split-Fixture (@'
 import {0}
 '@ -f $script:pythonTemporaryModule)
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a Python unit test asking for a temporary-folder fixture by its name in double quotes' {
         $lines = Split-Fixture (@'
     {0} = {1}.{2}("{3}")
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-FixtureByName), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'must-fire: a Python unit test asking for a temporary-folder fixture by its name in single quotes' {
         $lines = Split-Fixture (@'
 @{0}.{1}('{2}')
 '@ -f (Get-LowercaseToken), (Get-FixtureByName), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a Python unit test reaching an escape-hatch module by name' {
+    It 'must-fire: a Python unit test reaching an escape-hatch module by name (<_>)' -ForEach @($script:pythonHatchModules) {
         $lines = Split-Fixture (@'
 {0} = {1}({2}, "{3}")
-'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, (Get-Random -InputObject $script:pythonHatchModules), (Get-LowercaseToken))
+'@ -f (Get-LowercaseToken), $script:pythonAttributeHatch, ($_), (Get-LowercaseToken))
         @(Get-UnitIsolationLine -Kind $script:pythonUnitTestKind -Lines $lines).Category | Should -Be @($script:escapeHatchCheck.Category)
     }
     It 'control: a Python name that holds the fixture''s name inside it' {
@@ -363,37 +380,37 @@ import {0}
 {0}_{1} = {0}
 {1}{2} = [{0}]
 '@ -f (Get-LowercaseToken), (Get-TemporaryFixture), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a keyword argument named like the fixture' {
         $lines = Split-Fixture (@'
 {0} = {1}.{2}({3}={4})
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken), (Get-TemporaryFixture), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: the fixture compared for equality' {
         $lines = Split-Fixture (@'
     assert {0} == {1}
 '@ -f (Get-TemporaryFixture), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 1
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
     It 'control: the fixture''s name in a Python string' {
         $lines = Split-Fixture (@'
 {0} = "{1} {2}"
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the fixture''s name in a whole-line Python comment' {
         $lines = Split-Fixture (@'
 # {0} {1}
 '@ -f (Get-TemporaryFixture), (Get-LowercaseToken))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the fixture''s name in a Python comment after code' {
         $lines = Split-Fixture (@'
 {0} = {1}()  # {2}
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: the fixture''s name in Python source a test quotes' {
         $lines = Split-Fixture (@'
@@ -402,14 +419,14 @@ def {1}{2}({3}):
     import {4}
 """
 '@ -f (Get-UppercaseToken), $script:pythonTestPrefix, (Get-LowercaseToken), (Get-TemporaryFixture), $script:pythonTemporaryModule)
-        Get-FindingCount -Kind $script:pythonUnitTestKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a Python logic module is not judged as a unit test' {
         $lines = Split-Fixture (@'
 import {0}
 def {1}({2}):
 '@ -f $script:pythonTemporaryModule, (Get-LowercaseToken), (Get-TemporaryFixture))
-        Get-FindingCount -Kind $script:pythonLogicKind -Lines $lines | Should -Be 0
+        Get-FindingFound -Kind $script:pythonLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
 }
 
@@ -440,7 +457,7 @@ BeforeAll {
         $script:closing = Split-Fixture @'
 }
 '@
-        $script:adapterLine = [array]::IndexOf($script:loads, $script:adapterLoad) + 1
+        $script:adapterLine = Get-LineNumber $script:loads $script:adapterLoad
     }
     It 'must-fire: an adapter function the code under test calls and the test leaves real' {
         $finding = @(Get-PowerShellAdapterReachFinding -Lines ($script:loads + $script:closing) -Sources $script:sources)
@@ -459,28 +476,29 @@ It '{1}' {{ {2} -Path $TestDrive }}
     Mock {0} {{ }}
 }}
 '@ -f $script:readFunction))
-        @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $script:sources).Count | Should -Be 0
+        @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $script:sources) | Should -BeNullOrEmpty
     }
     It 'control: an adapter function the test defines in its place' {
         $lines = $script:loads + (Split-Fixture (@'
     function {0}([string]$Path) {{ }}
 }}
 '@ -f $script:readFunction))
-        @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $script:sources).Count | Should -Be 0
+        @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $script:sources) | Should -BeNullOrEmpty
     }
     It 'control: a dot-sourced file the repo does not hold' {
         $held = @{ $script:logicName = $script:sources[$script:logicName] }
-        @(Get-PowerShellAdapterReachFinding -Lines ($script:loads + $script:closing) -Sources $held).Count | Should -Be 0
+        @(Get-PowerShellAdapterReachFinding -Lines ($script:loads + $script:closing) -Sources $held) | Should -BeNullOrEmpty
     }
     Context 'through the files a dot-sourced file loads' {
         BeforeAll {
             $script:outerName = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
             $script:innerName = "$(Get-UppercaseToken)$(Get-LowercaseToken)$script:powerShellScriptExtension"
             $script:innerFunction = Get-FunctionName
-            $script:sourceLoadText = @'
+            function Get-SourceLoad([string]$Name) {
+                @'
 . (Join-Path $PSScriptRoot {0})
-'@
-            function Get-SourceLoad([string]$Name) { $script:sourceLoadText -f "'$Name'" }
+'@ -f "'$Name'"
+            }
             $script:chain = @{
                 $script:adapterName = $script:sources[$script:adapterName]
                 $script:outerName   = Split-Fixture (@'
@@ -496,7 +514,7 @@ function {1}([string]$Path) {{ {2} -Path $Path }}
             $script:chainLines = @(Split-Fixture @'
 BeforeAll {
 '@) + $script:outerLoad + $script:closing
-            $script:outerLine = [array]::IndexOf($script:chainLines, $script:outerLoad) + 1
+            $script:outerLine = Get-LineNumber $script:chainLines $script:outerLoad
             $script:mockedChain = @(Split-Fixture @'
 BeforeAll {
 '@) + $script:outerLoad + (Split-Fixture (@'
@@ -513,10 +531,10 @@ BeforeAll {
             @($finding.Line, $finding.Raw) | Should -Be @($script:outerLine, ($script:adapterReachFormat -f $script:readFunction, $script:adapterName))
         }
         It 'control: an adapter two loads down that the test mocks' {
-            @(Get-PowerShellAdapterReachFinding -Lines $script:mockedChain -Sources $script:chain).Count | Should -Be 0
+            @(Get-PowerShellAdapterReachFinding -Lines $script:mockedChain -Sources $script:chain) | Should -BeNullOrEmpty
         }
         It 'control: two files that load each other end the walk' {
-            @(Get-PowerShellAdapterReachFinding -Lines $script:chainLines -Sources $script:cycle).Count | Should -Be 0
+            @(Get-PowerShellAdapterReachFinding -Lines $script:chainLines -Sources $script:cycle) | Should -BeNullOrEmpty
         }
     }
 }
@@ -530,17 +548,17 @@ Describe 'Get-UnitIsolationKind' {
         Get-UnitIsolationKind -Extension $script:csharpSourceExtension -Name "$(Get-UppercaseToken)$script:csharpSourceExtension" -Area $script:scanUnitArea -IsTest $true -RelPath $null |
             Should -Be $script:csharpUnitTestKind
     }
-    It 'must-scan: a TypeScript module' {
-        $extension = Get-Random -InputObject $script:typeScriptExtensions
+    It 'must-scan: a TypeScript module (<_>)' -ForEach @($script:typeScriptExtensions) {
+        $extension = $_
         Get-UnitIsolationKind -Extension $extension -Name "$(Get-LowercaseToken)$extension" -Area $script:scanProductionArea -IsTest $false -RelPath $null |
             Should -Be $script:typeScriptLogicKind
     }
     It 'must-scan: a TypeScript unit spec' {
-        Get-UnitIsolationKind -Extension $script:typeScriptExtension -Name "$(Get-LowercaseToken)$($script:specMarks[0])$script:typeScriptExtension" -Area $script:scanUnitArea -IsTest $true -RelPath $null |
+        Get-UnitIsolationKind -Extension $script:typeScriptExtension -Name "$(Get-LowercaseToken)$(Get-First $script:specMarks)$script:typeScriptExtension" -Area $script:scanUnitArea -IsTest $true -RelPath $null |
             Should -Be $script:typeScriptUnitTestKind
     }
-    It 'must-scan: a PowerShell script or module' {
-        $extension = Get-Random -InputObject $script:powerShellExtensions
+    It 'must-scan: a PowerShell script or module (<_>)' -ForEach @($script:powerShellExtensions) {
+        $extension = $_
         Get-UnitIsolationKind -Extension $extension -Name "$(Get-UppercaseToken)$extension" -Area $script:scanProductionArea -IsTest $false -RelPath $null |
             Should -Be $script:powerShellLogicKind
     }
@@ -596,12 +614,12 @@ Describe 'Get-UnitIsolationKind' {
             Should -BeNullOrEmpty
     }
     It 'control: a TypeScript adapter' {
-        $extension = Get-Random -InputObject $script:typeScriptExtensions
+        $extension = Get-First $script:typeScriptExtensions
         Get-UnitIsolationKind -Extension $extension -Name "$(Get-LowercaseToken)$script:typeScriptAdapterMark$extension" -Area $script:scanProductionArea -IsTest $false -RelPath $null |
             Should -BeNullOrEmpty
     }
     It 'control: a Playwright spec' {
-        Get-UnitIsolationKind -Extension $script:typeScriptExtension -Name "$(Get-LowercaseToken)$($script:specMarks[0])$script:typeScriptExtension" -Area $script:scanE2EArea -IsTest $true -RelPath $null |
+        Get-UnitIsolationKind -Extension $script:typeScriptExtension -Name "$(Get-LowercaseToken)$(Get-First $script:specMarks)$script:typeScriptExtension" -Area $script:scanE2EArea -IsTest $true -RelPath $null |
             Should -BeNullOrEmpty
     }
     It 'control: a PowerShell adapter' {

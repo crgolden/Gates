@@ -208,13 +208,12 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   `Compiled` (the folder that replaces a root whose tests run compiled, `.ts` becoming `.js`).
 - **A probe lints the file it probes before its test** (`Get-ProbeLintFailure`): ruff for a Python file,
   PSScriptAnalyzer at the pinned version with the repo's settings for a PowerShell one. Only that file.
-- **A probe passes only on one test that passed and none failed or skipped,** read from the runner's own report:
-  TRX for .NET, JSON for vitest and Playwright, JUnit for pytest, TAP for `node --test`, and Pester's result object.
-- **A Pester probe** filters on the test's full name and discovers only the suite files whose text holds it
-  (`Test-SuiteNamesTest`), and fails unless exactly one test ran and its path holds the probe's text
-  (`Get-RanTest`, `Get-ProbedTest`). Every `It` is its own row with its own title: a data-driven `It` (`-ForEach`,
-  `-TestCases`) holds rows no probe can name one of, so the `Pester data tables` step fails a file holding one
-  (`Test-PesterDataTable`).
+- **A probe's unit is one test definition, every row of it.** It passes when at least one test ran and none failed or
+  skipped, read from the runner's own report: TRX for .NET, JSON for vitest and Playwright, JUnit for pytest, TAP for
+  `node --test`, and Pester's result object. A theory, a parametrized test or a data-driven `It` is one definition.
+- **A Pester probe** parses its suite file for the `It` whose title, as written, equals the probe's text
+  (`Get-PesterDefinitionLine`, `Get-PesterItTitle`) and runs it by its file and the start line of its body
+  (`Filter.Line`), so every `-ForEach` row of that `It` runs and no other test does.
 - **One owner's probes run in turn** under the probe lock (`Enter-SessionProbeLock`). A probe with no owner, or a
   test inside a probe, takes no lock.
 
@@ -261,7 +260,7 @@ run it.
   writes. Every decision either crosses is a unit row.
 - **The lints** under `scripts/gate/` are fast steps of the manifest: `Assert-GateShape.ps1`,
   `Assert-GateLoads.ps1` (`GateCommon.ps1` and every `integration/Gate*.Tests.ps1` load what they call),
-  `Assert-EntryLoaders.ps1`, `Assert-GateDoubles.ps1` (every stub a suite defines against the real function's
-  parameters) and `Assert-PesterTables.ps1`.
+  `Assert-EntryLoaders.ps1` and `Assert-GateDoubles.ps1` (every stub a suite defines against the real function's
+  parameters).
 - **A check is trusted only after it fails on a planted defect.** A change to a module is proven by its suite with
   the defect planted, then clean.

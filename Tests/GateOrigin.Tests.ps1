@@ -87,6 +87,10 @@ BeforeAll {
 </configuration>
 "@
     }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
     function Get-PinList([string]$Package, [string]$Pin) {
         $pins = [Collections.Generic.List[object]]::new()
         $pins.Add(@{ package = $Package; pin = $Pin; file = (Get-Word) })
@@ -130,7 +134,7 @@ Describe 'Get-PrivateNpmScopeList' {
     }
     It 'reads none where no .npmrc names a scope' {
         $script:files = @{}
-        (Get-PrivateNpmScopeList -repoPath (Join-Path $TestDrive (Get-Name)) -file $script:nodePackageManifest).Count | Should -Be 0
+        (Get-PrivateNpmScopeList -repoPath (Join-Path $TestDrive (Get-Name)) -file $script:nodePackageManifest) | Should -BeNullOrEmpty
     }
 }
 
@@ -174,7 +178,7 @@ Describe 'Get-WorkspacePackageVersionTable' {
         Mock Test-GatePath { $true } -ParameterFilter { $Path -eq (Join-Path $script:npmFolder $script:gitFolder) }
         Mock Get-GateRepoFile { $script:nodePackageManifest, (Get-Word) } -ParameterFilter { $RepoPath -eq $script:npmFolder }
         (Get-WorkspacePackageVersionTable -workspace $script:workspace)[$script:npmName] | Should -Be $script:npmVersion
-        Should -Invoke Find-GateFile -Times 0
+        Should -Not -Invoke Find-GateFile
     }
     It 'must-skip: a sibling manifest holding conflict markers names no package and the others still read' {
         $script:conflictedFolder = Join-Path $script:workspace (Get-Name)
@@ -253,24 +257,28 @@ Describe 'Invoke-DependencyOrderStep' {
     }
     It 'passes a pin current with the local package' {
         $script:version = Get-Version
-        Mock Get-SharedPackagePinList { Get-PinList $script:package $script:version }
+        $script:pins = Get-PinList $script:package $script:version
+        Mock Get-SharedPackagePinList { , $script:pins }
         Mock Get-WorkspacePackageVersionTable { @{ $script:package = $script:version } }
         Invoke-DependencyOrderStep
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:dependencyCurrent -f 1) }
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:dependencyCurrent -f $script:pins.Count) }
     }
     It 'must-pass: a pin newer than a lagging local checkout of its package' {
-        Mock Get-SharedPackagePinList { Get-PinList $script:package "$($script:major).$($script:minor + 1)" }
+        $script:pins = Get-PinList $script:package "$($script:major).$($script:minor + (Get-GeneratedNumber))"
+        Mock Get-SharedPackagePinList { , $script:pins }
         Mock Get-WorkspacePackageVersionTable { @{ $script:package = "$($script:major).$($script:minor)" } }
         Invoke-DependencyOrderStep
-        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:dependencyCurrent -f 1) }
+        Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:dependencyCurrent -f $script:pins.Count) }
     }
     It 'stops on a pin behind the local package' {
         $script:pins = Get-PinList $script:package "$($script:major).$($script:minor)"
-        $local = "$($script:major).$($script:minor + 1)"
+        $script:local = "$($script:major).$($script:minor + (Get-GeneratedNumber))"
+        $local = $script:local
         Mock Get-SharedPackagePinList { , $script:pins }
-        Mock Get-WorkspacePackageVersionTable { @{ $script:package = "$($script:major).$($script:minor + 1)" } }
+        Mock Get-WorkspacePackageVersionTable { @{ $script:package = $script:local } }
         { Invoke-DependencyOrderStep } | Should -Throw -ExpectedMessage (Get-Escaped $script:dependencyRemedy)
-        $script:listing = $script:dependencyListing -f ($script:dependencyBehind -f $script:pins[0].file, $script:package, $script:pins[0].pin, $local)
+        $pin = Get-First $script:pins
+        $script:listing = $script:dependencyListing -f ($script:dependencyBehind -f $pin.file, $script:package, $pin.pin, $local)
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq $script:listing }
     }
     It 'stops on a pin whose package source is not in the workspace' {
@@ -278,16 +286,19 @@ Describe 'Invoke-DependencyOrderStep' {
         Mock Get-SharedPackagePinList { , $script:pins }
         Mock Get-WorkspacePackageVersionTable { @{} }
         { Invoke-DependencyOrderStep } | Should -Throw -ExpectedMessage (Get-Escaped $script:dependencyRemedy)
-        $script:listing = $script:dependencyListing -f ($script:dependencyNoSource -f $script:pins[0].file, $script:package, $script:pins[0].pin)
+        $pin = Get-First $script:pins
+        $script:listing = $script:dependencyListing -f ($script:dependencyNoSource -f $pin.file, $script:package, $pin.pin)
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq $script:listing }
     }
     It 'stops on a pin that is not a plain version' {
         $local = Get-Version
         $script:pins = Get-PinList $script:package "^$local"
         Mock Get-SharedPackagePinList { , $script:pins }
-        Mock Get-WorkspacePackageVersionTable { @{ $script:package = $script:pins[0].pin.TrimStart('^') } }
+        $script:local = $local
+        Mock Get-WorkspacePackageVersionTable { @{ $script:package = $script:local } }
         { Invoke-DependencyOrderStep } | Should -Throw -ExpectedMessage (Get-Escaped $script:dependencyRemedy)
-        $script:listing = $script:dependencyListing -f ($script:dependencyNotPlain -f $script:pins[0].file, $script:package, $script:pins[0].pin, $local)
+        $pin = Get-First $script:pins
+        $script:listing = $script:dependencyListing -f ($script:dependencyNotPlain -f $pin.file, $script:package, $pin.pin, $local)
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq $script:listing }
     }
 }
@@ -300,8 +311,8 @@ Describe 'The origin steps' {
             if ($PSCmdlet.ShouldProcess($script:gateRepoPath)) {
                 $branch = Get-Word
                 $script:checkout = @{
-                    FetchExit = 0; FetchOutput = (Get-Word); Default = "$($script:originRemotePrefix)$branch"; Branch = $branch
-                    Behind = [string](Get-GeneratedNumber); Ahead = [string]0; StagedExit = 0; MergeExit = 0; MergeOutput = (Get-Word)
+                    FetchExit = $script:commandSucceeded; FetchOutput = (Get-Word); Default = "$($script:originRemotePrefix)$branch"; Branch = $branch
+                    Behind = [string](Get-GeneratedNumber); Ahead = [string]$script:originLevel; StagedExit = $script:commandSucceeded; MergeExit = $script:commandSucceeded; MergeOutput = (Get-Word)
                 }
                 foreach ($key in $State.Keys) { $script:checkout[$key] = $State[$key] }
             }
@@ -313,6 +324,8 @@ Describe 'The origin steps' {
         function Get-Remedy([string]$Behind = $script:checkout.Behind) {
             $script:originBehind -f $Behind, $script:checkout.Default, ($script:originMergeRemedy -f $script:gateRepoPath, $script:checkout.Default)
         }
+        function Get-MergeLine { Get-GitLine ($script:originMergeArguments + $script:checkout.Default) }
+        function Get-FetchLine { Get-GitLine $script:originFetchArguments }
         function Get-MergeFailure { $script:originMergeFailed -f $script:checkout.Default, $script:checkout.MergeExit, $script:checkout.MergeOutput }
     }
     BeforeEach {
@@ -324,19 +337,21 @@ Describe 'The origin steps' {
         $script:gateOriginCatchUpFailed = $false
         $script:gateOriginChecked = $false
         Set-Checkout
+        $script:gitLines = [Collections.Generic.List[string]]::new()
         $fakeGit = {
             $line = Get-GitLine $Arguments
-            $exit = 0
+            $script:gitLines.Add($line)
+            $exit = $script:commandSucceeded
             $out = @()
             if (Test-FetchLine $Arguments) { $exit = $script:checkout.FetchExit; $out = @($script:checkout.FetchOutput) }
-            elseif ($line -eq (Get-GitLine $script:originDefaultArguments)) { $exit = [int](-not $script:checkout.Default); $out = @($script:checkout.Default) }
+            elseif ($line -eq (Get-GitLine $script:originDefaultArguments)) { $exit = if ($script:checkout.Default) { $script:commandSucceeded } else { $script:commandFailed }; $out = @($script:checkout.Default) }
             elseif ($line -eq (Get-GitLine $script:originBranchArguments)) { $out = @($script:checkout.Branch) }
             elseif ($line -eq (Get-CountLine $script:originBehindRange)) { $out = @($script:checkout.Behind) }
             elseif ($line -eq (Get-CountLine $script:originAheadRange)) { $out = @($script:checkout.Ahead) }
             elseif ($line -eq (Get-GitLine $script:originStagedArguments)) { $exit = $script:checkout.StagedExit }
             elseif (Test-MergeLine $Arguments) {
                 $exit = $script:checkout.MergeExit
-                if ($exit -eq 0) { $script:checkout.Behind = [string]0 }
+                if ($exit -eq $script:commandSucceeded) { $script:checkout.Behind = [string]$script:originLevel }
                 $out = @($script:checkout.MergeOutput)
             }
             else { throw [InvalidOperationException]::new($line) }
@@ -346,7 +361,8 @@ Describe 'The origin steps' {
         Mock Invoke-GateGitWithError $fakeGit
         Mock Set-GateVariable { if ($null -eq $Value) { $script:variables.Remove($Name) } else { $script:variables[$Name] = $Value } }
         Mock Use-GateModule { }
-        Mock Write-Row { }
+        $script:rows = [Collections.Generic.List[string]]::new()
+        Mock Write-Row { $script:rows.Add("$verdict $detail") }
         Mock Stop-GateRun { throw $detail }
     }
 
@@ -354,7 +370,7 @@ Describe 'The origin steps' {
         It 'fast-forwards a checkout on the default branch that is behind and holds nothing origin lacks' {
             $behind = $script:checkout.Behind
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 1 -Exactly -ParameterFilter { Test-MergeLine $Arguments }
+            $script:gitLines | Where-Object { $_ -eq (Get-MergeLine) } | Should -Be (Get-MergeLine)
             $script:gateOriginFastForward | Should -Be ($script:originFastForwarded -f $behind, $script:checkout.Default)
         }
         It 'fast-forwards the owner branch the owner variable names' {
@@ -362,41 +378,41 @@ Describe 'The origin steps' {
             $script:variables[$script:ownerName] = $session
             Set-Checkout @{ Branch = $session }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 1 -Exactly -ParameterFilter { Test-MergeLine $Arguments }
+            $script:gitLines | Where-Object { $_ -eq (Get-MergeLine) } | Should -Be (Get-MergeLine)
         }
         It 'never moves a checkout with staged changes' {
-            Set-Checkout @{ StagedExit = 1 }
+            Set-Checkout @{ StagedExit = Get-GeneratedNumber }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
         }
         It 'never moves a checkout on another branch' {
             Set-Checkout @{ Branch = (Get-Word) }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
         }
         It 'never moves a branch the owner does not name' {
             $script:variables[$script:ownerName] = Get-Word
             Set-Checkout @{ Branch = (Get-Word) }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
         }
         It 'never moves a checkout holding a commit origin lacks' {
             $session = Get-Word
             $script:variables[$script:ownerName] = $session
             Set-Checkout @{ Branch = $session; Ahead = [string](Get-GeneratedNumber) }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
         }
         It 'never fetches or moves anything for a triage gate' {
             $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGit -Times 0
-            Should -Invoke Invoke-GateGitWithError -Times 0
+            Should -Not -Invoke Invoke-GateGit
+            Should -Not -Invoke Invoke-GateGitWithError
         }
         It 'must-quiet: the fetch runs while the environment turns every credential prompt off' {
             Mock Invoke-GateGitWithError {
                 $script:quiet = [pscustomobject]@{ Prompt = $script:variables.GIT_TERMINAL_PROMPT; Interactive = $script:variables.GCM_INTERACTIVE }
-                [pscustomobject]@{ ExitCode = 0; Output = [string[]]@() }
+                [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() }
             } -ParameterFilter { Test-FetchLine $Arguments }
             Invoke-OriginFastForward $script:gateRepoPath
             $script:quiet.Prompt | Should -BeExactly $script:originQuietEnvironment.GIT_TERMINAL_PROMPT
@@ -410,8 +426,8 @@ Describe 'The origin steps' {
         It 'leaves a checkout alone when the fetch fails' {
             Set-Checkout @{ FetchExit = (Get-GeneratedNumber) }
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
-            Should -Invoke Invoke-GateGit -Times 0 -ParameterFilter { (Get-GitLine $Arguments).StartsWith((Get-GitLine $script:originCountArguments)) }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGit -ParameterFilter { (Get-GitLine $Arguments).StartsWith((Get-GitLine $script:originCountArguments)) }
         }
         It 'records a failed fast-forward with the merge''s own words, for the currency step to name' {
             Set-Checkout @{ MergeExit = (Get-GeneratedNumber) }
@@ -430,7 +446,7 @@ Describe 'The origin steps' {
             Assert-OriginCatchUp $script:gateRepoPath | Should -BeNullOrEmpty
         }
         It 'must-fail: a checkout still behind origin, here one with staged changes it will not move, fails with the remedy' {
-            Set-Checkout @{ StagedExit = 1 }
+            Set-Checkout @{ StagedExit = Get-GeneratedNumber }
             Assert-OriginCatchUp $script:gateRepoPath | Should -Be ($script:originGateFailed -f (Get-Remedy))
         }
         It 'must-fail: a fetch that fails fails the probe, since the checkout cannot be shown current' {
@@ -439,20 +455,20 @@ Describe 'The origin steps' {
                 Should -Be ($script:originGateFailed -f ($script:originFetchFailed -f $script:checkout.FetchExit, $script:checkout.FetchOutput))
         }
         It 'control: a checkout level with origin returns no failure, nothing moved' {
-            Set-Checkout @{ Behind = [string]0 }
+            Set-Checkout @{ Behind = [string]$script:originLevel }
             Assert-OriginCatchUp $script:gateRepoPath | Should -BeNullOrEmpty
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-MergeLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-MergeLine $Arguments }
         }
         It 'control: a triage gate, which never fetches, is judged on the refs the runner fetched' {
             $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
-            Set-Checkout @{ Behind = [string]0 }
+            Set-Checkout @{ Behind = [string]$script:originLevel }
             Assert-OriginCatchUp $script:gateRepoPath | Should -BeNullOrEmpty
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-FetchLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-FetchLine $Arguments }
         }
         It 'must-skip: once checked, the gate body''s own catch-up fetches nothing again' {
             $null = Assert-OriginCatchUp $script:gateRepoPath
             Invoke-OriginFastForward $script:gateRepoPath
-            Should -Invoke Invoke-GateGitWithError -Times 1 -Exactly -ParameterFilter { Test-FetchLine $Arguments }
+            $script:gitLines | Where-Object { $_ -eq (Get-FetchLine) } | Should -Be (Get-FetchLine)
         }
     }
 
@@ -489,28 +505,25 @@ Describe 'The origin steps' {
         It 'fails a triage gate behind the refs its runner fetched, without fetching' {
             $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
             { Invoke-OriginCurrencyStep } | Should -Throw -ExpectedMessage (Get-Escaped (Get-Remedy))
-            Should -Invoke Invoke-GateGitWithError -Times 0 -ParameterFilter { Test-FetchLine $Arguments }
+            Should -Not -Invoke Invoke-GateGitWithError -ParameterFilter { Test-FetchLine $Arguments }
         }
         It 'passes a triage gate current with the refs its runner fetched' {
             $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
-            Set-Checkout @{ Behind = [string]0 }
+            Set-Checkout @{ Behind = [string]$script:originLevel }
             Invoke-OriginCurrencyStep
-            Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter {
-                $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:originPassDetail -f $script:checkout.Default, $script:originTriageRefs) }
+            $script:rows | Should -Be "$($script:gatePassVerdict) $($script:originPassDetail -f $script:checkout.Default, $script:originTriageRefs)"
         }
         It 'passes a checkout the gate fast-forwarded, naming the catch-up' {
-            Set-Checkout @{ Behind = [string]0 }
+            Set-Checkout @{ Behind = [string]$script:originLevel }
             $script:gateOriginFastForward = Get-Word
             $script:sources = @($script:originFetchedNow, $script:gateOriginFastForward) -join $script:originSourceJoin
             Invoke-OriginCurrencyStep
-            Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter {
-                $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:originPassDetail -f $script:checkout.Default, $script:sources) }
+            $script:rows | Should -Be "$($script:gatePassVerdict) $($script:originPassDetail -f $script:checkout.Default, $script:sources)"
         }
         It 'passes a checkout ahead of origin' {
-            Set-Checkout @{ Behind = [string]0; Ahead = [string](Get-GeneratedNumber) }
+            Set-Checkout @{ Behind = [string]$script:originLevel; Ahead = [string](Get-GeneratedNumber) }
             Invoke-OriginCurrencyStep
-            Should -Invoke Write-Row -Times 1 -Exactly -ParameterFilter {
-                $verdict -eq $script:gatePassVerdict -and $detail -eq ($script:originPassDetail -f $script:checkout.Default, $script:originFetchedNow) }
+            $script:rows | Should -Be "$($script:gatePassVerdict) $($script:originPassDetail -f $script:checkout.Default, $script:originFetchedNow)"
         }
     }
 }

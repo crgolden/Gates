@@ -2,6 +2,7 @@
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCoverage.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePester.ps1')
@@ -12,6 +13,13 @@ BeforeAll {
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
+    function Get-LastWord([object[]]$Words) {
+        $last = $null
+        foreach ($word in $Words) { $last = $word }
+        $last
+    }
+    function Get-Duration { [TimeSpan]::FromSeconds((Get-GeneratedNumber)) }
+    function Get-PrecedingLine { "`$$(Get-Word) = '$(Get-Word)'" }
     $script:pinsPath = Get-Folder
     $script:pinsText = ConvertTo-FixtureJson @{ powershellModules = @(@{ name = $script:pesterModuleName; version = [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)).ToString() }) }
     $script:files = @{}
@@ -23,14 +31,15 @@ BeforeAll {
     function ConvertTo-PesterResult {
         param([string]$Result = $script:pesterPassed, [object[]]$Failed = @(), [object[]]$Containers = @(), [int]$FailedContainers, [object[]]$Tests = @(), [int]$Total = $script:total)
         [pscustomobject]@{ Result = $Result; Failed = $Failed; Containers = $Containers; FailedCount = $Failed.Count; TotalCount = $Total
-            PassedCount = $Total - $Failed.Count; FailedContainersCount = $FailedContainers; Duration = [TimeSpan]::FromSeconds(1); Tests = $Tests }
+            PassedCount = $Total - $Failed.Count; FailedContainersCount = $FailedContainers; Duration = Get-Duration; Tests = $Tests }
     }
     function ConvertTo-RanTest([string]$Path, [string]$Result = $script:pesterPassed, $ErrorRecord = $null) {
-        [pscustomobject]@{ ExpandedPath = $Path; Result = $Result; Duration = [TimeSpan]::FromSeconds(1); ErrorRecord = $ErrorRecord }
+        [pscustomobject]@{ ExpandedPath = $Path; Result = $Result; Duration = Get-Duration; ErrorRecord = $ErrorRecord }
     }
     function ConvertTo-OneTestResult([object[]]$Tests = @(ConvertTo-RanTest $script:named)) {
-        [pscustomobject]@{ Result = $script:pesterPassed; Failed = @(); Containers = @(); FailedCount = 0; TotalCount = $Tests.Count
-            PassedCount = $Tests.Count; SkippedCount = 0; FailedContainersCount = 0; Duration = [TimeSpan]::FromSeconds(1); Tests = $Tests }
+        $none = @()
+        [pscustomobject]@{ Result = $script:pesterPassed; Failed = $none; Containers = $none; FailedCount = $none.Count; TotalCount = $Tests.Count
+            PassedCount = $Tests.Count; SkippedCount = $none.Count; FailedContainersCount = $none.Count; Duration = Get-Duration; Tests = $Tests }
     }
     function ConvertTo-TimedTest([string]$Path, [double]$Seconds, [string]$Result = $script:pesterPassed) {
         [pscustomobject]@{ ExpandedPath = $Path; Result = $Result; Duration = [TimeSpan]::FromSeconds($Seconds) }
@@ -51,39 +60,44 @@ Describe 'Invoke-GatePesterSuite' {
         $script:total = Get-GeneratedNumber
         $script:only = Get-Word
         $script:named = "$(Get-Word) $($script:only)"
+        $through = @((Get-PrecedingLine), "$($script:pesterItCommand) '$($script:only)' {")
+        $script:files = @{ $script:suite = (@($through) + @('}')) -join [Environment]::NewLine }
+        $script:definitionLine = $through.Count
+        $script:configurations = [Collections.Generic.List[object]]::new()
     }
     It 'must-pass: every test passing returns 0 and a PASSED verdict last' {
         Mock Invoke-Pester { ConvertTo-PesterResult }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 0
-        $result.Lines[-1] | Should -BeLike ($script:pesterPassedLine -f $script:label, $script:total, '*')
+        $result.ExitCode | Should -Be $script:commandSucceeded
+        Get-LastWord $result.Lines | Should -BeLike ($script:pesterPassedLine -f $script:label, $script:total, '*')
     }
     It 'control: running the suites prints nothing, since Show-GatePesterResult does' {
         Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Failed @(ConvertTo-RanTest -Path (Get-Word) -Result $script:pesterFailed -ErrorRecord (Get-Word)) }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        Should -Invoke Show-GateConsoleLine -Times 0 -Exactly
+        Should -Not -Invoke Show-GateConsoleLine
     }
     It 'must-block: a failing test reports its FAIL line and returns 1' {
         $failing, $message = (Get-Word), (Get-Word)
         Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Failed @(ConvertTo-RanTest -Path $failing -Result $script:pesterFailed -ErrorRecord $message) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 1
+        $result.ExitCode | Should -Be $script:commandFailed
         $result.Lines | Should -Contain ($script:pesterFailRow -f $failing, $message)
     }
     It 'must-block: a suite that never loaded reports a FAIL line naming it, though no test failed' {
         $item, $message = (Get-Folder), (Get-Word)
-        $broken = [pscustomobject]@{ Result = $script:pesterFailed; Item = $item; ErrorRecord = $message }
-        Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Containers @($broken) -FailedContainers 1 }
+        $script:broken = @([pscustomobject]@{ Result = $script:pesterFailed; Item = $item; ErrorRecord = $message })
+        $script:noFailure = @()
+        Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Failed $script:noFailure -Containers $script:broken -FailedContainers $script:broken.Count }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 1
+        $result.ExitCode | Should -Be $script:commandFailed
         $result.Lines | Should -Contain ($script:pesterFailRow -f $item, $message)
-        $result.Lines[-1] | Should -Be ($script:pesterFailedLine -f $script:label, 0, $script:total, 1)
+        Get-LastWord $result.Lines | Should -Be ($script:pesterFailedLine -f $script:label, $script:noFailure.Count, $script:total, $script:broken.Count)
     }
     It 'control: a passing suite reports no container FAIL line' {
         $loaded = [pscustomobject]@{ Result = $script:pesterPassed; Item = (Get-Folder); ErrorRecord = $null }
         Mock Invoke-Pester { ConvertTo-PesterResult -Containers @($loaded) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 0
+        $result.ExitCode | Should -Be $script:commandSucceeded
         @($result.Lines | Where-Object { $_.StartsWith($script:pesterFailMark, [StringComparison]::Ordinal) }) | Should -BeNullOrEmpty
     }
     It 'must-fail: a run that skipped a test fails, naming the skipped test' {
@@ -91,120 +105,126 @@ Describe 'Invoke-GatePesterSuite' {
         $tests = @((ConvertTo-RanTest (Get-Word)), (ConvertTo-RanTest $name $script:pesterSkipped))
         Mock Invoke-Pester { ConvertTo-PesterResult -Tests $tests }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 1
+        $result.ExitCode | Should -Be $script:commandFailed
         $result.Lines | Should -Contain ($script:pesterFailRow -f $name, $script:pesterSkipReason)
     }
     It 'control: a run with no skipped test passes' {
         Mock Invoke-Pester { ConvertTo-PesterResult -Tests @(ConvertTo-RanTest (Get-Word)) }
-        (Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label).ExitCode | Should -Be 0
+        (Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label).ExitCode | Should -Be $script:commandSucceeded
     }
-    It 'must-block: -Only naming more than one test fails, since a probe runs exactly one' {
-        $tests = @((ConvertTo-RanTest "$(Get-Word) $($script:only)"), (ConvertTo-RanTest "$(Get-Word) $($script:only)"))
+    It 'must-pass: every row of the definition named passing passes the probe, counting each row' {
+        $tests = @((ConvertTo-RanTest $script:named), (ConvertTo-RanTest $script:named))
         Mock Invoke-Pester { ConvertTo-OneTestResult $tests }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $result.ExitCode | Should -Be 1
-        $result.Lines[-1] | Should -Be ($script:pesterProbeCountLine -f $script:label, $script:only, $tests.Count, $tests.Count)
+        $result.ExitCode | Should -Be $script:commandSucceeded
+        Get-LastWord $result.Lines | Should -BeLike ($script:pesterProbePassedLine -f $script:label, $tests.Count, '*')
     }
-    It 'must-fail: a row that ran beside the one test named fails the probe, since a probe runs exactly one' {
-        $tests = @((ConvertTo-RanTest $script:named), (ConvertTo-RanTest (Get-Word)))
-        Mock Invoke-Pester { ConvertTo-OneTestResult $tests }
+    It 'must-fail: one row of the definition failing fails the probe, naming that row' {
+        $message = Get-Word
+        $broken = ConvertTo-RanTest -Path (Get-Word) -Result $script:pesterFailed -ErrorRecord $message
+        Mock Invoke-Pester { ConvertTo-OneTestResult @((ConvertTo-RanTest $script:named), $broken) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $result.ExitCode | Should -Be 1
-        $result.Lines[-1] | Should -Be ($script:pesterProbeCountLine -f $script:label, $script:only, 1, $tests.Count)
+        $result.ExitCode | Should -Be $script:commandFailed
+        $result.Lines | Should -Contain ($script:pesterFailRow -f $broken.ExpandedPath, $message)
+    }
+    It 'must-select: -Only runs the definition titled exactly so, by its file and the start line of its body' {
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-OneTestResult }
+        $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
+        $script:configurations | ForEach-Object { "$($_.Filter.Line.Value) $($_.Run.Path.Value)" } |
+            Should -Be "$($script:pesterLineFilter -f $script:suite, $script:definitionLine) $($script:suite)"
+    }
+    It 'must-block: a title naming no It block fails without running Pester' {
+        Mock Invoke-Pester { ConvertTo-OneTestResult }
+        $missing = Get-Word
+        $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $missing
+        $result.ExitCode | Should -Be $script:commandFailed
+        Get-LastWord $result.Lines | Should -Be ($script:pesterNoDefinitionLine -f $script:label, $missing, $script:suite)
+        Should -Not -Invoke Invoke-Pester
+    }
+    It 'must-block: a definition that ran no test fails the probe rather than passing on nothing' {
+        Mock Invoke-Pester { ConvertTo-OneTestResult @() }
+        $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
+        $result.ExitCode | Should -Be $script:commandFailed
+        Get-LastWord $result.Lines | Should -Be ($script:pesterNoRowLine -f $script:label, $script:only)
     }
     It 'must-fail: the test named failing fails the probe, naming its error' {
         $message = Get-Word
         Mock Invoke-Pester { ConvertTo-OneTestResult @(ConvertTo-RanTest -Path $script:named -Result $script:pesterFailed -ErrorRecord $message) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $result.ExitCode | Should -Be 1
+        $result.ExitCode | Should -Be $script:commandFailed
         $result.Lines | Should -Contain ($script:pesterFailRow -f $script:named, $message)
-        $result.Lines[-1] | Should -Be ($script:pesterProbeFailedLine -f $script:label, $script:pesterFailed.ToLowerInvariant())
+        Get-LastWord $result.Lines | Should -Be ($script:pesterProbeFailedLine -f $script:label, $script:pesterFailed.ToLowerInvariant())
     }
     It 'must-fail: the test named being skipped fails the probe, naming the rule' {
         Mock Invoke-Pester { ConvertTo-OneTestResult @(ConvertTo-RanTest $script:named $script:pesterSkipped) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $result.ExitCode | Should -Be 1
+        $result.ExitCode | Should -Be $script:commandFailed
         $result.Lines | Should -Contain ($script:pesterFailRow -f $script:named, $script:pesterSkipReason)
     }
-    It 'control: -Only naming exactly one test passes' {
-        Mock Invoke-Pester { ConvertTo-OneTestResult }
-        $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $result.ExitCode | Should -Be 0
-        $result.Lines[-1] | Should -BeLike ($script:pesterProbePassedLine -f $script:label, 1, '*')
-    }
-    It 'must-find: -Only discovers only the suite files whose text holds the test' {
-        $holding, $other = (Get-Folder), (Get-Folder)
-        $script:files = @{ $holding = $script:only; $other = Get-Word }
-        Mock Invoke-Pester { ConvertTo-PesterResult }
-        $null = Invoke-GatePesterSuite -Suites @($holding, $other) -Label $script:label -Only $script:only
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { "$($Configuration.Run.Path.Value)" -eq $holding }
-    }
-    It 'must-find: -Only filters the run to the tests whose full name holds its text, and nothing else' {
-        Mock Invoke-Pester { $script:seenFilter = @($Configuration.Filter.FullName.Value); ConvertTo-PesterResult }
-        $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $script:seenFilter | Should -Be @("*$($script:only)*")
-    }
     It 'must-block: suites that hold no test fail rather than passing on nothing' {
-        $script:total = 0
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        $script:none = @()
+        Mock Invoke-Pester { ConvertTo-PesterResult -Tests $script:none -Total $script:none.Count }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        $result.ExitCode | Should -Be 1
-        $result.Lines[-1] | Should -Be ($script:pesterNoTestLine -f $script:label)
+        $result.ExitCode | Should -Be $script:commandFailed
+        Get-LastWord $result.Lines | Should -Be ($script:pesterNoTestLine -f $script:label)
     }
     It 'must-measure: Cobertura coverage of the named sources into the named report, with the profiler tracer and never breakpoints' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
-        Mock Write-SonarGenericCoverage { 1 }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
+        $script:converted = [Collections.Generic.List[string]]::new()
+        $script:made = [Collections.Generic.List[string]]::new()
+        Mock Write-SonarGenericCoverage { $script:converted.Add($Report) }
+        Mock New-GateDirectory { $script:made.Add($Path) }
         $folder = Get-Folder
         $script:report = Join-Path $folder (Get-Word)
         $script:source = Get-Folder
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -CoveragePaths @($script:source) -CoverageReport $script:report
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter {
-            $Configuration.CodeCoverage.Enabled.Value -and -not $Configuration.CodeCoverage.UseBreakpoints.Value -and $Configuration.CodeCoverage.OutputFormat.Value -eq $script:pesterCoverageFormat -and
-            $Configuration.CodeCoverage.OutputPath.Value -eq (Get-CoberturaPath -Report $script:report) -and "$($Configuration.CodeCoverage.Path.Value)" -eq $script:source
-        }
-        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq $folder }
-        Should -Invoke Write-SonarGenericCoverage -Times 1 -Exactly -ParameterFilter { $Report -eq $script:report }
+        $script:configurations | ForEach-Object {
+            $_.CodeCoverage.Enabled.Value -and -not $_.CodeCoverage.UseBreakpoints.Value -and $_.CodeCoverage.OutputFormat.Value -eq $script:pesterCoverageFormat -and
+            $_.CodeCoverage.OutputPath.Value -eq (Get-CoberturaPath -Report $script:report) -and "$($_.CodeCoverage.Path.Value)" -eq $script:source
+        } | Should -Be $true
+        $script:made | Should -Be $folder
+        $script:converted | Should -Be $script:report
     }
     It 'must-run: one Invoke-Pester call runs every suite of the step' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
         $script:suites = @((Get-Folder), (Get-Folder))
         $null = Invoke-GatePesterSuite -Suites $script:suites -Label $script:label
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { "$($Configuration.Run.Path.Value)" -eq "$script:suites" }
+        $script:configurations | ForEach-Object { "$($_.Run.Path.Value)" } | Should -Be "$script:suites"
     }
     It 'control: a probe of one test measures no coverage and never runs in parallel' {
-        Mock Invoke-Pester { ConvertTo-OneTestResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-OneTestResult }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only -CoveragePaths @(Get-Folder) -CoverageReport (Get-Folder) -Throttle (Get-GeneratedNumber)
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { -not $Configuration.CodeCoverage.Enabled.Value -and -not $Configuration.Run.Parallel.Value }
-        Should -Invoke New-GateDirectory -Times 0
+        $script:configurations | ForEach-Object { -not $_.CodeCoverage.Enabled.Value -and -not $_.Run.Parallel.Value } | Should -Be $true
+        Should -Not -Invoke New-GateDirectory
     }
     It 'control: a run given no sources measures no coverage' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { -not $Configuration.CodeCoverage.Enabled.Value }
+        $script:configurations | ForEach-Object { -not $_.CodeCoverage.Enabled.Value } | Should -Be $true
     }
     It 'must-block: no suite at all fails rather than passing on nothing' {
         Mock Invoke-Pester { ConvertTo-PesterResult }
         $result = Invoke-GatePesterSuite -Suites @() -Label $script:label
-        $result.ExitCode | Should -Be 1
-        $result.Lines[-1] | Should -Be ($script:pesterNoSuiteLine -f $script:label)
-        Should -Invoke Invoke-Pester -Times 0
+        $result.ExitCode | Should -Be $script:commandFailed
+        Get-LastWord $result.Lines | Should -Be ($script:pesterNoSuiteLine -f $script:label)
+        Should -Not -Invoke Invoke-Pester
     }
     It 'must-spread: a full run runs its files in parallel, at most the throttle it is given at once' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
         $script:throttle = Get-GeneratedNumber
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Throttle $script:throttle
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { $Configuration.Run.Parallel.Value -and $Configuration.Run.ParallelThrottleLimit.Value -eq $script:throttle }
+        $script:configurations | ForEach-Object { $_.Run.Parallel.Value -and $_.Run.ParallelThrottleLimit.Value -eq $script:throttle } | Should -Be $true
     }
     It 'must-hold: a step told to stay sequential runs every file in this session, whatever its throttle' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Throttle (Get-GeneratedNumber) -Sequential
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { -not $Configuration.Run.Parallel.Value }
+        $script:configurations | ForEach-Object { -not $_.Run.Parallel.Value } | Should -Be $true
     }
     It 'must-root: the run reads coverage paths against the repo it is given' {
-        Mock Invoke-Pester { ConvertTo-PesterResult }
+        Mock Invoke-Pester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
         $script:root = Get-Folder
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -RepoRoot $script:root
-        Should -Invoke Invoke-Pester -Times 1 -Exactly -ParameterFilter { $Configuration.Run.RepoRoot.Value -eq $script:root }
+        $script:configurations | ForEach-Object { $_.Run.RepoRoot.Value } | Should -Be $script:root
     }
 }
 
@@ -217,11 +237,15 @@ Describe 'Get-GatePesterReportLine' {
         Get-GatePesterReportLine -Result (ConvertTo-PesterResult -Containers @($suite)) | Should -Be ($script:pesterTimeLine -f $suite.Duration.TotalSeconds, $name, $discovery, $user, $framework)
     }
     It 'must-rank: the slowest tests only, slowest first' {
-        $tests = @(1..($script:pesterSlowCount + 1) | ForEach-Object { ConvertTo-TimedTest (Get-Word) $_ })
-        $lines = @(Get-GatePesterReportLine -Result (ConvertTo-PesterResult -Tests $tests))
-        $lines.Count | Should -Be $script:pesterSlowCount
-        $lines[0] | Should -Be ($script:pesterSlowLine -f $tests[-1].Duration.TotalSeconds, $tests[-1].ExpandedPath)
-        $lines | Should -Not -Contain ($script:pesterSlowLine -f $tests[0].Duration.TotalSeconds, $tests[0].ExpandedPath)
+        $base = Get-GeneratedNumber
+        $fastest = ConvertTo-TimedTest (Get-Word) $base
+        $slow = @([Linq.Enumerable]::Range($base + $base, $script:pesterSlowCount) | ForEach-Object { ConvertTo-TimedTest (Get-Word) $_ })
+        $lines = @(Get-GatePesterReportLine -Result (ConvertTo-PesterResult -Tests (@($fastest) + $slow)))
+        $lines | Should -HaveCount $script:pesterSlowCount
+        $slowest = Get-LastWord $slow
+        $first, $null = $lines
+        $first | Should -Be ($script:pesterSlowLine -f $slowest.Duration.TotalSeconds, $slowest.ExpandedPath)
+        $lines | Should -Not -Contain ($script:pesterSlowLine -f $fastest.Duration.TotalSeconds, $fastest.ExpandedPath)
     }
     It 'must-block: a test that never ran is no SLOW row' {
         $ran = ConvertTo-TimedTest (Get-Word) (Get-GeneratedNumber)
@@ -252,33 +276,49 @@ Describe 'Get-GatePesterSplitLine' {
     }
 }
 
-Describe 'Test-PesterDataTable' {
+Describe 'Get-PesterDefinitionLine' {
     BeforeEach {
+        $script:title = Get-Word
         $script:column = Get-Name
     }
-    It 'must-find: an It that takes its rows through ForEach' {
-        $text = @"
-$($script:pesterItCommand) '$(Get-Word) <$($script:column)>' -$($script:pesterTableParameters[0]) @(@{ $($script:column) = '$(Get-Word)' }) { }
-"@
-        Test-PesterDataTable -Text $text | Should -BeTrue
+    It 'must-find: the start line of the body of the It titled exactly so, never another It' {
+        $through = @((Get-PrecedingLine), "$($script:pesterItCommand) '$($script:title)' {")
+        $text = (@($through) + @('}', "$($script:pesterItCommand) '$(Get-Word)' {", '}')) -join [Environment]::NewLine
+        Get-PesterDefinitionLine -Text $text -Title $script:title | Should -Be $through.Count
     }
-    It 'must-find: an It that takes its rows through TestCases' {
+    It 'control: the same title later in the file is never found ahead of the first' {
         $text = @"
-$($script:pesterItCommand) '$(Get-Word) <$($script:column)>' -$($script:pesterTableParameters[-1]) @(@{ $($script:column) = '$(Get-Word)' }) { }
+$($script:pesterItCommand) '$(Get-Word)' {
+}
 "@
-        Test-PesterDataTable -Text $text | Should -BeTrue
+        Get-PesterDefinitionLine -Text $text -Title $script:title | Should -BeNullOrEmpty
     }
-    It 'control: an It written as its own row is no table' {
-        $text = @"
-$($script:pesterItCommand) '$(Get-Word)' { }
-"@
-        Test-PesterDataTable -Text $text | Should -BeFalse
+    It 'must-find: an It whose title is given through its Name parameter' {
+        $through = @((Get-PrecedingLine), "$($script:pesterItCommand) -$($script:pesterNameParameter) '$($script:title)' {")
+        $text = (@($through) + @('}')) -join [Environment]::NewLine
+        Get-PesterDefinitionLine -Text $text -Title $script:title | Should -Be $through.Count
     }
-    It 'control: a table quoted inside a string is text, never a table' {
-        $text = @"
-`$$(Get-Word) = "$($script:pesterItCommand) '$(Get-Word) <$($script:column)>' -$(Get-Random -InputObject $script:pesterTableParameters) @(@{ $($script:column) = '$(Get-Word)' }) { }"
+    It 'must-find: a data-driven It named by its title as written, template included' {
+        $written = "$($script:title) <$($script:column)>"
+        $definition = @"
+$($script:pesterItCommand) '$written' -ForEach @(@{ $($script:column) = '$(Get-Word)' }) {
 "@
-        Test-PesterDataTable -Text $text | Should -BeFalse
+        $through = @((Get-PrecedingLine), $definition)
+        $text = (@($through) + @('}')) -join [Environment]::NewLine
+        Get-PesterDefinitionLine -Text $text -Title $written | Should -Be $through.Count
+    }
+    It 'control: an It whose title only starts with the name is another test' {
+        $text = @"
+$($script:pesterItCommand) '$($script:title) $(Get-Word)' {
+}
+"@
+        Get-PesterDefinitionLine -Text $text -Title $script:title | Should -BeNullOrEmpty
+    }
+    It 'control: a title quoted inside a string is text, never a definition' {
+        $text = @"
+`$$(Get-Word) = "$($script:pesterItCommand) '$($script:title)' { }"
+"@
+        Get-PesterDefinitionLine -Text $text -Title $script:title | Should -BeNullOrEmpty
     }
 }
 
@@ -289,30 +329,20 @@ Describe 'Show-GatePesterResult' {
     }
     It 'must-print: every line of the result in order' {
         $lines = @((Get-Word), (Get-Word))
-        Show-GatePesterResult -Result ([pscustomobject]@{ ExitCode = 1; Lines = $lines })
+        Show-GatePesterResult -Result ([pscustomobject]@{ ExitCode = $script:commandFailed; Lines = $lines })
         @($script:printed) | Should -Be $lines
     }
     It 'control: a result holding no line prints nothing' {
-        Show-GatePesterResult -Result ([pscustomobject]@{ ExitCode = 1; Lines = @() })
-        $script:printed.Count | Should -Be 0
+        Show-GatePesterResult -Result ([pscustomobject]@{ ExitCode = $script:commandFailed; Lines = @() })
+        $script:printed | Should -BeNullOrEmpty
     }
 }
 
-Describe 'Test-SuiteNamesTest' {
-    BeforeEach {
-        $script:first, $script:second = (Get-Word), (Get-Word)
-        $script:suite = Get-Folder
-        $script:files = @{ $script:suite = @"
-$($script:pesterItCommand) '$($script:first)''$($script:second)' { }
-"@ }
-    }
-    It 'must-pass: a name holding an apostrophe finds the suite that writes it doubled in a single-quoted It' {
-        Test-SuiteNamesTest -Suite $script:suite -Name "$($script:first)'$($script:second)" | Should -BeTrue
-    }
-    It 'control: a name the suite does not hold finds nothing' {
-        Test-SuiteNamesTest -Suite $script:suite -Name "$(Get-Word)'$($script:second)" | Should -BeFalse
-    }
-    It 'control: a suite that does not exist holds nothing' {
-        Test-SuiteNamesTest -Suite (Get-Folder) -Name "$($script:first)'$($script:second)" | Should -BeFalse
+Describe 'Get-PesterItTitle' {
+    It 'must-read: a title holding an apostrophe, written doubled in a single-quoted It, as the apostrophe' {
+        $first, $second = (Get-Word), (Get-Word)
+        $through = @((Get-PrecedingLine), "$($script:pesterItCommand) '$first''$second' {")
+        $text = (@($through) + @('}')) -join [Environment]::NewLine
+        Get-PesterDefinitionLine -Text $text -Title "$first'$second" | Should -Be $through.Count
     }
 }

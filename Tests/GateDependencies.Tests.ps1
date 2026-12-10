@@ -16,34 +16,35 @@ Describe 'Install-GateDependency' {
         Mock Get-Module { [pscustomobject]@{ Name = $script:module; Version = $script:version } }
         Mock Install-Module { }
         $result = @($script:pin | Install-GateDependency)
-        $result[0].State | Should -Be $script:dependencyPresent
-        Should -Invoke Install-Module -Times 0
+        $result.State | Should -Be @($script:dependencyPresent)
+        Should -Not -Invoke Install-Module
     }
     It 'installs a module present only at another version, for the current user at the pinned version' {
-        Mock Get-Module { [pscustomobject]@{ Name = $script:module; Version = [version]::new($script:version.Major + 1, $script:version.Minor) } }
-        Mock Install-Module { }
+        Mock Get-Module { [pscustomobject]@{ Name = $script:module; Version = [version]::new($script:version.Major + (Get-GeneratedNumber), $script:version.Minor) } }
+        $script:installs = [Collections.Generic.List[string]]::new()
+        Mock Install-Module { $script:installs.Add("$Name $RequiredVersion $Scope $Repository") }
         $result = @($script:pin | Install-GateDependency)
-        $result[0].State | Should -Be $script:dependencyInstalled
-        Should -Invoke Install-Module -Times 1 -ParameterFilter {
-            $Name -eq $script:module -and $RequiredVersion -eq [string]$script:version -and $Scope -eq $script:dependencyScope -and $Repository -eq $script:dependencyRepository }
+        $result.State | Should -Be @($script:dependencyInstalled)
+        $script:installs | Should -Be "$($script:module) $($script:version) $($script:dependencyScope) $($script:dependencyRepository)"
     }
     It 'reports a failed install with its reason and does not throw' {
         $script:reason = Get-LowercaseToken
         Mock Get-Module { }
         Mock Install-Module { throw $script:reason }
         $result = @($script:pin | Install-GateDependency)
-        $result[0].State | Should -Be $script:dependencyFailed
-        $result[0].Detail | Should -Be $script:reason
+        $result.State | Should -Be @($script:dependencyFailed)
+        $result.Detail | Should -Be @($script:reason)
     }
     It 'reads the module pins from the dependencies file it is given' {
         $name = Get-LowercaseToken
         $path = Get-LowercaseToken
         $version = [string](Get-GeneratedVersion)
         $json = @{ powershellModules = @(@{ name = $name; version = $version }) } | ConvertTo-Json
-        Mock Read-GateFileText { $json }
+        $script:reads = [Collections.Generic.List[string]]::new()
+        Mock Read-GateFileText { $script:reads.Add($Path); $json }
         $pins = @(Get-GateDependency -Path $path)
         $pins.name | Should -Be @($name)
-        $pins[0].version | Should -Be $version
-        Should -Invoke Read-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $path }
+        $pins.version | Should -Be @($version)
+        $script:reads | Should -Be $path
     }
 }

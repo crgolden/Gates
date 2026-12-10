@@ -4,7 +4,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateWebIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Get-FreeLoopbackPort {
-        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, [Net.IPEndPoint]::MinPort)
         $probe.Start()
         $port = $probe.LocalEndpoint.Port
         $probe.Stop()
@@ -29,8 +29,7 @@ Describe 'Read-GateWebText' {
             $context = ($using:listener).GetContext()
             $echo = "$($using:body)|$($context.Request.Url.PathAndQuery)|$($context.Request.Headers[$using:header])"
             $bytes = [Text.Encoding]::UTF8.GetBytes($echo)
-            $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
-            $context.Response.Close()
+            $context.Response.Close($bytes, $true)
         }
     }
     AfterEach {

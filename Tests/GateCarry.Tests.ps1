@@ -1,5 +1,13 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
@@ -62,7 +70,7 @@ Describe 'Get-RecordedModuleList' {
     It 'returns an empty list for a step that called none' {
         $modules = Get-RecordedModuleList -verdict @{ modules = @() }
         $null -eq $modules | Should -BeFalse
-        @($modules).Count | Should -Be 0
+        @($modules) | Should -BeNullOrEmpty
     }
     It 'returns null for a verdict saved before steps recorded them' {
         Get-RecordedModuleList -verdict @{ verdict = $script:gatePassVerdict } | Should -BeNullOrEmpty
@@ -226,7 +234,7 @@ Describe 'Carrying on the real step fingerprint' {
         }
         It 'must-spare: a drift outside a step''s inputs names no step' {
             $script:manifestNow[$script:other] = Get-Word
-            @((Get-GateDrift).Steps).Count | Should -Be 0
+            @((Get-GateDrift).Steps) | Should -BeNullOrEmpty
         }
         It 'must-revoke: a drift inside a step''s inputs names that step' {
             $script:manifestNow[$script:source] = Get-Word
@@ -235,7 +243,7 @@ Describe 'Carrying on the real step fingerprint' {
         It 'control: a verdict that was not on the tree the gate started from is not named' {
             $script:gateVerdicts[$script:carryStep].fingerprint = Get-Word
             $script:manifestNow[$script:source] = Get-Word
-            @((Get-GateDrift).Steps).Count | Should -Be 0
+            @((Get-GateDrift).Steps) | Should -BeNullOrEmpty
         }
         It 'control: a gate that keeps no verdicts file reads no drift' {
             $script:gateVerdictsFile = $null
@@ -264,14 +272,14 @@ Describe 'Get-GateManifest' {
         @($manifest.Keys) | Should -Be @($upper, $lower)
         $manifest[$lower] | Should -BeExactly (Join-Path $script:repo $lower)
     }
-    It 'must-skip: markdown, the workflow folder and the gate''s own leftovers are no input' {
+    It 'must-skip: markdown, the workflow folder and the gate''s own leftovers are no input (<_>)' -ForEach @($script:gateLeftoverFolders) {
         $kept = Get-ListedFile
         $script:listed = @(
             $kept
             "$(Get-Word)/$(Get-Word)$($script:gateMarkdownExtension.ToUpperInvariant())"
             "$($script:gateWorkflowFolder)$(Get-Word).$(Get-Word)"
-            "$(Get-Random -InputObject $script:gateLeftoverFolders)/$(Get-Word).$(Get-Word)"
-            "$(Get-Word)/$(Get-Random -InputObject $script:gateLeftoverFolders)/$(Get-Word).$(Get-Word)"
+            "$($_)/$(Get-Word).$(Get-Word)"
+            "$(Get-Word)/$($_)/$(Get-Word).$(Get-Word)"
         )
         @((Get-GateManifest $script:repo).Keys) | Should -Be @($kept)
     }
@@ -291,10 +299,10 @@ Describe 'Format-CarryDecision' {
     }
     It 'must-name: an owed decision lists its changed inputs after its reason, the rest counted' {
         $reason = Get-Word
-        $extra = Get-GeneratedNumber
-        $changed = @(1..($script:gateCarryChangedInputsShown + $extra) | ForEach-Object { Get-Word })
-        $shown = $changed | Select-Object -First $script:gateCarryChangedInputsShown
-        $expected = $script:gateReasonInputsFormat -f $reason, ($shown -join $script:gateChangedInputsJoin), ($script:gateMoreInputsFormat -f $extra)
+        $shown = @([string[]]::new($script:gateCarryChangedInputsShown) | ForEach-Object { Get-Word })
+        $hidden = @([string[]]::new((Get-GeneratedCount)) | ForEach-Object { Get-Word })
+        $changed = $shown + $hidden
+        $expected = $script:gateReasonInputsFormat -f $reason, ($shown -join $script:gateChangedInputsJoin), ($script:gateMoreInputsFormat -f $hidden.Count)
         Format-CarryDecision @{ decision = $script:gateOwedDecision; reason = $reason; changedInputs = $changed } | Should -BeExactly $expected
     }
     It 'control: an owed decision with no changed input is its reason alone' {
@@ -346,7 +354,8 @@ Describe 'Save-StepVerdict and Revoke-StepVerdict' {
         function Write-GateStateFile([string]$path, [string]$json) { }
     }
     BeforeEach {
-        Mock Write-GateStateFile { }
+        $script:writes = [Collections.Generic.List[string]]::new()
+        Mock Write-GateStateFile { $script:writes.Add($path) }
         Mock Publish-GateLine { }
         Mock Get-StepFingerprint { $script:now }
         $script:gateVerdicts = @{}
@@ -357,23 +366,23 @@ Describe 'Save-StepVerdict and Revoke-StepVerdict' {
         $script:gateVerdictsFile = Join-Path $TestDrive (Get-Word)
         Save-StepVerdict -Name $script:step -verdict $script:gatePassVerdict
         $script:gateVerdicts[$script:step].fingerprint | Should -BeExactly $script:now
-        Should -Invoke Write-GateStateFile -Times 1 -Exactly
+        $script:writes | Should -Be $script:gateVerdictsFile
     }
     It 'control: with no verdicts file nothing is kept or written' {
         $script:gateVerdictsFile = $null
         Save-StepVerdict -Name $script:step -verdict $script:gatePassVerdict
-        $script:gateVerdicts.Count | Should -Be 0
-        Should -Invoke Write-GateStateFile -Times 0 -Exactly
+        $script:gateVerdicts | Should -BeNullOrEmpty
+        Should -Not -Invoke Write-GateStateFile
     }
     It 'must-revoke: every named verdict is removed, written once and counted' {
         $script:gateVerdictsFile = Join-Path $TestDrive (Get-Word)
-        $revoked = @(1..(Get-GeneratedNumber) | ForEach-Object { Get-Name })
+        $revoked = @([string[]]::new((Get-GeneratedCount)) | ForEach-Object { Get-Name })
         $kept = Get-Name
         $script:gateVerdicts = @{ $kept = @{ verdict = $script:gatePassVerdict } }
         $revoked | ForEach-Object { $script:gateVerdicts[$_] = @{ verdict = $script:gatePassVerdict } }
         $revoked | Revoke-StepVerdict
         @($script:gateVerdicts.Keys) | Should -Be @($kept)
-        Should -Invoke Write-GateStateFile -Times 1 -Exactly
+        $script:writes | Should -Be $script:gateVerdictsFile
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateRevokedFormat -f $revoked.Count) }
     }
 }

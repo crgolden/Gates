@@ -31,9 +31,9 @@ Describe 'ConvertTo-CoverageLineMap' {
     It 'must-cover: a line one class of a file misses and another covers is covered' {
         $name = Get-LowercaseToken
         $missed = Get-GeneratedNumber
-        $hit = $missed + 1
+        $hit = $missed + (Get-GeneratedNumber)
         $report = ConvertTo-Cobertura -Source $script:root -Classes @(
-            (ConvertTo-CoberturaClass -File $name -Hits @{ $missed = 0; $hit = 1 }),
+            (ConvertTo-CoberturaClass -File $name -Hits @{ $missed = $script:coberturaNoHits; $hit = Get-GeneratedNumber }),
             (ConvertTo-CoberturaClass -File $name -Hits @{ $missed = Get-GeneratedNumber }))
         $map = ConvertTo-CoverageLineMap -Cobertura $report -RepoRoot $script:root
         @($map[$name][$missed], $map[$name][$hit]) | Should -Be @($true, $true)
@@ -41,12 +41,12 @@ Describe 'ConvertTo-CoverageLineMap' {
     It 'control: a line no class covers stays uncovered' {
         $name = Get-LowercaseToken
         $line = Get-GeneratedNumber
-        $class = ConvertTo-CoberturaClass -File $name -Hits @{ $line = 0 }
+        $class = ConvertTo-CoberturaClass -File $name -Hits @{ $line = $script:coberturaNoHits }
         (ConvertTo-CoverageLineMap -Cobertura (ConvertTo-Cobertura -Source $script:root -Classes @($class, $class)) -RepoRoot $script:root)[$name][$line] | Should -BeFalse
     }
     It 'names a file by its path relative to the repo, with forward slashes' {
         $folder, $subfolder, $name = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
-        $report = ConvertTo-Cobertura -Source (Join-Path $script:root $folder) -Classes @(ConvertTo-CoberturaClass -File (Join-Path $subfolder $name) -Hits @{ (Get-GeneratedNumber) = 1 })
+        $report = ConvertTo-Cobertura -Source (Join-Path $script:root $folder) -Classes @(ConvertTo-CoberturaClass -File (Join-Path $subfolder $name) -Hits @{ (Get-GeneratedNumber) = Get-GeneratedNumber })
         @((ConvertTo-CoverageLineMap -Cobertura $report -RepoRoot $script:root).Keys) | Should -Be @(($folder, $subfolder, $name) -join '/')
     }
 }
@@ -55,7 +55,7 @@ Describe 'Format-SonarGenericCoverage' {
     It 'writes each file and line in Sonar generic coverage form' {
         $name = Get-LowercaseToken
         $covered = Get-GeneratedNumber
-        $missed = $covered + 1
+        $missed = $covered + (Get-GeneratedNumber)
         $text = Format-SonarGenericCoverage -Files ([ordered]@{ $name = [ordered]@{ $covered = $true; $missed = $false } })
         $text -split [Environment]::NewLine | Should -Be @(
             $script:sonarCoverageOpen,
@@ -72,17 +72,20 @@ Describe 'Write-SonarGenericCoverage' {
         $script:report = Join-Path $script:root (Get-LowercaseToken)
         $script:name = Get-LowercaseToken
         $script:line = Get-GeneratedNumber
-        Mock Read-GateFileText { ConvertTo-Cobertura -Source $script:root -Classes @(ConvertTo-CoberturaClass -File $script:name -Hits @{ $script:line = 1 }) } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }
-        Mock Write-GateFileText { }
+        Mock Read-GateFileText { ConvertTo-Cobertura -Source $script:root -Classes @(ConvertTo-CoberturaClass -File $script:name -Hits @{ $script:line = Get-GeneratedNumber }) } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }
+        $script:written = [Collections.Generic.List[string]]::new()
+        $script:texts = [Collections.Generic.List[string]]::new()
+        Mock Write-GateFileText { $script:written.Add($Path); $script:texts.Add($Text) }
     }
     It 'must-convert: the step''s own Cobertura file becomes its generic report' {
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }
         Write-SonarGenericCoverage -Report $script:report -RepoRoot $script:root | Should -BeTrue
-        Should -Invoke Write-GateFileText -Times 1 -Exactly -ParameterFilter { $Path -eq $script:report -and $Text -like "*$($script:sonarLineToCover -f $script:line, $script:sonarCovered)*" }
+        $script:written | Should -Be $script:report
+        $script:texts -split [Environment]::NewLine | Where-Object { $_ -eq ($script:sonarLineToCover -f $script:line, $script:sonarCovered) } | Should -Be ($script:sonarLineToCover -f $script:line, $script:sonarCovered)
     }
     It 'control: a step whose Cobertura file was never written writes no report' {
         Mock Test-GateFile { $false }
         Write-SonarGenericCoverage -Report $script:report -RepoRoot $script:root | Should -BeFalse
-        Should -Invoke Write-GateFileText -Times 0 -Exactly
+        Should -Not -Invoke Write-GateFileText
     }
 }

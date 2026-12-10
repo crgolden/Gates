@@ -153,32 +153,37 @@ Describe 'Stop-SupersededGate' {
         $script:gateLandingFile = Get-Folder
         $script:gateRecordFile = Get-Folder
         $script:landedHead = Get-Head
-        $script:why = $script:gateSupersededWhy -f $script:gateRepoName, $script:landedHead.Substring(0, $script:gateShortHeadLength)
-        Mock Add-GateRunRow { }
+        $script:why = $script:gateSupersededWhy -f $script:gateRepoName, $script:landedHead.Remove($script:gateShortHeadLength)
+        $script:rows = [Collections.Generic.List[string]]::new()
+        $script:published = [Collections.Generic.List[string]]::new()
+        $script:saved = [Collections.Generic.List[string]]::new()
+        $script:released = [Collections.Generic.List[string]]::new()
+        $script:exits = [Collections.Generic.List[object]]::new()
+        Mock Add-GateRunRow { $script:rows.Add("$name $verdict $detail") }
         Mock Publish-GateRow { }
-        Mock Publish-GateLine { }
-        Mock Save-GateRun { }
-        Mock Exit-GateSlot { }
-        Mock Exit-GateRun { }
+        Mock Publish-GateLine { $script:published.Add($Text) }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
+        Mock Exit-GateSlot { $script:released.Add($Slot) }
+        Mock Exit-GateRun { $script:exits.Add($Code) }
     }
     It 'must-release: each unreported step NOT REACHED with why, SUPERSEDED saved, the slot freed and exit 1' {
         Stop-SupersededGate @{ head = $script:landedHead }
-        Should -Invoke Add-GateRunRow -Times 0 -Exactly -ParameterFilter { $name -eq $script:first }
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $name -eq $script:second -and $verdict -eq $script:gateNotReachedVerdict -and $detail -eq $script:why }
-        Should -Invoke Add-GateRunRow -Times 1 -Exactly -ParameterFilter { $name -eq $script:third -and $verdict -eq $script:gateNotReachedVerdict -and $detail -eq $script:why }
-        Should -Invoke Save-GateRun -Times 1 -Exactly -ParameterFilter { $verdict -eq $script:gateSupersededVerdict }
-        Should -Invoke Exit-GateSlot -Times 1 -Exactly -ParameterFilter { $Slot -eq $script:slot }
-        Should -Invoke Exit-GateRun -Times 1 -Exactly -ParameterFilter { $Code -eq 1 }
+        Should -Not -Invoke Add-GateRunRow -ParameterFilter { $name -eq $script:first }
+        $script:rows | Should -Be @("$($script:second) $($script:gateNotReachedVerdict) $($script:why)", "$($script:third) $($script:gateNotReachedVerdict) $($script:why)")
+        $script:saved | Should -Be $script:gateSupersededVerdict
+        $script:released | Should -Be $script:slot
+        $script:exits | Should -Be $script:commandFailed
         $script:gateSlot | Should -BeNullOrEmpty
     }
     It 'must-say: the SUPERSEDED line names why' {
         Stop-SupersededGate @{ head = $script:landedHead }
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq ($script:gateSupersededLine -f $script:gateLabel, $script:gateSupersededVerdict, $script:why) }
+        $line = $script:gateSupersededLine -f $script:gateLabel, $script:gateSupersededVerdict, $script:why
+        $script:published | Where-Object { $_ -eq $line } | Should -Be $line
     }
     It 'must-keep: a superseded gate whose record is the landing saves nothing over it' {
         $script:gateRecordFile = $script:gateLandingFile
         Stop-SupersededGate @{ head = $script:landedHead }
-        Should -Invoke Save-GateRun -Times 0
+        Should -Not -Invoke Save-GateRun
     }
 }
 
@@ -206,7 +211,7 @@ Describe 'ConvertTo-GateLandingRecord' {
     It 'round-trips: a written landing is the record a gate started before it reads as superseding' {
         $json = ConvertTo-GateLandingJson -Record (Get-FixtureRecord)
         $script:gateLandingFile = Get-Folder
-        $script:gateStartedAtMs = $script:landedAt.ToUnixTimeMilliseconds() - 1
+        $script:gateStartedAtMs = $script:landedAt.ToUnixTimeMilliseconds() - (Get-GeneratedNumber)
         Mock Test-LandingHoldsCheckout { $true }
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:gateLandingFile }
         Mock Read-GateSharedText { $json } -ParameterFilter { $Path -eq $script:gateLandingFile }
@@ -224,7 +229,7 @@ Describe 'ConvertTo-GateLandingRecord' {
         $read.completedAt | Should -Be $read.landedAt
         $read.gatedGreen.repoPath | Should -Be $script:proof.repoPath
         , $read.steps | Should -BeOfType ([object[]])
-        @($read.steps).Count | Should -Be 0
+        @($read.steps) | Should -BeNullOrEmpty
     }
     It 'must-keep: only the replaced record''s verdict, times, session and process' {
         $replaced = @{ verdict = Get-Name; startedAt = Get-Word; completedAt = Get-Word; session = Get-Word; pid = Get-GeneratedNumber; steps = @(Get-Word) }
@@ -255,7 +260,7 @@ Describe 'ConvertTo-GateLandingRecord' {
 Describe 'Format-GateLandingLine' {
     BeforeEach {
         Initialize-LandingFixture
-        $script:shortHead = $script:head.Substring(0, $script:gateShortHeadLength)
+        $script:shortHead = $script:head.Remove($script:gateShortHeadLength)
     }
     It 'must-say: LANDED, the short head, the checkout whose green gate proves it and what it replaced' {
         $replaced = Get-Name
@@ -392,11 +397,12 @@ Describe 'Invoke-GateLanding' {
         Mock Get-GateUncommittedList { , @() }
         Mock Read-GateRecordAt { $null }
         Mock Get-GateOwner { $script:owner }
-        Mock Write-GateLandingRecord { }
+        $script:landings = [Collections.Generic.List[string]]::new()
+        Mock Write-GateLandingRecord { $script:landings.Add($Path) }
     }
     It 'must-write: the landing over the main checkout''s own record, named for the manifest''s repo and this machine' {
         $null = Invoke-GateLanding -RepoPath $script:checkout -Now $script:landedAt
-        Should -Invoke Write-GateLandingRecord -Times 1 -Exactly -ParameterFilter { $Path -eq (Join-Path $script:records ($script:gateRecordLeaf -f $script:repo, $script:machine)) }
+        $script:landings | Should -Be (Join-Path $script:records ($script:gateRecordLeaf -f $script:repo, $script:machine))
         Should -Invoke Get-GateRecordsDirectory -ParameterFilter { $Checkout -eq $script:checkout }
     }
     It 'must-record: the head, the proof and the owner it was handed' {
@@ -413,7 +419,7 @@ Describe 'Invoke-GateLanding' {
     It 'must-refuse: writes nothing for a checkout not at origin''s head' {
         $script:originHead = Get-Head
         (Invoke-GateLanding -RepoPath $script:checkout -Now $script:landedAt).Refusal | Should -Be ($script:gateLandingNotAtOrigin -f $script:checkout)
-        Should -Invoke Write-GateLandingRecord -Times 0
+        Should -Not -Invoke Write-GateLandingRecord
     }
 }
 
@@ -421,12 +427,14 @@ Describe 'Write-GateLandingRecord' {
     BeforeEach {
         $script:path = Join-Path (Get-Folder) (Get-Word)
         $script:json = Get-Word
-        Mock New-GateDirectory { }
-        Mock Write-GateStagedFile { }
+        $script:made = [Collections.Generic.List[string]]::new()
+        $script:staged = [Collections.Generic.List[string]]::new()
+        Mock New-GateDirectory { $script:made.Add($Path) }
+        Mock Write-GateStagedFile { $script:staged.Add("$Path $Text") }
     }
     It 'must-write: the record through a staged file, in a folder made for it' {
         Write-GateLandingRecord -Path $script:path -Json $script:json
-        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq (Split-Path -Parent $script:path) }
-        Should -Invoke Write-GateStagedFile -Times 1 -Exactly -ParameterFilter { $Path -eq $script:path -and $Text -eq $script:json }
+        $script:made | Should -Be (Split-Path -Parent $script:path)
+        $script:staged | Should -Be "$($script:path) $($script:json)"
     }
 }

@@ -1,19 +1,27 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CssRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
-    function Get-Css([string]$Css) { @(Get-CssRuleFourteenRow -css $Css -firstLine 1) }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-Css([string]$Css) { @(Get-CssRuleFourteenRow -css $Css -firstLine $script:cssFirstLine) }
     function Get-Word { Get-LowercaseToken }
     function Get-Number { Get-GeneratedNumber }
     function Get-StyleRow([string]$Extension, [string]$Text) { @(Get-StyleFileFinding -Extension $Extension -Text $Text) }
-    function Get-MarkupExtension { Get-Random -InputObject @(Get-MarkupScanExtension | Where-Object { $_ -ne $script:cssExtension }) }
+    function Get-MarkupExtension { Get-First @(Get-MarkupScanExtension | Where-Object { $_ -ne $script:cssExtension }) }
     function Get-Property { "$($script:customPropertyMark)$(Get-Word)" }
     function Get-Declaration { "$(Get-Word): $(Get-Word);" }
     function Get-LineNumber([string]$Text, [string]$Line) {
-        [array]::IndexOf([string[]]@($Text -split "`r?`n"), $Line) + 1
+        $through = foreach ($each in @($Text -split "`r?`n")) {
+            $each
+            if ($each -ceq $Line) { break }
+        }
+        @($through).Count
     }
     function Get-SchemeBlock([string]$Declaration) {
         @"
-$($script:mediaRule) ($($script:colorSchemeFeature): $(Get-Random -InputObject $script:colorSchemes)) {
+$($script:mediaRule) ($($script:colorSchemeFeature): $(Get-First $script:colorSchemes)) {
   $($script:rootSelector) {
     $Declaration
   }
@@ -44,27 +52,27 @@ Describe 'Get-CssRuleFourteenRow: the framework configuration it exempts' {
     It 'control: a top-level @import' {
         Get-Css @"
 @$(Get-Word) '$(Get-Word)';
-"@ | Should -HaveCount 0
+"@ | Should -BeNullOrEmpty
     }
     It 'control: a daisyUI theme plugin token' {
         Get-Css @"
 $($script:pluginRule) "$(Get-Word)/$(Get-Word)" {
   $(Get-Property): $(Get-Number);
 }
-"@ | Should -HaveCount 0
+"@ | Should -BeNullOrEmpty
     }
     It 'control: an @theme token' {
-        Get-Css $script:theme | Should -HaveCount 0
+        Get-Css $script:theme | Should -BeNullOrEmpty
     }
     It 'control: an @font-face descriptor' {
         Get-Css @"
 $($script:fontFaceRule) {
   $(Get-Word): '$(Get-Word) $(Get-Word)';
 }
-"@ | Should -HaveCount 0
+"@ | Should -BeNullOrEmpty
     }
     It 'control: a colour scheme re-binding an @theme name' {
-        Get-Css ($script:theme + (Get-SchemeBlock -Declaration "$($script:canvas): $(Get-Word)($(Get-Number));")) | Should -HaveCount 0
+        Get-Css ($script:theme + (Get-SchemeBlock -Declaration "$($script:canvas): $(Get-Word)($(Get-Number));")) | Should -BeNullOrEmpty
     }
 }
 
@@ -91,22 +99,22 @@ $($script:rootSelector) {
 
 Describe 'Get-CssRuleFourteenRow: @layer base allows type selectors only' {
     It 'control: a type selector' {
-        Get-Css (Get-BaseLayer -Selector (Get-Word) -Declaration "$(Get-Word): $($script:varFunction)$(Get-Property));") | Should -HaveCount 0
+        Get-Css (Get-BaseLayer -Selector (Get-Word) -Declaration "$(Get-Word): $($script:varFunction)$(Get-Property));") | Should -BeNullOrEmpty
     }
     It 'control: a type selector with an attribute and a pseudo-class' {
-        Get-Css (Get-BaseLayer -Selector "$(Get-Word)[$(Get-Word)='$(Get-Word)']:$(Get-Word)") | Should -HaveCount 0
+        Get-Css (Get-BaseLayer -Selector "$(Get-Word)[$(Get-Word)='$(Get-Word)']:$(Get-Word)") | Should -BeNullOrEmpty
     }
     It 'must-fire: a selector naming a class inside :not()' {
         $selector = @"
 $(Get-Word):not(.$(Get-Word))
 "@
-        Get-Css (Get-BaseLayer -Selector $selector) | Should -HaveCount 1
+        (Get-Css (Get-BaseLayer -Selector $selector)).Category | Should -Be @($script:authoredDeclarationCategory)
     }
     It 'must-fire: a universal selector' {
-        Get-Css (Get-BaseLayer -Selector "*::$(Get-Word)") | Should -HaveCount 1
+        (Get-Css (Get-BaseLayer -Selector "*::$(Get-Word)")).Category | Should -Be @($script:authoredDeclarationCategory)
     }
     It 'must-fire: a descendant combinator' {
-        Get-Css (Get-BaseLayer -Selector "$(Get-Word) $(Get-Word)") | Should -HaveCount 1
+        (Get-Css (Get-BaseLayer -Selector "$(Get-Word) $(Get-Word)")).Category | Should -Be @($script:authoredDeclarationCategory)
     }
     It 'must-fire: a class selector' {
         (Get-Css (Get-BaseLayer -Selector ".$(Get-Word)")).Category | Should -Be $script:authoredDeclarationCategory
@@ -144,13 +152,13 @@ $($script:keyframesRule) $(Get-Word) {
 $(Get-Word): '}';
     $(Get-Word): $($script:varFunction)$(Get-Property));
 "@)
-        $rows | Should -HaveCount 0
+        $rows | Should -BeNullOrEmpty
     }
     It 'control: a rule inside a comment' {
         Get-Css @"
 /* $(Get-Word) { $(Get-Declaration) }
    $(Get-Word) */
-"@ | Should -HaveCount 0
+"@ | Should -BeNullOrEmpty
     }
     It 'must-fire: the declaration after a comment, on its own line' {
         $text = @"
@@ -158,9 +166,7 @@ $(Get-Word): '}';
    $(Get-Word) */
 .$(Get-Word) { $(Get-Word): $(Get-Number); }
 "@
-        $rows = Get-Css $text
-        $rows | Should -HaveCount 1
-        $rows[0].Line | Should -Be @($text -split "`r?`n").Count
+        (Get-Css $text).Line | Should -Be @(@($text -split "`r?`n").Count)
     }
     It 'must-fire: a top-level statement outside any block' {
         (Get-Css (Get-Declaration)).Category | Should -Be $script:authoredStatementCategory

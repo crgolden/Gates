@@ -1,3 +1,30 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestDataRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestBodyRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CSharpLineRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\StringTypeRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TypeScriptLineRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TimeoutRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CssRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\FleetLiteralRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\WhereItRunsRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RetiredWordRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\PesterParallelRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\OnePlaceRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LocalRunRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestLanguageRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\PowerShellTestDataRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\EmptyStringRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LoggingRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleDispatch.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
@@ -39,8 +66,14 @@ BeforeAll {
         Get-Entry -Rel (Join-Path $Folder "$(Get-LowercaseToken)$Extension")
     }
 
+    function Get-LastWord([object[]]$Words) {
+        $last = $null
+        foreach ($word in $Words) { $last = $word }
+        $last
+    }
+
     function Get-TestEntry([string]$Extension = $script:pythonModuleExtension) {
-        Get-Entry -Rel (Join-Path $script:pythonTestFolders[-1] "$script:pythonTestPrefix$(Get-LowercaseToken)$Extension")
+        Get-Entry -Rel (Join-Path (Get-LastWord $script:pythonTestFolders) "$script:pythonTestPrefix$(Get-LowercaseToken)$Extension")
     }
 
     function Get-Finding {
@@ -50,6 +83,7 @@ BeforeAll {
     $script:lines = @((Get-LowercaseToken), (Get-LowercaseToken))
     $script:readLines = { $script:lines }
     $script:unreadExtension = ".$(Get-LowercaseToken)"
+    $script:mark = Get-LowercaseToken
 }
 
 Describe 'ConvertTo-RuleFindingRow' {
@@ -70,7 +104,7 @@ Describe 'Get-CatalogFileRow' {
         $script:timeout = [pscustomobject]@{ Category = Get-LowercaseToken; Disposition = Get-LowercaseToken }
         $script:body = [pscustomobject]@{ Line = Get-GeneratedNumber; Area = Get-LowercaseToken; Rule = $script:testLogicRule; Category = Get-LowercaseToken; Disposition = Get-LowercaseToken; Raw = Get-LowercaseToken }
         $script:data = [pscustomobject]@{ Repo = $script:repo; Path = Get-LowercaseToken; Line = Get-GeneratedNumber; Rule = $script:testDataRule }
-        $script:flaggedLine = $script:lines[1]
+        $null, $script:flaggedLine = $script:lines
         Mock Get-TestBodyFinding { }
         Mock Initialize-TestDataFileState { }
         Mock Get-CSharpLineContextTable { [pscustomobject]@{ Continuation = @{}; PrefixBefore = @{} } }
@@ -91,22 +125,22 @@ Describe 'Get-CatalogFileRow' {
 
     It 'must-row: a C# line finding lands on its own line' {
         $row = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:emptyStringRule
-        @($row.Line, $row.Category, $row.Snippet) | Should -Be @(([array]::IndexOf($script:lines, $script:flaggedLine) + 1), $script:csharp.Category, $script:flaggedLine)
+        @($row.Line, $row.Category, $row.Snippet) | Should -Be @($script:lines.Count, $script:csharp.Category, $script:flaggedLine)
     }
     It 'must-ask: a C# file under rule 2 reads its repo string facts' {
-        $script:asked = 0
-        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:stringTypeRule -StringFacts { $script:asked++ }
-        $script:asked | Should -Be 1
+        $script:asked = [Collections.Generic.List[string]]::new()
+        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:stringTypeRule -StringFacts { $script:asked.Add($script:mark) }
+        $script:asked | Should -Be $script:mark
     }
     It 'control: a C# file without rule 2 reads no string facts' {
-        $script:asked = 0
-        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:emptyStringRule -StringFacts { $script:asked++ }
-        $script:asked | Should -Be 0
+        $script:asked = [Collections.Generic.List[string]]::new()
+        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:emptyStringRule -StringFacts { $script:asked.Add($script:mark) }
+        $script:asked | Should -BeNullOrEmpty
     }
     It 'control: a TypeScript file under rule 2 reads no string facts' {
-        $script:asked = 0
-        $null = Get-FileRow -Extension $script:typeScriptExtension -Rules $script:stringTypeRule -StringFacts { $script:asked++ }
-        $script:asked | Should -Be 0
+        $script:asked = [Collections.Generic.List[string]]::new()
+        $null = Get-FileRow -Extension $script:typeScriptExtension -Rules $script:stringTypeRule -StringFacts { $script:asked.Add($script:mark) }
+        $script:asked | Should -BeNullOrEmpty
     }
     It 'must-row: a TypeScript line finding under its own rule' {
         @(Get-FileRow -Extension $script:typeScriptExtension -Rules $script:emptyStringRule).Category | Should -Be @($script:typescript.Category, $script:typescript.Category)
@@ -128,8 +162,11 @@ Describe 'Get-CatalogFileRow' {
         @(Get-FileRow -Extension $script:pythonModuleExtension -Rules $script:emptyStringRule) | Should -BeNullOrEmpty
     }
     It 'control: a blank line is judged by no line rule' {
-        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:emptyStringRule -Lines @($script:lines[0], ' ')
-        Should -Invoke Get-CSharpCatalogLineFinding -Times 1 -Exactly
+        $first, $null = $script:lines
+        $script:judged = [Collections.Generic.List[string]]::new()
+        Mock Get-CSharpCatalogLineFinding { $script:judged.Add($Raw) }
+        $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:emptyStringRule -Lines @($first, ' ')
+        $script:judged | Should -Be $first
     }
     It 'must-pass: a test body finding keeps its own line and area' {
         Mock Get-TestBodyFinding { $script:body }
@@ -141,12 +178,16 @@ Describe 'Get-CatalogFileRow' {
         (Get-FileRow -Extension $script:pythonModuleExtension -Rules $script:testDataRule).Path | Should -Be $script:data.Path
     }
     It 'must-sweep: a file in a test area sweeps its test data' {
+        $script:sweeps = [Collections.Generic.List[bool]]::new()
+        Mock Initialize-TestDataFileState { $script:sweeps.Add([bool]$SweepsTestData) }
         $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:testDataRule -Area $script:scanUnitArea
-        Should -Invoke Initialize-TestDataFileState -ParameterFilter { $SweepsTestData } -Times 1 -Exactly
+        $script:sweeps | Should -Be $true
     }
     It 'control: a production file sweeps no test data' {
+        $script:sweeps = [Collections.Generic.List[bool]]::new()
+        Mock Initialize-TestDataFileState { $script:sweeps.Add([bool]$SweepsTestData) }
         $null = Get-FileRow -Extension $script:csharpSourceExtension -Rules $script:testDataRule
-        Should -Invoke Initialize-TestDataFileState -ParameterFilter { -not $SweepsTestData } -Times 1 -Exactly
+        $script:sweeps | Should -Be $false
     }
 }
 
@@ -156,7 +197,7 @@ Describe 'Get-PythonCatalogRow' {
         $script:data = [pscustomobject]@{ Path = Get-LowercaseToken; Rule = $script:testDataRule }
         Mock Get-TestBodyFinding { $script:body }
         Mock Get-TestDataFileFinding { $script:data }
-        $script:pyRel = Join-Path -Path $script:repo -ChildPath $script:pythonTestFolders[-1] -AdditionalChildPath "$script:pythonTestPrefix$(Get-LowercaseToken)$script:pythonModuleExtension"
+        $script:pyRel = Join-Path -Path $script:repo -ChildPath (Get-LastWord $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$(Get-LowercaseToken)$script:pythonModuleExtension"
     }
 
     It 'must-row: a Python test body finding' {
@@ -167,7 +208,7 @@ Describe 'Get-PythonCatalogRow' {
     }
     It 'control: no rule 11 scan of a Python file without rule 11' {
         $null = Get-PythonCatalogRow -Repo $script:repo -Rel $script:pyRel -Lines $script:lines -Rules $script:testLogicRule
-        Should -Invoke Get-TestDataFileFinding -Times 0 -Exactly
+        Should -Not -Invoke Get-TestDataFileFinding
     }
 }
 
@@ -201,8 +242,10 @@ Describe 'Get-FleetManifestRow' {
     }
 
     It 'must-say: an unnamed manifest is named on the console' {
+        $script:shown = [Collections.Generic.List[string]]::new()
+        Mock Show-GateConsoleLine { $script:shown.Add($Text) }
         $null = Get-FleetManifestRow -Manifest $null -Entries $script:fleetEntries -RepoEntries $script:fleetEntries -ReadLines $script:readLines
-        Should -Invoke Show-GateConsoleLine -ParameterFilter { $Text -eq ($script:fleetManifestUnnamed -f $script:fleetManifestVariable) } -Times 1 -Exactly
+        $script:shown | Should -Be ($script:fleetManifestUnnamed -f $script:fleetManifestVariable)
     }
     It 'control: an unnamed manifest judges no file' {
         Get-FleetManifestRow -Manifest $null -Entries $script:fleetEntries -RepoEntries $script:fleetEntries -ReadLines $script:readLines | Should -BeNullOrEmpty
@@ -216,8 +259,10 @@ Describe 'Get-FleetManifestRow' {
     It 'must-hand: a named manifest''s terms to the rule' {
         Mock Test-GateFile { $true }
         Mock Read-GateFileText { ConvertTo-Json @{ (Get-LowercaseToken) = (Get-LowercaseToken) } }
+        $script:handedTerms = [Collections.Generic.List[object]]::new()
+        Mock Get-FleetLiteralRow { $script:handedTerms.Add($Terms) }
         $null = Get-FleetManifestRow -Manifest (Get-LowercaseToken) -Entries { } -RepoEntries { } -ReadLines $script:readLines
-        Should -Invoke Get-FleetLiteralRow -ParameterFilter { $Terms -eq $script:terms } -Times 1 -Exactly
+        $script:handedTerms | Should -Be $script:terms
     }
 }
 
@@ -241,8 +286,10 @@ Describe 'Get-FleetLiteralRow' {
         $folder = Get-LowercaseToken
         $entry = Get-ProductionEntry -Folder $folder
         $other = Get-Entry -Rel (Join-Path (Get-LowercaseToken) "$(Get-LowercaseToken)$script:powerShellScriptExtension") -Repo $script:private
+        $script:handed = [Collections.Generic.List[string]]::new()
+        Mock Get-FleetFileFinding { $script:handed.Add("$RepoPaths $RelativeFolder") }
         $null = Get-FleetLiteralRow -Entries @($entry) -RepoEntries @($entry, $other) -Terms $null -ReadLines $script:readLines
-        Should -Invoke Get-FleetFileFinding -ParameterFilter { $RepoPaths -eq $entry.Rel.Substring($script:repo.Length + 1) -and $RelativeFolder -eq $folder } -Times 1 -Exactly
+        $script:handed | Should -Be "$([IO.Path]::GetRelativePath($script:repo, $entry.Rel)) $folder"
     }
 }
 
@@ -258,13 +305,16 @@ Describe 'Get-WhereItRunsRow' {
     }
     It 'control: rule 28 alone asks no climb' {
         $null = Get-WhereItRunsRow -Entries @(Get-ProductionEntry) -Rules $script:machineBranchRule -ReadLines $script:readLines
-        Should -Invoke Get-RepoClimbFinding -Times 0 -Exactly
+        Should -Not -Invoke Get-RepoClimbFinding
     }
     It 'must-hand: the depth of the file under its repo root' {
         $folders = @((Get-LowercaseToken), (Get-LowercaseToken))
-        $rel = Join-Path -Path $folders[0] -ChildPath $folders[1] -AdditionalChildPath "$(Get-LowercaseToken)$script:powerShellScriptExtension"
+        $top, $inner = $folders
+        $rel = Join-Path -Path $top -ChildPath $inner -AdditionalChildPath "$(Get-LowercaseToken)$script:powerShellScriptExtension"
+        $script:depths = [Collections.Generic.List[int]]::new()
+        Mock Get-RepoClimbFinding { $script:depths.Add($Depth) }
         $null = Get-WhereItRunsRow -Entries @(Get-Entry -Rel $rel) -Rules $script:repoClimbRule -ReadLines $script:readLines
-        Should -Invoke Get-RepoClimbFinding -ParameterFilter { $Depth -eq $folders.Count } -Times 1 -Exactly
+        $script:depths | Should -Be $folders.Count
     }
     It 'control: a test file of a production folder' {
         Get-WhereItRunsRow -Entries @(Get-TestEntry) -Rules $script:repoClimbRule, $script:machineBranchRule -ReadLines $script:readLines | Should -BeNullOrEmpty
@@ -287,7 +337,7 @@ Describe 'Get-RetiredWordRow' {
     }
     It 'must-read: the settings file at the repo root' {
         $script:asked = $null
-        $null = Get-RetiredWordRow -Entries @(Get-ProductionEntry) -Exists { $script:asked = $args[0]; $true } -Read { } -ReadLines $script:readLines
+        $null = Get-RetiredWordRow -Entries @(Get-ProductionEntry) -Exists { param($path) $script:asked = $path; $true } -Read { } -ReadLines $script:readLines
         $script:asked | Should -Be (Join-Path -Path $script:root -ChildPath $script:repo -AdditionalChildPath $script:retiredWordSettingsFile)
     }
     It 'control: a repo with no settings file' {
@@ -311,8 +361,10 @@ Describe 'Get-PesterParallelRow' {
         (Get-PesterParallelRow -Entries @(Get-Entry -Rel $script:suiteRel) -Exists { $true } -Read { } -ReadLines $script:readLines).Rule | Should -Be $script:pesterParallelRule
     }
     It 'must-hand: the suite path from the repo root with forward slashes' {
+        $script:suites = [Collections.Generic.List[string]]::new()
+        Mock Get-PesterParallelFinding { $script:suites.Add($Suite) }
         $null = Get-PesterParallelRow -Entries @(Get-Entry -Rel $script:suiteRel) -Exists { $true } -Read { } -ReadLines $script:readLines
-        Should -Invoke Get-PesterParallelFinding -ParameterFilter { $Suite -eq "$script:pesterTestFolder/$script:suiteName" } -Times 1 -Exactly
+        $script:suites | Should -Be "$script:pesterTestFolder/$script:suiteName"
     }
     It 'control: a script that is no Pester suite' {
         Get-PesterParallelRow -Entries @(Get-ProductionEntry) -Exists { $true } -Read { } -ReadLines $script:readLines | Should -BeNullOrEmpty
@@ -344,8 +396,10 @@ Describe 'Get-PowerShellTestDataRow' {
     It 'must-hand: the file''s path to the finding' {
         Mock Test-TestDataArea { $true }
         $entry = Get-ProductionEntry -Extension $script:extension
+        $script:paths = [Collections.Generic.List[string]]::new()
+        Mock Get-PowerShellTestDataFinding { $script:paths.Add($RelPath) }
         $null = Get-PowerShellTestDataRow -Entries @($entry) -ReadLines $script:readLines -Extensions @($script:extension)
-        Should -Invoke Get-PowerShellTestDataFinding -ParameterFilter { $RelPath -eq $entry.Rel } -Times 1 -Exactly -Scope It
+        $script:paths | Should -Be $entry.Rel
     }
 }
 
@@ -353,16 +407,18 @@ Describe 'Get-EmptyStringRow' {
     BeforeAll {
         Mock Get-EmptyStringFileFinding { Get-Finding }
     }
-    It 'must-row: a file of an extension rule 1 reads' {
-        (Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension (Get-Random -InputObject $script:emptyStringFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:emptyStringRule
+    It 'must-row: a file of an extension rule 1 reads (<_>)' -ForEach @($script:emptyStringFileExtensions) {
+        (Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension ($_)) -ReadLines $script:readLines).Rule | Should -Be $script:emptyStringRule
     }
     It 'control: a file of an extension rule 1 does not read' {
         Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension $script:unreadExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
-    It 'must-hand: the file''s own extension to the dispatcher' {
-        $extension = Get-Random -InputObject $script:emptyStringFileExtensions
+    It 'must-hand: the file''s own extension to the dispatcher (<_>)' -ForEach @($script:emptyStringFileExtensions) {
+        $extension = $_
+        $script:extensions = [Collections.Generic.List[string]]::new()
+        Mock Get-EmptyStringFileFinding { $script:extensions.Add($Extension) }
         $null = Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension $extension) -ReadLines $script:readLines
-        Should -Invoke Get-EmptyStringFileFinding -ParameterFilter { $Extension -eq $extension } -Times 1 -Exactly -Scope It
+        $script:extensions | Should -Be $extension
     }
 }
 
@@ -370,24 +426,30 @@ Describe 'Get-LoggingRow' {
     BeforeAll {
         Mock Get-LoggingFinding { Get-Finding }
     }
-    It 'must-row: a file of an extension the logging arm reads' {
-        (Get-LoggingRow -Entries @(Get-ProductionEntry -Extension (Get-Random -InputObject $script:loggingFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:adHocLoggingRule
+    It 'must-row: a file of an extension the logging arm reads (<_>)' -ForEach @($script:loggingFileExtensions) {
+        (Get-LoggingRow -Entries @(Get-ProductionEntry -Extension ($_)) -ReadLines $script:readLines).Rule | Should -Be $script:adHocLoggingRule
     }
     It 'control: a file the C# line arm reads' {
         Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:csharpSourceExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
     It 'must-hand: an Astro file to the arm as script code' {
+        $script:handed = [Collections.Generic.List[string]]::new()
+        Mock Get-LoggingFinding { $script:handed.Add($Extension) }
         $null = Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:astroExtension) -ReadLines $script:readLines
-        Should -Invoke Get-LoggingFinding -ParameterFilter { $Extension -eq $script:typeScriptExtension } -Times 1 -Exactly -Scope It
+        $script:handed | Should -Be $script:typeScriptExtension
     }
     It 'must-hand: an adapter file to the arm as an adapter' {
         $entry = Get-Entry -Rel "$(Get-LowercaseToken)$script:pythonAdapterSuffix$script:pythonModuleExtension"
+        $script:adapters = [Collections.Generic.List[bool]]::new()
+        Mock Get-LoggingFinding { $script:adapters.Add([bool]$Adapter) }
         $null = Get-LoggingRow -Entries @($entry) -ReadLines $script:readLines
-        Should -Invoke Get-LoggingFinding -ParameterFilter { $Adapter } -Times 1 -Exactly -Scope It
+        $script:adapters | Should -Be $true
     }
     It 'control: a logic file goes to the arm as no adapter' {
+        $script:adapters = [Collections.Generic.List[bool]]::new()
+        Mock Get-LoggingFinding { $script:adapters.Add([bool]$Adapter) }
         $null = Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:pythonModuleExtension) -ReadLines $script:readLines
-        Should -Invoke Get-LoggingFinding -ParameterFilter { -not $Adapter } -Times 1 -Exactly -Scope It
+        $script:adapters | Should -Be $false
     }
 }
 
@@ -395,16 +457,18 @@ Describe 'Get-TimeoutFileRow' {
     BeforeAll {
         Mock Get-TimeoutFileFinding { Get-Finding }
     }
-    It 'must-row: a file of an extension the file arm reads' {
-        (Get-TimeoutFileRow -Entries @(Get-TestEntry -Extension (Get-Random -InputObject $script:timeoutFileExtensions)) -ReadLines $script:readLines).Rule | Should -Be $script:timeoutRule
+    It 'must-row: a file of an extension the file arm reads (<_>)' -ForEach @($script:timeoutFileExtensions) {
+        (Get-TimeoutFileRow -Entries @(Get-TestEntry -Extension ($_)) -ReadLines $script:readLines).Rule | Should -Be $script:timeoutRule
     }
     It 'control: a file the line arms read' {
         Get-TimeoutFileRow -Entries @(Get-ProductionEntry -Extension $script:csharpSourceExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }
     It 'must-hand: the entry''s area to the finding' {
         $entry = Get-TestEntry
+        $script:areas = [Collections.Generic.List[string]]::new()
+        Mock Get-TimeoutFileFinding { $script:areas.Add($Area) }
         $null = Get-TimeoutFileRow -Entries @($entry) -ReadLines $script:readLines
-        Should -Invoke Get-TimeoutFileFinding -ParameterFilter { $Area -eq $entry.Area } -Times 1 -Exactly -Scope It
+        $script:areas | Should -Be $entry.Area
     }
 }
 
@@ -414,16 +478,17 @@ Describe 'Get-UnitIsolationRow' {
         $script:sourceLines = @((Get-LowercaseToken), (Get-LowercaseToken))
         Mock Get-UnitIsolationKind { $script:powerShellUnitTestKind }
         Mock Get-UnitIsolationLine { Get-Finding }
-        Mock Get-PowerShellDotSource { [pscustomobject]@{ Name = $script:source; Line = 1 } }
+        Mock Get-PowerShellDotSource { [pscustomobject]@{ Name = $script:source; Line = Get-GeneratedNumber } }
         Mock Get-PowerShellAdapterReachFinding { }
-        $script:readByName = { if ($args[0].File.Name -eq $script:source) { $script:sourceLines } else { $script:lines } }
+        $script:readByName = { param($entry) if ($entry.File.Name -eq $script:source) { $script:sourceLines } else { $script:lines } }
         $script:sourceRel = Join-Path (Get-LowercaseToken) $script:source
         $script:inner = "$(Get-UppercaseToken)$script:powerShellScriptExtension"
         $script:innerLines = @((Get-LowercaseToken), (Get-LowercaseToken))
         $script:innerRel = Join-Path (Get-LowercaseToken) $script:inner
         $script:readNested = {
-            if ($args[0].File.Name -eq $script:inner) { $script:innerLines }
-            elseif ($args[0].File.Name -eq $script:source) { $script:sourceLines }
+            param($entry)
+            if ($entry.File.Name -eq $script:inner) { $script:innerLines }
+            elseif ($entry.File.Name -eq $script:source) { $script:sourceLines }
             else { $script:lines }
         }
     }
@@ -447,7 +512,7 @@ Describe 'Get-UnitIsolationRow' {
     It 'must-hand: the lines of a file a dot-sourced file loads' {
         Mock Get-UnitIsolationKind { }
         Mock Get-UnitIsolationKind { $script:powerShellUnitTestKind } -ParameterFilter { $Name.StartsWith($script:pythonTestPrefix) }
-        Mock Get-PowerShellDotSource { [pscustomobject]@{ Name = $script:inner; Line = 1 } } -ParameterFilter { ($Lines -join '|') -eq ($script:sourceLines -join '|') }
+        Mock Get-PowerShellDotSource { [pscustomobject]@{ Name = $script:inner; Line = Get-GeneratedNumber } } -ParameterFilter { ($Lines -join '|') -eq ($script:sourceLines -join '|') }
         $null = Get-UnitIsolationRow -Entries @((Get-TestEntry -Extension $script:powerShellScriptExtension), (Get-Entry -Rel $script:sourceRel), (Get-Entry -Rel $script:innerRel)) -ReadLines $script:readNested
         Should -Invoke Get-PowerShellAdapterReachFinding -ParameterFilter { ($Sources[$script:inner] -join '|') -eq ($script:innerLines -join '|') } -Scope It
     }
@@ -455,7 +520,7 @@ Describe 'Get-UnitIsolationRow' {
         Mock Get-UnitIsolationKind { }
         Mock Get-UnitIsolationKind { $script:powerShellUnitTestKind } -ParameterFilter { $Name.StartsWith($script:pythonTestPrefix) }
         $null = Get-UnitIsolationRow -Entries @((Get-TestEntry -Extension $script:powerShellScriptExtension), (Get-Entry -Rel $script:sourceRel -Repo (Get-UppercaseToken))) -ReadLines $script:readByName
-        Should -Invoke Get-PowerShellAdapterReachFinding -ParameterFilter { $Sources.ContainsKey($script:source) } -Times 0 -Exactly -Scope It
+        Should -Not -Invoke Get-PowerShellAdapterReachFinding -ParameterFilter { $Sources.ContainsKey($script:source) } -Scope It
     }
     It 'must-hand: a dot-sourced file only the lookup holds, when the judged files are narrowed' {
         Mock Get-UnitIsolationKind { }
@@ -466,8 +531,10 @@ Describe 'Get-UnitIsolationRow' {
     }
     It 'control: a file only the lookup holds is not judged' {
         $judged = Get-ProductionEntry
+        $script:isolated = [Collections.Generic.List[string]]::new()
+        Mock Get-UnitIsolationLine { $script:isolated.Add($script:mark) }
         $null = Get-UnitIsolationRow -Entries @($judged) -Lookup @($judged, (Get-ProductionEntry)) -ReadLines $script:readLines
-        Should -Invoke Get-UnitIsolationLine -Times 1 -Exactly -Scope It
+        $script:isolated | Should -Be $script:mark
     }
 }
 
@@ -541,7 +608,8 @@ Describe 'Get-TestTierRow' {
         (Get-TestTierRow -Entries @(Get-TestEntry) -ReadLines $script:readLines).Rule | Should -Be $script:testTierRule
     }
     It 'control: an end-to-end test is in no unit tier' {
-        Get-TestTierRow -Entries @(Get-Entry -Rel (Join-Path $script:e2eFolder "$(Get-LowercaseToken)$($script:specMarks[0])$script:typeScriptExtension")) -ReadLines $script:readLines |
+        $specMark, $null = $script:specMarks
+        Get-TestTierRow -Entries @(Get-Entry -Rel (Join-Path $script:e2eFolder "$(Get-LowercaseToken)$specMark$script:typeScriptExtension")) -ReadLines $script:readLines |
             Should -BeNullOrEmpty
     }
     It 'must-hand: a Python module of the same repo under its dotted name' {
@@ -554,7 +622,7 @@ Describe 'Get-TestTierRow' {
         $folder = Get-LowercaseToken
         $leaf = Get-LowercaseToken
         $null = Get-TestTierRow -Entries @((Get-TestEntry), (Get-Entry -Rel (Join-Path $folder "$leaf$script:pythonModuleExtension") -Repo (Get-UppercaseToken))) -ReadLines $script:readLines
-        Should -Invoke Get-TestTierFinding -ParameterFilter { $Modules.ContainsKey("$folder$script:pythonModuleSeparator$leaf") } -Times 0 -Exactly -Scope It
+        Should -Not -Invoke Get-TestTierFinding -ParameterFilter { $Modules.ContainsKey("$folder$script:pythonModuleSeparator$leaf") } -Scope It
     }
     It 'must-hand: a Python module only the lookup holds, when the judged files are narrowed' {
         $folder = Get-LowercaseToken
@@ -565,7 +633,9 @@ Describe 'Get-TestTierRow' {
     }
     It 'control: a test only the lookup holds is not judged' {
         $test = Get-TestEntry
+        $script:tiered = [Collections.Generic.List[string]]::new()
+        Mock Get-TestTierFinding { $script:tiered.Add($script:mark) }
         $null = Get-TestTierRow -Entries @($test) -Lookup @($test, (Get-TestEntry)) -ReadLines $script:readLines
-        Should -Invoke Get-TestTierFinding -Times 1 -Exactly -Scope It
+        $script:tiered | Should -Be $script:mark
     }
 }

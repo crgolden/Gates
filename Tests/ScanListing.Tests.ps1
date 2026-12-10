@@ -30,7 +30,7 @@ Describe 'Get-ScanItem' {
     }
     It 'must skip: a repo root git lists files for is never walked' {
         $null = Get-ScanItem -ScanRoot $script:root
-        Should -Invoke Find-GateFileItem -Times 0 -Exactly
+        Should -Not -Invoke Find-GateFileItem
     }
     It 'must filter: a listed file whose name the filter does not match is left out' {
         @(Get-ScanItem -ScanRoot $script:root -Filter "*$(Get-LowercaseToken)") | Should -BeNullOrEmpty
@@ -40,9 +40,11 @@ Describe 'Get-ScanItem' {
         @(Get-ScanItem -ScanRoot $script:root) | Should -BeNullOrEmpty
     }
     It 'must ask git once: a root read twice is listed once' {
+        $script:asked = [Collections.Generic.List[string]]::new()
+        Mock Get-GateRepoFile { $script:asked.Add($RepoPath); $script:listedLeaf }
         $null = Get-ScanItem -ScanRoot $script:root
         $null = Get-ScanItem -ScanRoot $script:root
-        Should -Invoke Get-GateRepoFile -Times 1 -Exactly
+        $script:asked | Should -Be $script:root
     }
     It 'must walk: a repo git lists nothing for is walked whole' {
         Mock Get-GateRepoFile { }

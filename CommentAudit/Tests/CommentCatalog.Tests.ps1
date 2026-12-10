@@ -17,12 +17,17 @@ BeforeAll {
     function Get-Repo { Get-UppercaseToken }
     function Get-Leaf([string]$Extension) { "$(Get-LowercaseToken)$Extension" }
     function Get-Verdict([string]$Category, [string]$Disposition) { "$Category/$Disposition" }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
     function Add-Fixture([string]$Relative, [string]$Text) {
         $script:fixtures[$Relative] = $Text
         $Relative
     }
     function Get-Row([string]$Relative, [string]$Needle) {
-        $number = @(Split-Fixture $script:fixtures[$Relative] | Select-String -SimpleMatch -Pattern $Needle)[0].LineNumber
+        $match, $null = @(Split-Fixture $script:fixtures[$Relative] | Select-String -SimpleMatch -Pattern $Needle)
+        $number = $match.LineNumber
         @($script:rows | Where-Object { $_.Path -eq $Relative -and [int]$_.Line -eq $number } | ForEach-Object { Get-Verdict $_.Category $_.Disposition })
     }
 
@@ -34,38 +39,38 @@ BeforeAll {
     $script:docstring = Get-Verdict $script:docstringCategory $script:migrateAndDeleteDisposition
     $script:fenceOpen = '/*'
     $script:docOpen = '/**'
-    $script:bare = Get-Random -InputObject $script:aaaMarkers
+    $script:bare = Get-First $script:aaaMarkers
     $script:fixtures = [ordered]@{}
 
     $script:docWord = Get-Word
     $script:docNarrative = Get-Word
     $script:oneLineDoc = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /** {0} */
-export const {1} = 1;
+export const {1} = {3};
 // {2}
-'@ -f $script:docWord, (Get-Word), $script:docNarrative)
+'@ -f $script:docWord, (Get-Word), $script:docNarrative, (Get-GeneratedNumber))
 
     $script:plainWord = Get-Word
     $script:oneLinePlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /* {0} */
-export const {1} = 1;
-'@ -f $script:plainWord, (Get-Word))
+export const {1} = {2};
+'@ -f $script:plainWord, (Get-Word), (Get-GeneratedNumber))
 
     $script:plainBody = Get-Word
     $script:multiLinePlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /*
 {0}
 */
-export const {1} = 1;
-'@ -f $script:plainBody, (Get-Word))
+export const {1} = {2};
+'@ -f $script:plainBody, (Get-Word), (Get-GeneratedNumber))
 
     $script:docBody = Get-Word
     $script:multiLineDoc = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 /**
  * {0}
  */
-export const {1} = 1;
-'@ -f $script:docBody, (Get-Word))
+export const {1} = {2};
+'@ -f $script:docBody, (Get-Word), (Get-GeneratedNumber))
 
     $script:starredBody = Get-Word
     $script:starredPlain = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:cssExtension)) (@'
@@ -102,7 +107,7 @@ public class {0}
 }}
 '@ -f (Get-UppercaseToken), $script:vendorDisable, (Get-UppercaseToken), $script:vendorRestore, $script:ownId, (Get-UppercaseToken))
 
-    $script:combined = "$(Get-Random -InputObject $script:aaaMarkers) + $(Get-Random -InputObject $script:aaaMarkers)"
+    $script:combined = "$(Get-First $script:aaaMarkers) + $(Get-First $script:aaaMarkers)"
     $script:pragmaReason = Get-Word
     $script:trailingWord = Get-Word
     $script:xmlDocWord = Get-Word
@@ -112,7 +117,7 @@ public class {0}
     public void {1}()
     {{
         // {2}
-        var {3} = 1;
+        var {3} = {13};
         // {4}
         var {5} = {3};
 #pragma warning disable {6} // {7}
@@ -124,7 +129,7 @@ public class {0}
     /// <summary>{11}</summary>
     public int {12} {{ get; set; }}
 }}
-'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word), $script:combined, (Get-Word), (Get-UppercaseToken), $script:pragmaReason, (Get-Word), (Get-Word), $script:trailingWord, $script:xmlDocWord, (Get-UppercaseToken))
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word), $script:combined, (Get-Word), (Get-UppercaseToken), $script:pragmaReason, (Get-Word), (Get-Word), $script:trailingWord, $script:xmlDocWord, (Get-UppercaseToken), (Get-GeneratedNumber))
 
     $script:strykerReason = Get-Word
     $script:strykerDisable = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
@@ -133,41 +138,41 @@ public class {0}
     public bool {1}(int {2})
     {{
         // Stryker disable once {3} : {4}
-        return {2} > 0;
+        return {2} > {5};
     }}
 }}
-'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-Word), (Get-UppercaseToken), $script:strykerReason)
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), (Get-Word), (Get-UppercaseToken), $script:strykerReason, (Get-GeneratedNumber))
 
-    $script:outsideUnitPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject @($script:e2eFolder, $script:integrationFolder)) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+    $script:outsideUnitPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath $script:e2eFolder -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
 public class {0}
 {{
     public void {1}()
     {{
         // {2}
-        var {3} = 1;
+        var {3} = {4};
     }}
 }}
-'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word))
+'@ -f (Get-UppercaseToken), (Get-UppercaseToken), $script:bare, (Get-Word), (Get-GeneratedNumber))
 
-    $script:specPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$($script:specMarks[0])$script:typeScriptExtension") (@'
+    $script:specPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$(Get-First $script:specMarks)$script:typeScriptExtension") (@'
 {0}('-', () => {{
   // {1}
-  const {2} = 1;
+  const {2} = {3};
 }});
-'@ -f (Get-Word), $script:bare, (Get-Word))
+'@ -f (Get-Word), $script:bare, (Get-Word), (Get-GeneratedNumber))
 
-    $script:pythonPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$(Get-Word)$script:pythonModuleExtension") (@'
+    $script:pythonPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-First $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$(Get-Word)$script:pythonModuleExtension") (@'
 def {0}{1}():
     # {2}
-    {3} = 1
-'@ -f $script:pythonTestPrefix, (Get-Word), $script:bare, (Get-Word))
+    {3} = {4}
+'@ -f $script:pythonTestPrefix, (Get-Word), $script:bare, (Get-Word), (Get-GeneratedNumber))
 
     $script:pesterPhases = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-UppercaseToken)$script:unitTestProjectMark" -AdditionalChildPath "$(Get-UppercaseToken)$script:pesterSuiteMark$script:powerShellScriptExtension") (@'
 It '-' {{
     # {0}
-    ${1} = 1
+    ${1} = {2}
 }}
-'@ -f $script:bare, (Get-Word))
+'@ -f $script:bare, (Get-Word), (Get-GeneratedNumber))
 
     $script:bannerRun = '──'
     $script:banner = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
@@ -182,9 +187,9 @@ public class {0}
     $script:narratedSuppressed = Get-Word
     $script:narrated = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
 # {0}
-${1} = 1
+${1} = {4}
 Write-Output ${1} # {2} {3}
-'@ -f $script:narratedWord, (Get-Word), $script:noqaDirective, $script:narratedSuppressed)
+'@ -f $script:narratedWord, (Get-Word), $script:noqaDirective, $script:narratedSuppressed, (Get-GeneratedNumber))
 
     $script:noCheck = Get-Word
     $script:ignored = Get-Word
@@ -206,10 +211,10 @@ const {5} = '# {6} {7}';
 [{0}{1}]
 public class {2}
 {{
-    public int {3}() => 1; // NOSONAR {4}
+    public int {3}() => {7}; // NOSONAR {4}
     public string {5}() => "{0} {6}";
 }}
-'@ -f $script:messageSuppressionAttribute, $script:attributeArguments, (Get-UppercaseToken), (Get-UppercaseToken), $script:sonarWord, $script:csNamed, (Get-Word))
+'@ -f $script:messageSuppressionAttribute, $script:attributeArguments, (Get-UppercaseToken), (Get-UppercaseToken), $script:sonarWord, $script:csNamed, (Get-Word), (Get-GeneratedNumber))
 
     $script:noqaImport = Get-Word
     $script:typeIgnored = Get-Word
@@ -218,9 +223,9 @@ public class {2}
     $script:suppressedPy = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:pythonModuleExtension)) (@'
 import {0}  # {1}: F401
 {2} = {0}.sep  # type: ignore[attr-defined]
-{3} = 1  # pylint: disable=invalid-name
+{3} = {6}  # pylint: disable=invalid-name
 {4} = "# {1} {5}"
-'@ -f $script:noqaImport, $script:noqaDirective, $script:typeIgnored, $script:pylintDisabled, $script:pyNamed, (Get-Word))
+'@ -f $script:noqaImport, $script:noqaDirective, $script:typeIgnored, $script:pylintDisabled, $script:pyNamed, (Get-Word), (Get-GeneratedNumber))
 
     $script:moduleDoc = Get-Word
     $script:functionDoc = Get-Word
@@ -327,7 +332,7 @@ ${3} = '# {4} {5}'
     $script:sqlTrailing = Get-Word
     $script:betweenBanners = Get-Word
     $script:sqlBannerRun = '-- ==='
-    $script:migration = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath $script:numberedMigrationFolder, "$(Get-GeneratedNumber -Minimum 1000 -Maximum 9999)_$(Get-Word)$script:sqlExtension") (@'
+    $script:migration = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath $script:numberedMigrationFolder, "$((-join ([string[]]::new($script:migrationNumberDigits) | ForEach-Object { Get-GeneratedNumber })).Remove($script:migrationNumberDigits))_$(Get-Word)$script:sqlExtension") (@'
 -- {0}
 -- {1}
 ALTER TABLE {2} ADD COLUMN {3} text;
@@ -347,7 +352,7 @@ INSERT INTO {1} DEFAULT VALUES;
 '@ -f $script:seedWord, (Get-Word))
 
     $script:scaffoldedWord = Get-Word
-    $script:scaffolded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $csharpOnlyExcludeDirNames) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
+    $script:scaffolded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-First $csharpOnlyExcludeDirNames) -AdditionalChildPath (Get-Leaf $script:csharpSourceExtension)) (@'
 public class {0}
 {{
     // {1}
@@ -364,9 +369,9 @@ public class {0}
 }}
 .{2} {{
   /* stylelint-disable-next-line {3} -- {4} */
-  z-index: 3;
+  z-index: {5};
 }}
-'@ -f $script:styleComment, $script:styleSelector, (Get-Word), $script:stylelintRule, (Get-Word))
+'@ -f $script:styleComment, $script:styleSelector, (Get-Word), $script:stylelintRule, (Get-Word), (Get-GeneratedNumber))
 
     $script:minifiedWord = Get-Word
     $script:minified = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:minifiedStyleSuffix") (@'
@@ -413,16 +418,16 @@ ${5} = @('<#', '-', '#>')
 '@ -f $script:requiredVersion, $script:requiresProse, (Get-Word), $script:tableVersion, $script:tableProse, $script:openerName, $script:psBlockBeside)
 
     $script:excludedWord = Get-Word
-    $script:excluded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Random -InputObject $excludeDirNames) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+    $script:excluded = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-First $excludeDirNames) -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 // {0}
-export const {1} = 1;
-'@ -f $script:excludedWord, (Get-Word))
+export const {1} = {2};
+'@ -f $script:excludedWord, (Get-Word), (Get-GeneratedNumber))
 
     $script:containingWord = Get-Word
-    $script:containing = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-Word)$(Get-Random -InputObject $excludeDirNames)" -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
+    $script:containing = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath "$(Get-Word)$(Get-First $excludeDirNames)" -AdditionalChildPath (Get-Leaf $script:typeScriptExtension)) (@'
 // {0}
-export const {1} = 1;
-'@ -f $script:containingWord, (Get-Word))
+export const {1} = {2};
+'@ -f $script:containingWord, (Get-Word), (Get-GeneratedNumber))
 
     $script:root = Join-Path $TestDrive (Get-Word)
     $script:files = @{}

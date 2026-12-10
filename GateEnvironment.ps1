@@ -55,7 +55,7 @@ function Get-KeyVaultSecretArgument([string]$Vault, [string]$Name) {
 function Read-GateKeyVaultSecret([string]$Vault, [string]$Name) {
     $result = Invoke-GateCommand -Command $script:azCommand -Arguments (Get-KeyVaultSecretArgument -Vault $Vault -Name $Name)
     $value = $result.Output -join "`n"
-    if ($result.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($value)) { throw ($script:keyVaultUnreadable -f $Vault, $Name, $result.ExitCode) }
+    if ($result.ExitCode -ne $script:commandSucceeded -or [string]::IsNullOrWhiteSpace($value)) { throw ($script:keyVaultUnreadable -f $Vault, $Name, $result.ExitCode) }
     return $value
 }
 

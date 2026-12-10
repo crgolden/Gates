@@ -3,6 +3,7 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePaths.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\WhereItRunsRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\FleetLiteralRules.ps1')
@@ -27,9 +28,10 @@ BeforeAll {
     $script:repo = Get-UppercaseToken
     $script:folder = Get-LowercaseToken
     $script:script = Get-ScriptName
-    Write-Fixture (Join-Path (Join-Path (Join-Path $script:workspace $script:repo) $script:folder) $script:script) @"
+    $script:scriptLines = @(@"
 if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
-"@
+"@)
+    Write-Fixture (Join-Path (Join-Path (Join-Path $script:workspace $script:repo) $script:folder) $script:script) $script:scriptLines
     $script:module = "$(Get-LowercaseToken)$script:pythonModuleExtension"
     Write-Fixture (Join-Path (Join-Path (Join-Path $script:workspace $script:repo) $script:folder) $script:module) @"
 $(Get-UppercaseToken) = $(Get-LowercaseToken).$(Get-UppercaseToken)
@@ -47,7 +49,8 @@ $(Get-UppercaseToken) = $(Get-LowercaseToken).$(Get-UppercaseToken)
     $script:rows = @(if (Test-Path -LiteralPath $script:csv) { Import-Csv -LiteralPath $script:csv })
 
     $script:checkout = Join-Path (Join-Path $TestDrive (Get-LowercaseToken)) (Get-LowercaseToken)
-    Write-Fixture (Join-Path $script:checkout (Get-ScriptName)) @"
+    $script:checkoutScript = Get-ScriptName
+    Write-Fixture (Join-Path $script:checkout $script:checkoutScript) @"
 if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
 "@
     Write-Fixture (Join-Path "$script:checkout$(Get-LowercaseToken)" (Get-ScriptName)) @"
@@ -62,12 +65,12 @@ if (`$env:USERNAME -eq '$(Get-UppercaseToken)') { }
 
 Describe 'Get-CodeStyleCatalog.ps1 over a workspace' {
     It 'must-run: the catalog over a workspace exits 0' {
-        $script:run.Code | Should -Be 0 -Because ($script:run.Lines -join [Environment]::NewLine)
+        $script:run.Code | Should -Be $script:commandSucceeded -Because ($script:run.Lines -join [Environment]::NewLine)
     }
     It 'must-write: a finding reaches the CSV under its repo, file, line and rule' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:script
         @($script:rows | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Repo, $_.Path, $_.Line, $_.Rule }) |
-            Should -Contain ('{0}|{1}|{2}|{3}' -f $script:repo, $path, 1, $script:machineBranchRule)
+            Should -Contain ('{0}|{1}|{2}|{3}' -f $script:repo, $path, $script:scriptLines.Count, $script:machineBranchRule)
     }
     It 'must-write: a constant naming another name reaches the CSV under rule 31' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:module
@@ -84,7 +87,7 @@ Describe 'Get-CodeStyleCatalog.ps1 -RepoPath, a checkout under another folder na
         @(Import-Csv -LiteralPath $script:unnamedCsv).Repo | Should -Be @((Split-Path -Leaf $script:checkout)) -Because ($script:unnamedRun.Lines -join [Environment]::NewLine)
     }
     It 'control: a sibling folder beside the checkout is not read' {
-        @(Import-Csv -LiteralPath $script:unnamedCsv) | Should -HaveCount 1
+        @(Import-Csv -LiteralPath $script:unnamedCsv).Path | Should -Be @(Join-Path (Split-Path -Leaf $script:checkout) $script:checkoutScript)
     }
 }
 
@@ -116,12 +119,13 @@ Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
     It 'must-fail: rule 29 with an absent fleet manifest' {
         $absent = Get-OutputPath
         $result = Invoke-Catalog @{ WorkspaceRoot = $script:workspace; Rule = $script:fleetLiteralRule; OutputPath = (Get-OutputPath); FleetManifest = $absent }
-        @($result.Code, [bool]@($result.Lines -like "*$($script:fleetManifestAbsent -f $absent)*").Count) | Should -Be @(1, $true) -Because ($result.Lines -join [Environment]::NewLine)
+        $result.Code | Should -Be $script:commandFailed -Because ($result.Lines -join [Environment]::NewLine)
+        @($result.Lines -like "*$($script:fleetManifestAbsent -f $absent)*") | Should -Not -BeNullOrEmpty
     }
     It 'must-fail: -Only naming a rule with a finding exits 1' {
-        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:machineBranchRule; OutputPath = (Get-OutputPath) }).Code | Should -Be 1
+        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:machineBranchRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandFailed
     }
     It 'control: -Only naming a rule with no finding exits 0' {
-        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:testDataRule; OutputPath = (Get-OutputPath) }).Code | Should -Be 0
+        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:testDataRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandSucceeded
     }
 }

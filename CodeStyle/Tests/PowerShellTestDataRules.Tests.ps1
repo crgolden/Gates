@@ -7,8 +7,18 @@ BeforeAll {
 
     function Get-SourceLine([string]$Source) { $Source -split '\r?\n' }
     function Get-Found([string]$Source) { @(Get-PowerShellTestDataFinding -Lines (Get-SourceLine $Source) -RelPath $script:rel) }
-    function Get-LineOf([string]$Source, [string]$Word) { @(Get-SourceLine $Source | Select-String -SimpleMatch $Word)[0].LineNumber }
-    function Get-StringCategory([string]$Word) { (Get-LiteralDisposition -literal ('"{0}"' -f $Word) -isNumeric $false -relPath $script:rel)[0] }
+    function Get-LineOf([string]$Source, [string]$Word) {
+        $match, $null = @(Get-SourceLine $Source | Select-String -SimpleMatch $Word)
+        $match.LineNumber
+    }
+    function Get-StringCategory([string]$Word) {
+        $category, $null = Get-LiteralDisposition -literal ('"{0}"' -f $Word) -isNumeric $false -relPath $script:rel
+        $category
+    }
+    function Get-NumberCategory([string]$Number) {
+        $category, $null = Get-LiteralDisposition -literal $Number -isNumeric $true -relPath $script:rel
+        $category
+    }
 }
 
 Describe 'Get-PowerShellTestDataFinding' {
@@ -33,7 +43,7 @@ It '$(Get-LowercaseToken)' {
         $source = @"
 `$_ -eq $number
 "@
-        (Get-Found $source).Category | Should -Be @((Get-LiteralDisposition -literal "$number" -isNumeric $true -relPath $script:rel)[0])
+        (Get-Found $source).Category | Should -Be @(Get-NumberCategory "$number")
     }
     It 'must-fire: a number that indexes an array' {
         $number = Get-GeneratedNumber
@@ -57,17 +67,15 @@ $value = "$_-$_"
     }
     It 'must-fire: a format template with a word left beside its holes' {
         $word = Get-LowercaseToken
-        $zero = 0
-        $source = @"
-`$value = '$word-{$zero}' -f `$_
-"@
+        $source = @'
+$value = '{0}-{{0}}' -f $_
+'@ -f $word
         (Get-Found $source).Line | Should -Be @(Get-LineOf $source $word)
     }
     It 'control: a format template of holes and punctuation' {
-        $zero = 0
-        $one = 1
+        $first, $second = (Get-GeneratedNumber), (Get-GeneratedNumber)
         $source = @"
-`$value = '{$zero}-{$one}' -f `$_, `$_
+`$value = '{$first}-{$second}' -f `$_, `$_
 "@
         Get-Found $source | Should -BeNullOrEmpty
     }
@@ -103,6 +111,32 @@ $(Get-LowercaseToken) $(Get-LowercaseToken)
 "@
         Get-Found $source | Should -BeNullOrEmpty
     }
+    It 'must-fire: a number inside a here-string fixture' {
+        $number = Get-GeneratedNumber
+        $source = @"
+`$text = @'
+$(Get-LowercaseToken)($number)
+'@
+"@
+        (Get-Found $source).Line | Should -Be @(Get-LineOf $source "$number")
+    }
+    It 'must-fire: a number inside a here-string fixture is reported as a number' {
+        $number = Get-GeneratedNumber
+        $source = @"
+`$text = @'
+$(Get-LowercaseToken)($number)
+'@
+"@
+        (Get-Found $source).Category | Should -Be @(Get-NumberCategory "$number")
+    }
+    It 'control: the holes of a here-string format template are no numbers' {
+        $source = @"
+`$text = @'
+$(Get-LowercaseToken)({$(Get-GeneratedNumber)})
+'@ -f `$_
+"@
+        Get-Found $source | Should -BeNullOrEmpty
+    }
     It 'must-fire: a Join-Path part outside a dot-source' {
         $word = Get-LowercaseToken
         $source = @"
@@ -122,12 +156,12 @@ $(Get-LowercaseToken) $(Get-LowercaseToken)
 "@
         Get-Found $source | Should -BeNullOrEmpty
     }
-    It 'control: the bounds handed to a generator' {
+    It 'must-fire: a bound handed to a generator' {
+        $bound = Get-GeneratedNumber
         $source = @"
-`$value = Get-GeneratedNumber -Minimum $(Get-GeneratedNumber) -Maximum $(Get-GeneratedNumber)
-`$token = Get-LowercaseToken -Length $(Get-GeneratedNumber)
+`$value = Get-GeneratedNumber -Maximum $bound
 "@
-        Get-Found $source | Should -BeNullOrEmpty
+        (Get-Found $source).Line | Should -Be @(Get-LineOf $source $bound)
     }
     It 'must-fire: a quoted value inside a script block handed to a generator' {
         $word = Get-LowercaseToken
@@ -178,12 +212,6 @@ $(Get-UppercaseToken) -$(Get-UppercaseToken) $(Get-LowercaseToken)
 "@
         Get-Found $source | Should -BeNullOrEmpty
     }
-    It 'control: the numbers 0, 1 and -1' {
-        $source = @'
-$_[0] + $_[1] - 1
-'@
-        Get-Found $source | Should -BeNullOrEmpty
-    }
     It 'must-fire: a quoted hashtable key' {
         $word = Get-LowercaseToken
         $source = @"
@@ -201,6 +229,6 @@ param([ValidateSet('$(Get-LowercaseToken)')][string]`$_)
         $source = @"
 `$value = '$(Get-LowercaseToken)' + '$(Get-LowercaseToken)'
 "@
-        (Get-Found $source).Count | Should -Be 1
+        (Get-Found $source).Line | Should -Be @(Get-LineOf $source $source.Trim())
     }
 }

@@ -64,7 +64,7 @@ const {0} = '';
 const {0} = {1};
 '@ -f (Get-Local), (Get-Local)
         $lines = @($first, $regex, $literal)
-        (Get-Found ($lines -join "`n")).Line | Should -Be ($lines.IndexOf($literal) + 1)
+        (Get-Found ($lines -join "`n")).Line | Should -Be $lines.Count
     }
     It 'must-fire: a String call with no argument assigned' {
         (Get-Found (@'
@@ -92,66 +92,66 @@ Describe 'Get-ScriptEmptyStringFinding: the allowed positions and lookalikes' {
     It 'control: parts.join() takes an empty separator' {
         Get-Found (@'
 export const {0} = ({1}: string[]): string => {1}.join('');
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: word.split() takes an empty separator' {
         Get-Found (@'
 export const {0} = ({1}: string): string[] => {1}.split('');
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: replace(x, empty) removes text' {
         Get-Found (@'
 export const {0} = ({1}: string): string => {1}.replace(/\/$/, '');
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: === against an empty string is a comparison' {
         Get-Found (@'
 export const {0} = ({1}: string): boolean => {1} === '';
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a case label of an empty string' {
         Get-Found (@'
     case '':
-'@) | Should -HaveCount 0
+'@) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled inside a string literal' {
         Get-Found (@'
 export const {0} = (): string => {1}("{2} ?? '' {0}");
-'@ -f (Get-Local), (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled in a comment' {
         Get-Found (@'
 // const {0} = '';
-'@ -f (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a String call converting a value' {
         Get-Found (@'
 const {0} = String({1});
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a member named String called with no argument' {
         Get-Found (@'
 const {0} = {1}.String();
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a String call with no argument compared' {
         Get-Found (@'
 export const {0} = ({1}: string): boolean => {1} === String();
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a String call with no argument handed to replace' {
         Get-Found (@'
 export const {0} = ({1}: string): string => {1}.replace(/\/$/, String());
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a String call with no argument spelled in a comment' {
         Get-Found (@'
 // const {0} = String();
-'@ -f (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local)) | Should -BeNullOrEmpty
     }
     It 'control: a non-empty template returned' {
         Get-Found (@'
   return `{0}-${{{1}}}`;
-'@ -f (Get-Local), (Get-Local)) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local)) | Should -BeNullOrEmpty
     }
 }

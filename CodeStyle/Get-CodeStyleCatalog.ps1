@@ -98,10 +98,12 @@ trap {
     break
 }
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+
 if ($Only) {
     if ($Only -notmatch '^\d+$' -or [int]$Only -notin $Rule) {
         Show-OnlyRuleRefusal -Rules $Rule -Only $Only
-        exit 1
+        exit $script:commandFailed
     }
     $Rule = @([int]$Only)
 }
@@ -372,7 +374,7 @@ Write-GateCsv -Path $OutputPath -Rows @($rows | Sort-Object Rule, Repo, Path, Li
 if ($Only) {
     $failing = $rows.ToArray()
     Show-OnlyRuleResult -Failing $failing -Only $Only -OutputPath $OutputPath
-    exit $(if ($failing.Count) { 1 } else { 0 })
+    exit $(if ($failing.Count) { $script:commandFailed } else { $script:commandSucceeded })
 }
 
 Show-CatalogSummary -Total $total -Rows $rows.ToArray() -OutputPath $OutputPath -Rules $Rule

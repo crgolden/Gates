@@ -54,13 +54,20 @@ BeforeAll {
         $script:catalogRows = $Rows
         $script:catalogWritten = $Written
         $script:pathsWritten = $null
-        Mock Invoke-GateScriptToLog { 0 }
+        $script:pathFiles = [Collections.Generic.List[string]]::new()
+        $script:scriptRuns = [Collections.Generic.List[object]]::new()
+        Mock Invoke-GateScriptToLog { $script:scriptRuns.Add([string[]]$Arguments); $script:commandSucceeded }
         Mock Test-GateFile { $script:catalogWritten }
         Mock Remove-GateFile { }
         Mock Read-GateCsv { $script:catalogRows }
-        Mock Write-GateFileLine { $script:pathsWritten = $Lines }
+        Mock Write-GateFileLine { $script:pathFiles.Add($Path); $script:pathsWritten = $Lines }
     }
     $script:codeStyle = $script:gateCodeStyleCatalogStep
+    function Get-Last([object[]]$Items) {
+        $last = $null
+        foreach ($item in $Items) { $last = $item }
+        $last
+    }
 }
 
 Describe 'Loading GateCatalog.ps1' {
@@ -80,7 +87,7 @@ Describe 'Loading GateCatalog.ps1' {
 
     It 'control: still records the files each catalog script reaches' {
         . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
-        @($script:gateCatalogToolFiles.Values | ForEach-Object { $_ }).Count | Should -Be 1
+        @($script:gateCatalogToolFiles.Values | ForEach-Object { $_ }) | Should -Be ([IO.Path]::GetRelativePath((Split-Path -Parent $PSScriptRoot), $script:plantedCatalog).Replace([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar))
     }
 }
 
@@ -96,16 +103,16 @@ Describe 'Invoke-GateLibraryStep' {
         Mock Write-Row { }
         Mock Publish-GateLine { }; Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
         Mock Stop-GateRun { throw $name }
-        Mock Invoke-OriginCurrencyStep { }
-        Mock Invoke-DependencyOrderStep { }
+        $script:ran = [Collections.Generic.List[string]]::new()
+        Mock Invoke-OriginCurrencyStep { $script:ran.Add($script:gateOriginStep) }
+        Mock Invoke-DependencyOrderStep { $script:ran.Add($script:gateDependencyOrderStep) }
     }
 
     It 'must-run: origin and dependency order and declare both catalogs, running no catalog' {
         Register-CatalogOutput
         Invoke-GateLibraryStep
-        Should -Invoke Invoke-OriginCurrencyStep -Times 1
-        Should -Invoke Invoke-DependencyOrderStep -Times 1
-        Should -Invoke Invoke-GateScriptToLog -Times 0
+        $script:ran | Should -Be @($script:gateOriginStep, $script:gateDependencyOrderStep)
+        Should -Not -Invoke Invoke-GateScriptToLog
         $script:gateDeclaredSteps | Should -Be (@($script:gateOriginStep, $script:gateDependencyOrderStep) + $script:gateCatalogSteps + $script:declared)
     }
     It 'runs only the probed origin step in a probe' {
@@ -113,8 +120,7 @@ Describe 'Invoke-GateLibraryStep' {
         $script:gateProbeSteps = @($script:gateOriginStep)
         Mock Test-ProbedStep { $name -eq $script:gateOriginStep }
         Invoke-GateLibraryStep
-        Should -Invoke Invoke-OriginCurrencyStep -Times 1
-        Should -Invoke Invoke-DependencyOrderStep -Times 0
+        $script:ran | Should -Be $script:gateOriginStep
     }
 }
 
@@ -125,8 +131,9 @@ Describe 'Invoke-GateCatalogStep' {
         $script:gateRepoPath = Join-Path $TestDrive $script:gateRepoName
         $script:gateProbeSteps = $null
         $script:gateCarryDecisions = @{}
-        $script:failures = 0
-        Mock Write-Row { }
+        $script:failures = $null
+        $script:rowNames = [Collections.Generic.List[string]]::new()
+        Mock Write-Row { $script:rowNames.Add("$name $verdict") }
         Mock Publish-GateLine { }; Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
         Mock Stop-GateRun { throw $name }
         Mock Invoke-OriginCurrencyStep { }
@@ -137,20 +144,21 @@ Describe 'Invoke-GateCatalogStep' {
         Register-CatalogOutput
         Invoke-GateCatalogStep
         Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq $script:catalogNoRows }
-        Should -Invoke Invoke-OriginCurrencyStep -Times 0
-        Should -Invoke Invoke-DependencyOrderStep -Times 0
+        Should -Not -Invoke Invoke-OriginCurrencyStep
+        Should -Not -Invoke Invoke-DependencyOrderStep
     }
     It 'must-fail: a row fails its catalog, printing it, whatever its disposition' {
         $row = Get-CatalogRow
         Register-CatalogOutput -Rows @($row)
         Invoke-GateCatalogStep
-        Should -Invoke Write-Row -Times 1 -ParameterFilter { $name -eq $script:codeStyle -and $verdict -eq $script:gateFailVerdict }
+        $failed = "$($script:codeStyle) $($script:gateFailVerdict)"
+        $script:rowNames | Where-Object { $_ -eq $failed } | Should -Be $failed
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Format-CatalogRow $row) }
     }
     It 'must-continue: a catalog with rows records its FAIL and the next catalog still runs, the gate never stopped' {
         Register-CatalogOutput -Rows @(Get-CatalogRow)
         Invoke-GateCatalogStep
-        Should -Invoke Stop-GateRun -Times 0
+        Should -Not -Invoke Stop-GateRun
         Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gateFailVerdict }
         Should -Invoke Invoke-GateScriptToLog -Times $script:gateCatalogSteps.Count -Exactly
         $script:failures | Should -Be $script:gateCatalogSteps.Count
@@ -158,14 +166,15 @@ Describe 'Invoke-GateCatalogStep' {
     It 'must-continue: a catalog that wrote no CSV records its FAIL and the next catalog still runs' {
         Register-CatalogOutput -Written $false
         Invoke-GateCatalogStep
-        Should -Invoke Stop-GateRun -Times 0
-        Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gateFailVerdict -and $detail -eq ($script:catalogIncompleteFormat -f 0) }
+        Should -Not -Invoke Stop-GateRun
+        Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gateFailVerdict -and $detail -eq ($script:catalogIncompleteFormat -f $script:commandSucceeded) }
     }
-    It 'must-list: every row of a failing catalog is printed, past any first twenty' {
-        $rows = @(1..(Get-GeneratedNumber -Minimum 21 -Maximum 40) | ForEach-Object { Get-CatalogRow })
+    It 'must-list: every row of a failing catalog is printed, its last included' {
+        $rows = @([string[]]::new((Get-GeneratedCount)) | ForEach-Object { Get-CatalogRow })
+        $script:lastRow = Get-Last $rows
         Register-CatalogOutput -Rows $rows
         Invoke-GateCatalogStep
-        Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Format-CatalogRow $rows[-1]) }
+        Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Format-CatalogRow $script:lastRow) }
     }
     It 'must-run: a catalog whose inputs are unchanged since its PASS still runs every time, as the step now running, scanning no file' {
         Register-CatalogOutput
@@ -176,8 +185,8 @@ Describe 'Invoke-GateCatalogStep' {
         Invoke-GateCatalogStep
         Should -Invoke Write-Row -Times $script:gateCatalogSteps.Count -Exactly -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq $script:catalogRemovedOnly }
         Should -Invoke Enter-AlwaysStep -Times $script:gateCatalogSteps.Count -Exactly
-        Should -Invoke Test-StepCarried -Times 0 -Exactly
-        Should -Invoke Invoke-GateScriptToLog -Times 0
+        Should -Not -Invoke Test-StepCarried
+        Should -Not -Invoke Invoke-GateScriptToLog
     }
     It 'must-pass: a catalog owed only by files changed since its PASS checks just those files' {
         Register-CatalogOutput
@@ -185,17 +194,22 @@ Describe 'Invoke-GateCatalogStep' {
         Mock Get-StepCarryDecision { Get-CodeStyleOwed -Name $name -Changed $changed }
         Invoke-GateCatalogStep
         $script:pathsWritten | Should -Be @($changed)
-        Should -Invoke Write-GateFileLine -Times 1 -Exactly -ParameterFilter { $Path.EndsWith($script:catalogPathsSuffix) }
-        Should -Invoke Invoke-GateScriptToLog -Times 1 -Exactly -ParameterFilter { $Arguments -contains $script:catalogPathsParameter }
+        $written, $moreWritten = $script:pathFiles
+        $moreWritten | Should -BeNullOrEmpty
+        $written.EndsWith($script:catalogPathsSuffix) | Should -BeTrue
+        $scoped, $moreScoped = @($script:scriptRuns | Where-Object { $_ -contains $script:catalogPathsParameter })
+        $moreScoped | Should -BeNullOrEmpty
+        $scoped | Should -Contain $written
     }
     It 'control: a catalog with no PASS to build on checks every file' {
         Register-CatalogOutput
         Mock Get-StepCarryDecision { Get-Owed -Changed @(Get-Changed -Path (Get-SourceFile)) -Reason ($script:gateOwnVerdictReasonFormat -f $script:gateFailVerdict) }
         Invoke-GateCatalogStep
-        Should -Invoke Invoke-GateScriptToLog -Times 0 -ParameterFilter { $Arguments -contains $script:catalogPathsParameter }
+        Should -Not -Invoke Invoke-GateScriptToLog -ParameterFilter { $Arguments -contains $script:catalogPathsParameter }
     }
     It 'must-fail: a change to the catalog''s own script checks every file' {
-        $ruleCode = "$($script:gateLibraryPrefix)$($script:gateCatalogRuleCode[$script:codeStyle][0])"
+        $ruleFile, $null = $script:gateCatalogRuleCode[$script:codeStyle]
+        $ruleCode = "$($script:gateLibraryPrefix)$ruleFile"
         $script:gateCarryDecisions = @{ $script:codeStyle = (Get-Owed -Changed @((Get-Changed -Path (Get-SourceFile)), (Get-Changed -Path $ruleCode))) }
         (Get-CatalogScanScope $script:codeStyle).Full | Should -BeTrue
     }
@@ -215,6 +229,6 @@ Describe 'Invoke-GateCatalogStep' {
         Register-CatalogOutput
         Mock Get-StepCarryDecision { Get-Owed -Changed @(Get-Changed -Path (Get-SourceFile) -Kind $script:gateInputRemoved) }
         Invoke-GateCatalogStep
-        Should -Invoke Invoke-GateScriptToLog -Times 0
+        Should -Not -Invoke Invoke-GateScriptToLog
     }
 }

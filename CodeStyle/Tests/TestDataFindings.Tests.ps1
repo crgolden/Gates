@@ -1,3 +1,9 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestDataRules.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
@@ -10,7 +16,8 @@ BeforeAll {
 
     $script:repo = Get-UppercaseToken
     $script:testDataRules = $script:selectionRule, $script:testDataRule
-    $script:specSuffix = "$($script:specMarks[0])$script:typeScriptExtension"
+    $script:specMark, $null = $script:specMarks
+    $script:specSuffix = "$($script:specMark)$script:typeScriptExtension"
     $script:unitProject = "$script:repo$script:unitTestProjectMark"
 
     function Get-RowRel([string]$Folder, [string]$Suffix = $script:csharpSourceExtension) {
@@ -47,6 +54,10 @@ BeforeAll {
         Get-LowercaseToken
     }
 
+    function Get-CapitalizedWord {
+        [cultureinfo]::InvariantCulture.TextInfo.ToTitleCase((Get-Word))
+    }
+
     function Get-Number {
         Get-GeneratedNumber
     }
@@ -56,7 +67,22 @@ BeforeAll {
     }
 
     function Get-LineNumber([string[]]$Lines, [string]$Line) {
-        [array]::IndexOf($Lines, $Line) + 1
+        $through = foreach ($each in $Lines) {
+            $each
+            if ($each -ceq $Line) { break }
+        }
+        @($through).Count
+    }
+
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+
+    function Get-Last([object[]]$Items) {
+        $last = $null
+        foreach ($item in $Items) { $last = $item }
+        $last
     }
 
     function ConvertTo-HeldCopyFile([string]$Rel, [string[]]$Lines, [string]$Repo = $script:repo) {
@@ -67,7 +93,7 @@ BeforeAll {
     }
 
     function Get-PythonTestRel([string]$Repo = $script:repo) {
-        Join-Path -Path $Repo -ChildPath $script:pythonTestFolders[-1] -AdditionalChildPath "$script:pythonTestPrefix$(Get-Word)$script:pythonModuleExtension"
+        Join-Path -Path $Repo -ChildPath (Get-Last $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$(Get-Word)$script:pythonModuleExtension"
     }
 
     function Get-CopyRow([string[]]$Production, [string[]]$Test, [string]$TestRepo = $script:repo, [string]$Extension = $script:copyExtension) {
@@ -76,7 +102,8 @@ BeforeAll {
             ($script:typeScriptExtension) = @((Join-Path -Path $script:repo -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:typeScriptExtension"), (Join-Path -Path $TestRepo -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:specSuffix"))
             ($script:pythonModuleExtension) = @((Join-Path -Path $script:repo -ChildPath (Get-Word) -AdditionalChildPath (Get-Word), "$(Get-Word)$script:pythonModuleExtension"), (Get-PythonTestRel $TestRepo))
         }[$Extension]
-        $files = @((ConvertTo-HeldCopyFile -Rel $rels[0] -Lines $Production), (ConvertTo-HeldCopyFile -Rel $rels[1] -Lines $Test -Repo $TestRepo))
+        $productionRel, $testRel = $rels
+        $files = @((ConvertTo-HeldCopyFile -Rel $productionRel -Lines $Production), (ConvertTo-HeldCopyFile -Rel $testRel -Lines $Test -Repo $TestRepo))
         @(Invoke-CopiedProductionTextScan -Files $files | Where-Object Disposition -EQ $script:borrowDisposition)
     }
 }
@@ -118,7 +145,8 @@ Describe 'Rule 11 over C# test text copied from production' {
 '@ -f (Get-Phrase))) | Should -BeNullOrEmpty
     }
     It 'control: a word under the length floor' {
-        $short = Get-LowercaseToken -Length 5
+        $floorWord = Get-LowercaseToken -Length $script:copyMinimumLength
+        $short = $floorWord.Remove($floorWord.LastIndexOf((Get-Last $floorWord.ToCharArray())))
         Get-CopyRow @((@'
     public const string ShortWord = "{0}";
 '@ -f $short)) @((@'
@@ -496,7 +524,7 @@ READY_LOG = "{0}"
 '@ -f $script:said))
     }
     It 'control: an oracle in a test-owned constants module' {
-        $oracle = ConvertTo-HeldCopyFile -Rel (Join-Path -Path $script:repo -ChildPath $script:pythonTestFolders[-1] -AdditionalChildPath "$(Get-Word)$script:pyConstantsSuffix$script:pythonModuleExtension") -Lines @((@'
+        $oracle = ConvertTo-HeldCopyFile -Rel (Join-Path -Path $script:repo -ChildPath (Get-Last $script:pythonTestFolders) -AdditionalChildPath "$(Get-Word)$script:pyConstantsSuffix$script:pythonModuleExtension") -Lines @((@'
 LEVELS = (
 '@), (@'
     "{0}",
@@ -504,7 +532,7 @@ LEVELS = (
         Invoke-CopiedProductionTextScan -Files @($script:production, $oracle) | Should -BeNullOrEmpty
     }
     It 'must-fire: a constants module that holds logic' {
-        $lookalike = ConvertTo-HeldCopyFile -Rel (Join-Path -Path $script:repo -ChildPath $script:pythonTestFolders[-1] -AdditionalChildPath "$(Get-Word)$script:pyConstantsSuffix$script:pythonModuleExtension") -Lines @((@'
+        $lookalike = ConvertTo-HeldCopyFile -Rel (Join-Path -Path $script:repo -ChildPath (Get-Last $script:pythonTestFolders) -AdditionalChildPath "$(Get-Word)$script:pyConstantsSuffix$script:pythonModuleExtension") -Lines @((@'
 LEVELS = (
 '@), (@'
     "{0}",
@@ -570,7 +598,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
     It 'control: a route opening with a borrowed route constant' {
         Get-E2ERow @((@'
         await page.GotoAsync($"{{{5}.{4}}}/{0}/{1}?{3}={{{2}}}");
-'@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), ((Get-UppercaseToken -Length 1) + (Get-Word)), ((Get-UppercaseToken -Length 1) + (Get-Word)))) | Should -BeNullOrEmpty
+'@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-CapitalizedWord), (Get-CapitalizedWord))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a route opening with a local hole' {
         (Get-E2ERow @((@'
@@ -624,10 +652,10 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
     It 'must-fire: the body beside a constructed request' {
         $lines = @((@'
         using var built = new HttpRequestMessage(HttpMethod.Post, "/{0}")
-'@ -f (Get-Word)), '        {', (@'
+'@ -f (Get-Word)), '        {', ($flagged = (@'
             Content = new StringContent("{0} {1}"),
-'@ -f (Get-Word), (Get-Word)), '        };')
-        (Get-E2ERow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word), (Get-Word))), '        };')
+        (Get-E2ERow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'control: a URL matcher' {
         Get-E2ERow @((@'
@@ -746,7 +774,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
 '@ -f (Get-Number)), (@'
         var steps = EnvironmentSetting.Count("{0}", DefaultSteps, MinSteps, MaxSteps);
 '@ -f (Get-UppercaseToken)))
-        (Get-E2ERow $lines).Line | Should -Be @(1)
+        (Get-E2ERow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'control: a const the file hands GetEnvironmentVariable as the variable name' {
         $lines = @((@'
@@ -762,7 +790,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
 '@ -f (Get-Word)), (@'
         var headed = string.Equals(Environment.GetEnvironmentVariable(HeadedVariable), HeadedEnabledValue, StringComparison.Ordinal);
 '@))
-        (Get-E2ERow $lines).Line | Should -Be @(1)
+        (Get-E2ERow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'control: the arguments of a multi-line SuppressMessage' {
         Get-E2ERow @((@'
@@ -792,7 +820,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
     It 'control: an inline script handed to EvaluateAsync' {
         Get-E2ERow @((@'
         await page.EvaluateAsync<string>("() => {1}.{2}.{0}");
-'@ -f (Get-Word), (Get-LowercaseToken), $script:pageTextTargets[0])) | Should -BeNullOrEmpty
+'@ -f (Get-Word), (Get-LowercaseToken), (Get-First $script:pageTextTargets))) | Should -BeNullOrEmpty
     }
     It 'control: a script wrapped onto the line after AddInitScriptAsync' {
         Get-E2ERow @((@'
@@ -931,7 +959,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
 '@ -f (Get-Word)), (@'
     private static string Describe(JsonElement root, string label) => label;
 '@))
-        (Get-E2ERow $lines).Line | Should -Be @(1)
+        (Get-E2ERow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'control: an OData system query option' {
         Get-E2ERow @((@'
@@ -940,7 +968,7 @@ Describe 'Rule 11 over the E2E positions that name something outside the test' {
     }
     It 'control: an OData annotation name' {
         Get-E2ERow @((@'
-        response["@odata.count"] = 0;
+        response["@odata.count"] = count;
 '@)) | Should -BeNullOrEmpty
     }
     It 'must-fire: an ordinary query key beside the OData names' {
@@ -984,7 +1012,7 @@ Describe 'Rule 11 over multi-line verbatim blocks' {
         (Get-E2ERow $script:verbatim).Disposition | Should -Be @($script:needsTriageDisposition)
     }
     It 'control: nothing inside the block is swept' {
-        (Get-E2ERow $script:verbatim).Line | Should -Be @(1)
+        (Get-E2ERow $script:verbatim).Line | Should -Be @(Get-LineNumber $script:verbatim (Get-First $script:verbatim))
     }
     It 'must-fire: a verbatim string that closes on its own line is still swept' {
         (Get-E2ERow @((@'
@@ -1017,8 +1045,8 @@ Describe 'Rule 11 over generated test data and named locals' {
 '@), (@'
             INSERT INTO {0} (id, name)
 '@ -f (Get-Word)), (@'
-            VALUES ($1, $2)
-'@), '            """;') | Should -BeNullOrEmpty
+            VALUES (${0}, ${1})
+'@ -f (Get-Number), (Get-Number)), '            """;') | Should -BeNullOrEmpty
     }
     It 'must-fire: a self-contained raw string is reported once, for triage' {
         (Get-UnitRow @((@'
@@ -1105,30 +1133,10 @@ Describe 'Rule 11 over generated test data and named locals' {
         Assert.Contains("{0}", executed[firstRow].Denomination, StringComparison.Ordinal);
 '@ -f (Get-Word)))).Disposition | Should -Contain $script:generateDisposition
     }
-    It 'must-fire: a magic number beside generator bounds' {
-        (Get-UnitRow @((@'
-        var pageOffset = Random.Shared.Next(1, {0}) + {1};
-'@ -f (Get-Number), (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
-    }
     It 'control: a generator scaled by arithmetic into a named local' {
         Get-UnitRow @((@'
-        var starRating = Random.Shared.Next(0, {0}) / HalfStarStep;
-'@ -f (Get-Number))) | Should -BeNullOrEmpty
-    }
-    It 'must-fire: a magic number beside a shared generator argument' {
-        (Get-UnitRow @((@'
-        var pageOffset = Generated.LowercaseToken({0}).Length + {1};
-'@ -f (Get-Number), (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
-    }
-    It 'must-fire: the argument of a per-project generator class' {
-        (Get-UnitRow @((@'
-        var localWord = TestValues.LowercaseToken({0});
-'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
-    }
-    It 'must-fire: an argument to a receiver that is not a generator' {
-        (Get-UnitRow @((@'
-        var unrelatedWord = Elsewhere.LowercaseToken({0});
-'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
+        var starRating = Random.Shared.Next(LowestStars, HighestStars) / HalfStarStep;
+'@)) | Should -BeNullOrEmpty
     }
     It 'must-fire: a generator passed as an argument is extracted to a named local' {
         (Get-UnitRow @((@'
@@ -1152,16 +1160,6 @@ Describe 'Rule 11 over generated test data and named locals' {
         var sessionKey = Guid.NewGuid().ToString("{0}");
 '@ -f (Get-UppercaseToken))) | Should -BeNullOrEmpty
     }
-    It 'control: a suffixed zero is a boundary' {
-        Get-UnitRow @((@'
-        Assert.Equal(0m, total);
-'@)) | Should -BeNullOrEmpty
-    }
-    It 'control: a zero-fraction one is a boundary' {
-        Get-UnitRow @((@'
-        Assert.Equal(1.0, average);
-'@)) | Should -BeNullOrEmpty
-    }
     It 'must-fire: a suffixed magic number' {
         (Get-UnitRow @((@'
         Assert.Equal({0}m, total);
@@ -1170,11 +1168,6 @@ Describe 'Rule 11 over generated test data and named locals' {
     It 'must-fire: a zero-fraction magic number' {
         (Get-UnitRow @((@'
         Assert.Equal({0}.0, average);
-'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
-    }
-    It 'must-fire: a fraction that starts with a zero' {
-        (Get-UnitRow @((@'
-        Assert.Equal(0.0{0}, average);
 '@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
     }
 }
@@ -1212,12 +1205,12 @@ Describe 'Rule 11 over a literal pinned against a member' {
     It 'must-fire: a collection expression compared to a local' {
         $lines = @((@'
         Assert.Equal(
-'@), (@'
+'@), ($flagged = (@'
             ["{0}", "{1}"],
-'@ -f (Get-Word), (Get-Word)), (@'
+'@ -f (Get-Word), (Get-Word))), (@'
             actualOptions);
 '@))
-        (Get-UnitRow $lines).Line | Should -Contain ($lines.Count - 1)
+        (Get-UnitRow $lines).Line | Should -Contain (Get-LineNumber $lines $flagged)
     }
     It 'control: a literal pinned against a production constant read under Act' {
         $lines = @((@'
@@ -1321,10 +1314,10 @@ Describe 'Rule 11 over a literal pinned against a member' {
     public void Unpinned()
 '@), '    {', (@'
         var counterName = Seed().First();
-'@), (@'
+'@), ($flagged = (@'
         Assert.Equal("{0}", counterName);
-'@ -f (Get-Word)), '    }')
-        (Get-UnitRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '    }')
+        (Get-UnitRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'must-fire: an expected-literals local compared to a computed collection' {
         $flagged = (@'
@@ -1365,10 +1358,10 @@ Describe 'Rule 11 over a literal pinned against a member' {
         var loopbackHost = "{0}{1}";
 '@ -f (Get-Word), (Get-LowercaseToken)))).Disposition | Should -Contain $script:generateDisposition
     }
-    It 'must-fire: a PascalCase config key is production-owned' {
+    It 'must-fire: a PascalCase config key is production-owned (<_>)' -ForEach @($script:configKeySuffixes) {
         (Get-UnitRow @((@'
         var configuredHost = "{0}{1}";
-'@ -f ((Get-UppercaseToken -Length 1) + (Get-Word)), (Get-Random -InputObject $script:configKeySuffixes)))).Disposition | Should -Contain $script:sutConstantDisposition
+'@ -f (Get-CapitalizedWord), ($_)))).Disposition | Should -Contain $script:sutConstantDisposition
     }
     It 'control: a SQL parameter name asked through Parameters.Contains' {
         Get-UnitRow @((@'
@@ -1424,7 +1417,7 @@ Describe 'Rule 11 over a literal pinned against a member' {
         Get-UnitRow @((@'
         Assert.True(
 '@), (@'
-            reach > 0,
+            reach > limit,
 '@), (@'
             "{10} {0} {9} {8} {1}, {7} {6} {5} {4} {3} {2} "
 '@ -f (Get-Word), (Get-Word), $aFixture, (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)), (@'
@@ -1474,7 +1467,7 @@ Describe 'Rule 11 over generator methods in a test file' {
         (Get-UnitRow @((@'
     private static int NewAttemptBudget()
 '@), '    {', (@'
-        return Random.Shared.Next(1, {0});
+        return Random.Shared.Next(Lowest, {0});
 '@ -f (Get-Number)), '    }')).Disposition | Should -Contain $script:moveToGeneratedDisposition
     }
     It 'must-fire: a RandomNumberGenerator generator' {
@@ -1506,7 +1499,7 @@ Describe 'Rule 11 over generator methods in a test file' {
 '@), '    }', (Get-BlankLine), ($flagged = (@'
     private static int NewAttemptBudget()
 '@)), '    {', (@'
-        return Random.Shared.Next(1, {0});
+        return Random.Shared.Next(Lowest, {0});
 '@ -f (Get-Number)), '    }')
         (Get-UnitRow $lines | Where-Object Disposition -EQ $script:moveToGeneratedDisposition).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
@@ -1557,10 +1550,10 @@ public sealed class FixtureAttributeHost
 [CollectionDefinition(AttributeCompelledName)]
 '@), (@'
 public sealed class FixtureAttributeHost
-'@), '{', (@'
+'@), '{', ($flagged = (@'
     public const string NoAttributeNamesThisOne = "{0}";
-'@ -f (Get-Word)), '}')
-        (Get-UnitRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '}')
+        (Get-UnitRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'must-fire: a const in a per-project generator class' {
         (Get-UnitRow @((@'
@@ -1586,7 +1579,7 @@ public sealed class FixtureAttributeHost
         (Get-UnitRow @((@'
     internal static string NewBlankRun()
 '@), '    {', (@'
-        return new string(' ', Random.Shared.Next(1, {0}));
+        return new string(' ', Random.Shared.Next(Lowest, {0}));
 '@ -f (Get-Number)), '    }')).Disposition | Should -Contain $script:moveToGeneratedDisposition
     }
 }
@@ -1664,20 +1657,22 @@ Describe 'Rule 11 over SQL text and assertion messages' {
 '@)) | Should -BeNullOrEmpty
     }
     It 'must-fire: a constant compared as a value' {
-        (Get-UnitRow @((@'
+        $lines = @((@'
         const string expectedLabel = "{0} {1}";
 '@ -f (Get-Word), (Get-Word)), (@'
         var actualLabel = Seed().First();
 '@), (@'
         Assert.Equal(expectedLabel, actualLabel);
-'@))).Line | Should -Be @(1)
+'@))
+        (Get-UnitRow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'must-fire: a reason-named constant compared as a value' {
-        (Get-UnitRow @((@'
+        $lines = @((@'
         const string reason = "{0} {1}";
 '@ -f (Get-Word), (Get-Word)), (@'
         Assert.Equal(reason, Seed().First());
-'@))).Line | Should -Be @(1)
+'@))
+        (Get-UnitRow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'control: SQL text passed to a helper that matches it against ExecutedSql' {
         $lines = @((@'
@@ -1712,7 +1707,7 @@ Describe 'Rule 11 over SQL text and assertion messages' {
 '@), (@'
         command => command.Name.Contains(label, StringComparison.Ordinal);
 '@))
-        (Get-UnitRow $lines).Line | Should -Be @(1)
+        (Get-UnitRow $lines).Line | Should -Be @(Get-LineNumber $lines (Get-First $lines))
     }
     It 'control: SQL text wrapped onto its own line before a CommandText receiver' {
         Get-UnitRow @((@'
@@ -1720,7 +1715,7 @@ Describe 'Rule 11 over SQL text and assertion messages' {
 '@), (@'
             "{0} = '{1}'",
 '@ -f (Get-Word), (Get-Word)), (@'
-            Commands()[0].CapturedCommandText,
+            Commands()[First].CapturedCommandText,
 '@), (@'
             StringComparison.Ordinal);
 '@)) | Should -BeNullOrEmpty
@@ -1732,19 +1727,19 @@ Describe 'Rule 11 over SQL text and assertion messages' {
     }
     It 'control: SQL text against a null-conditional CommandText' {
         Get-UnitRow @((@'
-        Assert.True(Commands()[0].CapturedCommandText?.Contains("{1} {0}", StringComparison.Ordinal) == true);
+        Assert.True(Commands()[First].CapturedCommandText?.Contains("{1} {0}", StringComparison.Ordinal) == true);
 '@ -f (Get-Word), $script:sqlFrom)) | Should -BeNullOrEmpty
     }
     It 'control: SQL text located with IndexOf on a sql receiver' {
         Get-UnitRow @((@'
-        var sql = Commands()[0].ExecutedSql;
+        var sql = Commands()[First].ExecutedSql;
 '@), (@'
-        Assert.True(sql.IndexOf("{2} {0} {1}", StringComparison.Ordinal) >= 0);
+        Assert.True(sql.IndexOf("{2} {0} {1}", StringComparison.Ordinal) >= Origin);
 '@ -f (Get-Word), (Get-LowercaseToken), $script:sqlFrom)) | Should -BeNullOrEmpty
     }
     It 'control: SQL text on the line after its ExecutedSql receiver' {
         Get-UnitRow @((@'
-        Assert.True(Commands()[0].ExecutedSql
+        Assert.True(Commands()[First].ExecutedSql
 '@), (@'
             .Contains("{1} {0}", StringComparison.Ordinal));
 '@ -f (Get-Word), $script:sqlInsertInto)) | Should -BeNullOrEmpty
@@ -1760,7 +1755,7 @@ Describe 'Rule 11 over SQL text and assertion messages' {
 '@), ($flagged = (@'
             "{0} {1}",
 '@ -f (Get-Word), (Get-Word))), (@'
-            Commands()[0].Name,
+            Commands()[First].Name,
 '@), (@'
             StringComparison.Ordinal);
 '@))
@@ -1768,9 +1763,9 @@ Describe 'Rule 11 over SQL text and assertion messages' {
     }
     It 'must-fire: IndexOf on a non-SQL receiver' {
         $lines = @((@'
-        var name = Commands()[0].Name;
+        var name = Commands()[First].Name;
 '@), (@'
-        Assert.True(name.IndexOf("{0} {1}", StringComparison.Ordinal) >= 0);
+        Assert.True(name.IndexOf("{0} {1}", StringComparison.Ordinal) >= Origin);
 '@ -f (Get-Word), (Get-Word)))
         (Get-UnitRow $lines).Line | Should -Be @($lines.Count)
     }
@@ -1837,10 +1832,10 @@ setGiven('{2} {0} {1}', async ({{ page }}) => {{}});
   if (typeof value !== '{5}') {{ throw new Error('{4} {0} {3} {2} {1}'); }}
 '@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
-    It 'control: the bounds of a random generator' {
-        Get-TsRow @((@'
-  const bounded = randomInt(1, {0});
-'@ -f (Get-Number))) | Should -BeNullOrEmpty
+    It 'must-fire: the bounds of a random generator' {
+        (Get-TsRow @((@'
+  const bounded = randomInt(lowest, {0});
+'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
     }
     It 'control: the title of a parameterized test' {
         Get-TsRow @((@'
@@ -1937,7 +1932,7 @@ setGiven('{2} {0} {1}', async ({{ page }}) => {{}});
     }
     It 'control: the quantifiers of a regular-expression literal' {
         Get-TsRow @((@'
-  assert.match(id, /^[0-9a-f]{{{0}}}-[0-9a-f]{{{1}}}$/);
+  assert.match(id, /^[\da-f]{{{0}}}-[\da-f]{{{1}}}$/);
 '@ -f (Get-Number), (Get-Number))) | Should -BeNullOrEmpty
     }
     It 'must-fire: numbers divided outside a regular expression' {
@@ -1981,10 +1976,10 @@ import {
     It 'must-fire: a value wrapped onto its own line' {
         $lines = @((@'
   await page.locator('#{0}').fill(
-'@ -f (Get-Word)), (@'
+'@ -f (Get-Word)), ($flagged = (@'
     '{0}',
-'@ -f (Get-Word)), '  );')
-        (Get-TsRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '  );')
+        (Get-TsRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'control: a Playwright page event name' {
         Get-TsRow @((@'
@@ -2021,10 +2016,10 @@ import {
   const display = await computedStyleOf(page, cardId, '{0}');
 '@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
-    It 'control: a parseInt radix' {
-        Get-TsRow @((@'
-  const radixed = parseInt(raw, 10);
-'@)) | Should -BeNullOrEmpty
+    It 'must-fire: a parseInt radix' {
+        (Get-TsRow @((@'
+  const radixed = parseInt(raw, {0});
+'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
     }
     It 'must-fire: a number beside a radix-less parseInt' {
         (Get-TsRow @((@'
@@ -2058,13 +2053,13 @@ import {
     }
     It 'must-fire: an HTTP status routes to a vendor owner' {
         (Get-TsRow @((@'
-  res.status(404).json({ detail: missingDetail });
-'@))).Disposition | Should -Contain $script:borrowDisposition
+  res.status({0}).json({{ detail: missingDetail }});
+'@ -f (Get-GeneratedNumber -Minimum $script:httpStatusLowest -Maximum $script:httpStatusHighest)))).Disposition | Should -Contain $script:borrowDisposition
     }
     It 'must-fire: an asserted HTTP status routes to a vendor owner' {
         (Get-TsRow @((@'
-  expect(response.status).toBe(401);
-'@))).Disposition | Should -Contain $script:borrowDisposition
+  expect(response.status).toBe({0});
+'@ -f (Get-GeneratedNumber -Minimum $script:httpStatusLowest -Maximum $script:httpStatusHighest)))).Disposition | Should -Contain $script:borrowDisposition
     }
     It 'control: the reason a test.skip gives' {
         Get-TsRow @((@'
@@ -2103,7 +2098,7 @@ Describe 'Rule 11 over TypeScript unit test data beside production text' {
         Get-TsUnitRow @((@'
   const origin = `${scheme}://${host}`;
 '@), (@'
-  const encoded = `${before}%26${after}`;
+  const encoded = `${before}%2F${after}`;
 '@)) | Should -BeNullOrEmpty
     }
     It 'must-fire: a plain literal after a URL template' {
@@ -2171,26 +2166,9 @@ import {{ lowercaseToken, newText }} from '{0}/{1}/{2}';
 import {{ lowercaseToken }} from '@{0}/{1}/{2}';
 '@ -f (Get-Word), (Get-Word), $script:generatorEntry)
     }
-    It 'control: a length handed to the shared generator' {
-        Get-TsRow @($script:routed, (@'
+    It 'must-fire: a length handed to the shared generator' {
+        $lines = @($script:routed, (@'
   const shortWord = lowercaseToken({0});
-'@ -f (Get-Number))) | Should -BeNullOrEmpty
-    }
-    It 'must-fire: a length handed to a local helper of no import' {
-        $lines = @($script:routed, (@'
-  const localWord = localToken({0});
-'@ -f (Get-Number)))
-        (Get-TsRow $lines).Line | Should -Be @($lines.Count)
-    }
-    It 'must-fire: a number beside a shared generator call' {
-        $lines = @($script:routed, (@'
-  const stretched = lowercaseToken({0}).length + {1};
-'@ -f (Get-Number), (Get-Number)))
-        (Get-TsRow $lines).Line | Should -Be @($lines.Count)
-    }
-    It 'must-fire: a length handed to a testing entry of a scope the repo does not route' {
-        $lines = @($script:unrouted, (@'
-  const publicWord = lowercaseToken({0});
 '@ -f (Get-Number)))
         (Get-TsRow $lines).Line | Should -Be @($lines.Count)
     }
@@ -2240,10 +2218,10 @@ Describe 'Rule 11 over API member names in TypeScript tests' {
   expect(next?.tagName, '{3} {0} {4} {3} {1}').toBe('{2}');
 '@ -f (Get-Word), (Get-Word), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
-    It 'control: the string form of an allowed number' {
-        Get-TsRow @((@'
-  expect(offset).toBe('0');
-'@)) | Should -BeNullOrEmpty
+    It 'must-fire: the string form of a number' {
+        (Get-TsRow @((@'
+  expect(offset).toBe('{0}');
+'@ -f (Get-Number)))).Disposition | Should -Contain $script:generateDisposition
     }
     It 'control: an assertion message wrapped onto its own line' {
         Get-TsRow @((@'
@@ -2274,10 +2252,10 @@ Describe 'Rule 11 over API member names in TypeScript tests' {
   expect(list).toEqual([
 '@), (@'
     first,
-'@), (@'
+'@), ($flagged = (@'
     '{0}',
-'@ -f (Get-Word)), '  ]);')
-        (Get-TsRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '  ]);')
+        (Get-TsRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'control: a status line written to process.stdout' {
         Get-TsRow @((@'
@@ -2309,11 +2287,6 @@ Describe 'Rule 11 over API member names in TypeScript tests' {
   const cityRows = prefixLocator(locatorFor('{0}'), prefix);
 '@ -f (Get-Word)))).Disposition | Should -Contain $script:generateDisposition
     }
-    It 'control: the percentage form of zero' {
-        Get-TsRow @((@'
-  expect(progress).toContain('0%');
-'@)) | Should -BeNullOrEmpty
-    }
     It 'must-fire: any other percentage' {
         (Get-TsRow @((@'
   expect(progress).toContain('{0}%');
@@ -2342,10 +2315,10 @@ Describe 'Rule 11 over API member names in TypeScript tests' {
   template: `
 '@), (@'
     <p>{0}</p>
-'@ -f (Get-Word)), '  `,', (@'
+'@ -f (Get-Word)), '  `,', ($flagged = (@'
   providers: ['{0}'],
-'@ -f (Get-Word)), '})')
-        (Get-TsRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '})')
+        (Get-TsRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
     It 'control: a component input name handed to setInput' {
         Get-TsRow @((@'
@@ -2373,10 +2346,10 @@ it.each([
   [first, second],
 '@), (@'
 ])('{4} {3} {0} {2} %{1}', (value) => {{
-'@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)), (@'
+'@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)), ($flagged = (@'
   const city = '{0}';
-'@ -f (Get-Word)), '});')
-        (Get-TsRow $lines).Line | Should -Be @(($lines.Count - 1))
+'@ -f (Get-Word))), '});')
+        (Get-TsRow $lines).Line | Should -Be @(Get-LineNumber $lines $flagged)
     }
 }
 
@@ -2412,12 +2385,12 @@ Describe 'Rule 11 over TypeScript message shapes' {
 '@), (@'
       message: '{5} {0} {4} {3} {2} {1}',
 '@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)), '    })', (@'
-    .toBe(0);
+    .toBe(expected);
 '@)) | Should -BeNullOrEmpty
     }
     It 'control: the message option of an inline expect.poll' {
         Get-TsRow @((@'
-  await expect.poll(() => count(), {{ message: '{3} {0} {2} {1}' }}).toBe(0);
+  await expect.poll(() => count(), {{ message: '{3} {0} {2} {1}' }}).toBe(expected);
 '@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a message key in a data object' {
@@ -2464,8 +2437,8 @@ import {{ test as setup, expect }} from '@{1}/{0}';
 Describe 'Rule 11 over an ESLint RuleTester spec' {
     BeforeAll {
         $script:testerOptions = (@'
-const ruleTester = new RuleTester({{ languageOptions: {{ ecmaVersion: 2022, sourceType: '{0}' }} }});
-'@ -f (Get-LowercaseToken))
+const ruleTester = new RuleTester({{ languageOptions: {{ ecmaVersion: {1}, sourceType: '{0}' }} }});
+'@ -f (Get-LowercaseToken), (Get-Number))
         $script:testerHead = @((@'
 import {{ RuleTester }} from '{0}';
 '@ -f (Get-LowercaseToken)), (Get-BlankLine), $script:testerOptions)
@@ -2482,7 +2455,7 @@ ruleTester.run('{2}-{0}-{1}', rule, {{
   valid: [{{ name: '{5} {0} {4}', code: SCAFFOLD_HEADER + '{3} {2} = {1};' }}],
 '@ -f (Get-Word), (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         $script:testerInvalid = (@'
-  invalid: [{{ code: '{0}.{1}({2});', options: [{{ navigationMethods: ['{1}'] }}], errors: 1 }}],
+  invalid: [{{ code: '{0}.{1}({2});', options: [{{ navigationMethods: ['{1}'] }}], errors: expectedErrors }}],
 '@ -f (Get-Word), (Get-LowercaseToken), (Get-LowercaseToken))
         $script:testerLines = $script:testerHead + @($script:testerCity, $script:testerScaffold, (Get-BlankLine), $script:testerRun, $script:testerValid, $script:testerInvalid, '});')
         $script:testerFound = (Get-TsRow -Lines $script:testerLines).Line
@@ -2527,13 +2500,13 @@ ruleTester.run('{0}', rule, {{ valid: [{{ code: {1}('{2}("/{3}");') }}] }});
         $lines = $script:testerHead + (@'
 ruleTester.run('{0}', rule, {{ valid: [{{ code: '{1}("");' }}] }});
 '@ -f (Get-Word), (Get-Word))
-        @(Get-TsRow -Lines $lines).Count | Should -Be 0
+        @(Get-TsRow -Lines $lines) | Should -BeNullOrEmpty
     }
     It 'control: a rule option after the source under lint' {
         $lines = $script:testerHead + (@'
 ruleTester.run('{0}', rule, {{ valid: [{{ code: '{1}();', options: [{{ {2}: ['{3}'] }}] }}] }});
 '@ -f (Get-Word), (Get-Word), (Get-Word), (Get-Word))
-        @(Get-TsRow -Lines $lines).Count | Should -Be 0
+        @(Get-TsRow -Lines $lines) | Should -BeNullOrEmpty
     }
 }
 
@@ -2633,7 +2606,7 @@ page.locator('#{0}')
     It 'must-fire: reading the body inner text' {
         Get-TsRow -Rule $script:selectionRule -Lines @((@'
   const visibleText = await page.locator('{0}').innerText();
-'@ -f $script:pageTextTargets[0])) | Should -Not -BeNullOrEmpty
+'@ -f (Get-First $script:pageTextTargets))) | Should -Not -BeNullOrEmpty
     }
     It 'must-fire: reading the page markup' {
         Get-TsRow -Rule $script:selectionRule -Lines @((@'
@@ -2643,12 +2616,12 @@ page.locator('#{0}')
     It 'must-fire: textContent of the body' {
         Get-TsRow -Rule $script:selectionRule -Lines @((@'
   expect(await page.textContent('{0}')).toContain(expectedName);
-'@ -f $script:pageTextTargets[0])) | Should -Not -BeNullOrEmpty
+'@ -f (Get-First $script:pageTextTargets))) | Should -Not -BeNullOrEmpty
     }
     It 'control: an id that merely contains body' {
         Get-TsRow -Rule $script:selectionRule -Lines @((@'
   await expect(page.locator('#{0}-{1}')).toBeVisible();
-'@ -f (Get-Word), $script:pageTextTargets[0])) | Should -BeNullOrEmpty
+'@ -f (Get-Word), (Get-First $script:pageTextTargets))) | Should -BeNullOrEmpty
     }
     It 'control: reading an attribute' {
         Get-TsRow -Rule $script:selectionRule -Lines @((@'
@@ -2686,7 +2659,7 @@ page.locator('#{0}')
     It 'must-fire: TextContentAsync of the body' {
         Get-CSharpCopyAssertion @((@'
         var bodyText = await page.TextContentAsync("{0}");
-'@ -f $script:pageTextTargets[0])) | Should -Not -BeNullOrEmpty
+'@ -f (Get-First $script:pageTextTargets))) | Should -Not -BeNullOrEmpty
     }
     It 'must-fire: ContentAsync of the page' {
         Get-CSharpCopyAssertion @((@'
@@ -2696,7 +2669,7 @@ page.locator('#{0}')
     It 'must-fire: InnerTextAsync of the body locator' {
         Get-CSharpCopyAssertion @((@'
         var bodyInnerText = await page.Locator("{0}").InnerTextAsync();
-'@ -f $script:pageTextTargets[0])) | Should -Not -BeNullOrEmpty
+'@ -f (Get-First $script:pageTextTargets))) | Should -Not -BeNullOrEmpty
     }
     It 'control: ToHaveAttributeAsync' {
         Get-CSharpCopyAssertion @((@'

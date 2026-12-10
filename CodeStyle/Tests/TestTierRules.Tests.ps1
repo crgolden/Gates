@@ -8,7 +8,12 @@ BeforeAll {
 
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
     function Get-PythonTestName { "$script:pythonTestPrefix$(Get-LowercaseToken)" }
-    function Get-ModuleName([int]$Parts = (Get-GeneratedNumber -Maximum $script:generatedTokenLength)) { @(1..$Parts | ForEach-Object { Get-LowercaseToken }) -join $script:pythonModuleSeparator }
+    function Get-ModuleName([int]$Parts = (Get-GeneratedNumber -Maximum $script:generatedTokenLength)) { @([string[]]::new($Parts) | ForEach-Object { Get-LowercaseToken }) -join $script:pythonModuleSeparator }
+    function Get-Last([object[]]$Items) {
+        $last = $null
+        foreach ($item in $Items) { $last = $item }
+        $last
+    }
 }
 
 Describe 'Get-TestTierFinding' {
@@ -29,7 +34,7 @@ Describe 'Get-TestTierFinding' {
 ${0} = {1}
 '@ -f (Get-LowercaseToken), (Get-GeneratedNumber)))
         $row.Disposition | Should -Be @($script:moveToUnitDisposition)
-        $row.Line | Should -Be @(1)
+        $row.Line | Should -Be @($script:fileFindingLine)
     }
     It 'control: an integration test that starts a process' {
         Get-TierRow -Extension $script:powerShellScriptExtension -Area $script:scanIntegrationArea -Lines @((@'
@@ -45,12 +50,13 @@ ${0} = {1}
         $test = (@'
 def {0}():
 '@ -f (Get-PythonTestName))
-        $lines = @((@'
+        $through = @((@'
 import subprocess
-'@), $test, (@'
+'@), $test)
+        $lines = $through + @((@'
     assert True
 '@))
-        (Get-TierRow -Extension $script:pythonModuleExtension -Area $script:scanIntegrationArea -Lines $lines).Line | Should -Be @([array]::IndexOf($lines, $test) + 1)
+        (Get-TierRow -Extension $script:pythonModuleExtension -Area $script:scanIntegrationArea -Lines $lines).Line | Should -Be @($through.Count)
     }
     It 'control: a Python integration test function that starts a process' {
         $lines = Split-Fixture (@'
@@ -98,7 +104,7 @@ ${0} = Join-Path ${1} '{2}{3}'
     It 'control: another variable called with & starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @($script:assignment, (@'
 & ${0} -{1}
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a variable holding a script, called with &, starts nothing' {
         $script = Get-LowercaseToken
@@ -106,12 +112,12 @@ ${0} = Join-Path ${1} '{2}{3}'
 ${0} = Join-Path ${1} '{2}{3}'
 '@ -f $script, (Get-LowercaseToken), (Get-LowercaseToken), $script:powerShellScriptExtension), (@'
 & ${0}
-'@ -f $script)) | Should -HaveCount 0
+'@ -f $script)) | Should -BeNullOrEmpty
     }
     It 'control: a variable holding an executable in a Python file starts nothing' {
         Get-LaunchRaw $script:pythonModuleExtension @($script:assignment, (@'
 & ${0}
-'@ -f $script:program)) | Should -HaveCount 0
+'@ -f $script:program)) | Should -BeNullOrEmpty
     }
 }
 
@@ -136,13 +142,14 @@ Describe 'Get-PythonImportBinding' {
     }
     It 'must-bind: a parenthesized from-import spanning lines' {
         $module = Get-ModuleName
-        $names = @((Get-LowercaseToken), (Get-LowercaseToken))
+        $firstName, $secondName = (Get-LowercaseToken), (Get-LowercaseToken)
+        $names = @($firstName, $secondName)
         $lines = Split-Fixture (@'
 {0} {1} {2} (
     {3}{5}
     {4}{5}
 )
-'@ -f $script:pythonFromKeyword, $module, $script:pythonImportKeyword, $names[0], $names[1], $script:pythonImportJoin)
+'@ -f $script:pythonFromKeyword, $module, $script:pythonImportKeyword, $firstName, $secondName, $script:pythonImportJoin)
         @(Get-PythonImportBinding -Lines $lines).Member | Should -Be $names
     }
     It 'control: a relative import binds nothing' {
@@ -165,10 +172,10 @@ Describe 'ConvertTo-PythonModuleName and ConvertTo-PythonModuleIndex' {
         ConvertTo-PythonModuleName -RelativePath "$($parts -join '/')/$script:pythonPackageModule$script:pythonModuleExtension" | Should -Be ($parts -join $script:pythonModuleSeparator)
     }
     It 'must-index: a module under each of its dotted tails' {
-        $parts = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+        $root, $middle, $leaf = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $handle = Get-LowercaseToken
-        $index = ConvertTo-PythonModuleIndex -Modules @([pscustomobject]@{ Name = $parts -join $script:pythonModuleSeparator; Handle = $handle })
-        @($index[$parts[1..($parts.Count - 1)] -join $script:pythonModuleSeparator], $index[$parts[-1]]) | Should -Be @($handle, $handle)
+        $index = ConvertTo-PythonModuleIndex -Modules @([pscustomobject]@{ Name = @($root, $middle, $leaf) -join $script:pythonModuleSeparator; Handle = $handle })
+        @($index["$middle$($script:pythonModuleSeparator)$leaf"], $index[$leaf]) | Should -Be @($handle, $handle)
     }
     It 'control: a module''s whole name wins over another module''s tail' {
         $leaf = Get-LowercaseToken
@@ -183,7 +190,7 @@ Describe 'Get-PythonReachedName' {
         function Get-Reached([string[]]$Lines, [hashtable]$Sources) {
             $modules = @{}
             foreach ($name in $Sources.Keys) { $modules[$name] = $name }
-            @(Get-PythonReachedName -Lines $Lines -Modules $modules -ReadLines { $Sources[$args[0]] }.GetNewClosure() -Memo @{})
+            @(Get-PythonReachedName -Lines $Lines -Modules $modules -ReadLines { param($module) $Sources[$module] }.GetNewClosure() -Memo @{})
         }
         $script:launcher = Get-LowercaseToken
         $script:quiet = Get-LowercaseToken
@@ -229,12 +236,14 @@ def {4}():
         $first = Get-ModuleName
         $second = Get-ModuleName
         $name = Get-LowercaseToken
-        $cycle = @'
+        function Get-Cycle([string]$Imported) {
+            Split-Fixture (@'
 {0} {1}
 def {2}():
     {1}.{2}()
-'@
-        $sources = @{ $first = Split-Fixture ($cycle -f $script:pythonImportKeyword, $second, $name); $second = Split-Fixture ($cycle -f $script:pythonImportKeyword, $first, $name) }
+'@ -f $script:pythonImportKeyword, $Imported, $name)
+        }
+        $sources = @{ $first = Get-Cycle $second; $second = Get-Cycle $first }
         Get-Reached @("$script:pythonFromKeyword $first $script:pythonImportKeyword $name") $sources | Should -BeNullOrEmpty
     }
     It 'control: a module the repo does not hold reaches nothing' {
@@ -244,24 +253,24 @@ def {2}():
 
 Describe 'Get-ProcessLaunchLine in Python' {
     It 'must-fire: subprocess.run starts a process' {
-        Get-LaunchRaw $script:pythonModuleExtension @((@'
+        Get-LaunchRaw $script:pythonModuleExtension @(($source = (@'
     {0} = subprocess.run([sys.executable, {1}], capture_output=True)
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken)))) | Should -Be $source
     }
     It 'must-fire: os.system starts a process' {
-        Get-LaunchRaw $script:pythonModuleExtension @((@'
+        Get-LaunchRaw $script:pythonModuleExtension @(($source = (@'
     os.system({0})
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'must-fire: a launching name imported from subprocess starts a process' {
-        Get-LaunchRaw $script:pythonModuleExtension @((@'
+        Get-LaunchRaw $script:pythonModuleExtension @(($source = (@'
 from subprocess import PIPE, run
-'@)) | Should -HaveCount 1
+'@))) | Should -Be $source
     }
     It 'control: a type imported from subprocess starts nothing' {
         Get-LaunchRaw $script:pythonModuleExtension @((@'
 from subprocess import CompletedProcess
-'@)) | Should -HaveCount 0
+'@)) | Should -BeNullOrEmpty
     }
     It 'control: a launch held as a string starts nothing' {
         $launch = (@'
@@ -269,85 +278,86 @@ subprocess.run([sys.executable])
 '@)
         Get-LaunchRaw $script:pythonModuleExtension @((@'
     {0} = "{1}"
-'@ -f (Get-LowercaseToken), $launch)) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), $launch)) | Should -BeNullOrEmpty
     }
     It 'control: a launch named in a comment starts nothing' {
         Get-LaunchRaw $script:pythonModuleExtension @((@'
     # subprocess.Popen {0}
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a launch inside a docstring starts nothing' {
         Get-LaunchRaw $script:pythonModuleExtension (Split-Fixture (@'
     """
     os.system("{0}")
     """
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: an in-process call starts nothing' {
         Get-LaunchRaw $script:pythonModuleExtension @((@'
     {0} = {1}({2})
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-ProcessLaunchLine in PowerShell' {
     It 'must-fire: git in command position in a module file' {
-        Get-LaunchRaw $script:powerShellModuleExtension @((@'
+        Get-LaunchRaw $script:powerShellModuleExtension @(($source = (@'
     git {0}
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'must-read: every script extension the node arm reads' {
         @($script:scriptExtensions | Where-Object { Test-ProcessLaunchExtension -Extension $_ }) | Should -HaveCount $script:scriptExtensions.Count
     }
     It 'must-fire: git in command position' {
-        Get-LaunchRaw $script:powerShellScriptExtension @((@'
+        Get-LaunchRaw $script:powerShellScriptExtension @(($source = (@'
 & git -C ${0} status --porcelain
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'control: a usage line inside a block comment starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension (Split-Fixture (@'
 <#
     pwsh -File {0}/{1}{2} [-Only <{3}>]
 #>
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken), $script:powerShellScriptExtension, (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), $script:powerShellScriptExtension, (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a launch after a closed block comment still counts' {
-        Get-LaunchRaw $script:powerShellScriptExtension (Split-Fixture (@'
+        $lines = Split-Fixture (@'
 <#
     pwsh -File {0}{1}
 #>
 & pwsh -File ${2}
-'@ -f (Get-LowercaseToken), $script:powerShellScriptExtension, (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken), $script:powerShellScriptExtension, (Get-LowercaseToken))
+        Get-LaunchRaw $script:powerShellScriptExtension $lines | Should -Be (Get-Last $lines)
     }
     It 'control: a Pester assertion that a mock was invoked starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
-        Should -Invoke Start-Process -Times 1 -Exactly
-'@)) | Should -HaveCount 0
+        Should -Invoke Start-Process -Times {0} -Exactly
+'@ -f (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: a hashtable key named like a command starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
         [pscustomobject]@{{ Git = ${0}; {1} = ${2} }}
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a key named like a command, padded to align its = with the keys above, starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
             Git         = @{{ {0} = '{1}'; {2} = '{3}' }}
-'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: Start-Process' {
-        Get-LaunchRaw $script:powerShellScriptExtension @((@'
+        Get-LaunchRaw $script:powerShellScriptExtension @(($source = (@'
 Start-Process -FilePath ${0} -Wait
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'must-fire: a quoted .exe called with &' {
-        Get-LaunchRaw $script:powerShellScriptExtension @((@'
+        Get-LaunchRaw $script:powerShellScriptExtension @(($source = (@'
 & '{0}' /quiet
-'@ -f (Join-Path $TestDrive "$(Get-LowercaseToken)$script:windowsExecutableExtension"))) | Should -HaveCount 1
+'@ -f (Join-Path $TestDrive "$(Get-LowercaseToken)$script:windowsExecutableExtension")))) | Should -Be $source
     }
     It 'control: a PowerShell script called in-process starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
 & ${0} -Path ${1}
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: git held as a string starts nothing' {
         $held = (@'
@@ -355,24 +365,24 @@ git status
 '@)
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
 ${0} = '{1}'
-'@ -f (Get-LowercaseToken), $held)) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), $held)) | Should -BeNullOrEmpty
     }
     It 'control: a Pester Mock of Start-Process starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
         Mock Start-Process {{ $script:{0} }}
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a launch inside a here-string starts nothing' {
         Get-LaunchRaw $script:powerShellScriptExtension (Split-Fixture (@'
 ${0} = @"
 & git status
 "@
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a real TcpListener opens a real endpoint' {
-        Get-LaunchRaw $script:powerShellScriptExtension @((@'
-${0} = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 1
+        Get-LaunchRaw $script:powerShellScriptExtension @(($source = (@'
+${0} = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, {1})
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber)))) | Should -Be $source
     }
     It 'control: a TcpListener named in a string opens nothing' {
         $held = (@'
@@ -380,7 +390,7 @@ ${0} = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 '@)
         Get-LaunchRaw $script:powerShellScriptExtension @((@'
 ${0} = '{1}'
-'@ -f (Get-LowercaseToken), $held)) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), $held)) | Should -BeNullOrEmpty
     }
 }
 
@@ -389,29 +399,29 @@ Describe 'Get-ProcessLaunchLine in TypeScript and C#' {
         $module = (@'
 node:child_process
 '@)
-        Get-LaunchRaw $script:typeScriptExtension @((@'
+        Get-LaunchRaw $script:typeScriptExtension @(($source = (@'
 import {{ spawn }} from '{0}';
-'@ -f $module)) | Should -HaveCount 1
+'@ -f $module))) | Should -Be $source
     }
     It 'must-fire: spawn starts a process' {
-        Get-LaunchRaw $script:typeScriptExtension @((@'
+        Get-LaunchRaw $script:typeScriptExtension @(($source = (@'
 const {0} = spawn('{1}', ['{2}']);
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'control: RegExp exec starts nothing' {
         Get-LaunchRaw $script:typeScriptExtension @((@'
 const {0} = {1}.exec({2});
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: Process.Start in C#' {
-        Get-LaunchRaw $script:csharpSourceExtension @((@'
+        Get-LaunchRaw $script:csharpSourceExtension @(($source = (@'
 using var {0} = Process.Start("{1}", "{2}");
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 1
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)))) | Should -Be $source
     }
     It 'control: an extension with no launch pattern reports nothing' {
         Get-LaunchRaw ".$(Get-LowercaseToken)" @((@'
 subprocess.run({0})
-'@ -f (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
 }
 
@@ -479,7 +489,7 @@ def {0}():
     It 'control: a test calling the adapter its file is named for is not named' {
         Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, (@'
 def {0}({1}):
-'@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -BeNullOrEmpty
     }
     It 'must-fire: a test of the adapter''s file that reaches it only through a fixture is named' {
         $test = (@'
@@ -498,7 +508,7 @@ def {0}({1}):
     It 'control: a test calling the adapter its file imports from a package is not named' {
         Get-UnreachedAdapter $script:adapterFile @("$script:pythonFromKeyword $(Get-ModuleName) $script:pythonImportKeyword $script:adapterModule", (@'
 def {0}({1}):
-'@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), $script:directory), $script:adapterCall) | Should -BeNullOrEmpty
     }
     It 'control: a test calling the adapter its file imports by its dotted name is not named' {
         $whole = "$(Get-ModuleName)$script:pythonModuleSeparator$script:adapterModule"
@@ -506,13 +516,13 @@ def {0}({1}):
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:directory), (@'
     assert {0}.{1}({2})
-'@ -f $whole, (Get-LowercaseToken), $script:directory)) | Should -HaveCount 0
+'@ -f $whole, (Get-LowercaseToken), $script:directory)) | Should -BeNullOrEmpty
     }
     It 'control: a test handing the adapter to a helper as the port it checks is not named' {
         Get-UnreachedAdapter $script:adapterFile @($script:importAdapter, (@'
 def {0}():
     {1}.{2}({3}, {4})
-'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), $script:adapterModule, (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), $script:adapterModule, (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a test naming only a longer word that starts with the adapter''s name is named' {
         $test = (@'
@@ -609,7 +619,7 @@ def {0}(
     {1}, {2}
 ):
     {3}({2})
-'@ -f (Get-PythonTestName), (Get-LowercaseToken), $name, $script:helperName))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), (Get-LowercaseToken), $name, $script:helperName))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a test whose wrapped signature closes at the def indent and whose body starts no process is named' {
         $name = Get-LowercaseToken
@@ -627,36 +637,36 @@ def {0}(
         Get-Unlaunched ($script:helper + (Split-Fixture (@'
 def {0}({1}):
     {1}.{2}({3}={4})
-'@ -f (Get-PythonTestName), $runner, (Get-LowercaseToken), (Get-LowercaseToken), $script:helperName))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), $runner, (Get-LowercaseToken), (Get-LowercaseToken), $script:helperName))) | Should -BeNullOrEmpty
     }
     It 'control: a test taking a launching fixture in its signature is not named' {
         Get-Unlaunched ($script:helper + (Split-Fixture (@'
 def {0}({1}):
     assert {1}
-'@ -f (Get-PythonTestName), $script:helperName))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), $script:helperName))) | Should -BeNullOrEmpty
     }
     It 'control: a test calling a name another module starts a process through is not named' {
         $test = (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:script)
         @(Get-PythonTestsStartingNoProcess -Lines @($test, (@'
-    assert {0}({1}) == 0
-'@ -f $script:called, $script:script)) -LaunchLines @() -Reached @($script:called)) | Should -HaveCount 0
+    assert {0}({1}) == {2}
+'@ -f $script:called, $script:script, (Get-GeneratedNumber))) -LaunchLines @() -Reached @($script:called)) | Should -BeNullOrEmpty
     }
     It 'must-fire: the same test reaching no launching name is named' {
         $test = (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:script)
         Get-Unlaunched @($test, (@'
-    assert {0}({1}) == 0
-'@ -f $script:called, $script:script)) | Should -Be @($test)
+    assert {0}({1}) == {2}
+'@ -f $script:called, $script:script, (Get-GeneratedNumber))) | Should -Be @($test)
     }
     It 'must-fire: a test reaching only another launching name is named' {
         $test = (@'
 def {0}({1}):
 '@ -f (Get-PythonTestName), $script:script)
         @(Get-PythonTestsStartingNoProcess -Lines @($test, (@'
-    assert {0}({1}) == 0
-'@ -f $script:called, $script:script)) -LaunchLines @() -Reached @(Get-LowercaseToken) | ForEach-Object Raw) | Should -Be @($test)
+    assert {0}({1}) == {2}
+'@ -f $script:called, $script:script, (Get-GeneratedNumber))) -LaunchLines @() -Reached @(Get-LowercaseToken) | ForEach-Object Raw) | Should -Be @($test)
     }
 }

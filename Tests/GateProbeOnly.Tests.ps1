@@ -21,6 +21,10 @@ BeforeAll {
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     function Get-ProbedPath([string]$Suffix) { "$(Get-LowercaseToken)/$(Get-LowercaseToken)$Suffix" }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
     function Get-RuffCall([string[]]$Arguments, [string]$File) { (@($script:ruffModule) + $Arguments + @($File)) -join ' ' }
 }
 
@@ -28,11 +32,11 @@ Describe 'Get-ProbeLintFailure' {
     BeforeEach {
         $script:finding = Get-LowercaseToken
         $script:python = Get-ProbedPath -Suffix $script:pythonSuffix
-        $script:powerShell = Get-ProbedPath -Suffix (Get-Random -InputObject $script:powerShellLintSuffixes)
+        $script:powerShell = Get-ProbedPath -Suffix (Get-First $script:powerShellLintSuffixes)
     }
     It 'must-fail: a probed Python file ruff reports fails the probe, naming the finding' {
         Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
-        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = 1; Output = [string[]]@($script:finding) } } -ParameterFilter {
+        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = $script:commandFailed; Output = [string[]]@($script:finding) } } -ParameterFilter {
             $Command -eq $script:pythonCommand -and ($Arguments -join ' ') -in @(
                 (Get-RuffCall -Arguments $script:ruffCheckArguments -File $script:python),
                 (Get-RuffCall -Arguments $script:ruffFormatArguments -File $script:python)) }
@@ -42,12 +46,12 @@ Describe 'Get-ProbeLintFailure' {
         Get-ProbeLintFailure -file $script:python | Should -BeExactly ($script:ruffProbeFailure -f ($lines -join $script:lintFindingJoin))
     }
     It 'must-lint: a Python suffix in capitals is still linted' {
-        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@() } }
+        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() } }
         Get-ProbeLintFailure -file ($script:python.ToUpperInvariant()) | Should -BeNullOrEmpty
         Should -Invoke Invoke-GateCommandWithError -Times $script:ruffRuns.Count -Exactly
     }
     It 'control: a probed Python file ruff passes leaves the probe to run' {
-        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@() } }
+        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() } }
         Get-ProbeLintFailure -file $script:python | Should -BeNullOrEmpty
         Should -Invoke Invoke-GateCommandWithError -Times $script:ruffRuns.Count -Exactly
     }

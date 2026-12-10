@@ -22,6 +22,8 @@ $script:inlineDataCategory = 'inlinedata-{0}'
 $script:magicStringCategory = 'magic-string'
 $script:magicNumberCategory = 'magic-number'
 $script:httpStatusCategory = 'http-status-code'
+$script:httpStatusLowest = 100
+$script:httpStatusHighest = 599
 $script:copiedProductionCategory = 'copied-production-text'
 $script:copyAssertionCategory = 'copy-assertion'
 $script:pageTextReadCategory = 'page-text-read'
@@ -68,10 +70,6 @@ $script:oauthParameters = @('client_id', 'client_secret', 'grant_type', 'refresh
 $prodIdentifierPattern = '^(' + ((@($script:protocolIdentifiers) + $script:protocolIdentifierShapes + $script:mediaTypes + $script:oauthParameters) -join '|') + ')$'
 $script:configKeySuffixes = @('ConnectionString', 'Endpoint', 'Uri', 'Url', 'Host', 'Port', 'Key', 'Secret')
 $script:configKeyPattern = '^[\w.]+(' + ($script:configKeySuffixes -join '|') + ')$'
-$script:numericBoundaries = @('0', '1', '2147483647', '-2147483648', '9223372036854775807')
-$script:numericBoundaryPattern = '^-?(' + ($script:numericBoundaries -join '|') + ')$'
-$script:numericSuffixes = 'dmfLuUL'
-$script:numericSuffixPattern = '[' + $script:numericSuffixes + ']+$'
 $script:odataOptionMark = '$'
 $script:odataSystemOptions = @('filter', 'orderby', 'top', 'skip', 'count', 'select', 'expand', 'search', 'apply', 'format')
 $script:odataOptionPattern = '^' + [regex]::Escape($script:odataOptionMark) + '(' + ($script:odataSystemOptions -join '|') + ')$'
@@ -224,7 +222,6 @@ function Test-TsLineHasDataLiteral([string]$code, [string]$wrappedPrefix, [strin
 function Test-TsLiteralBodyIsData([string]$body) {
     if ($body -notmatch '[A-Za-z0-9]') { return $false }
     if (($body -replace '\\(?:[nrtbfv0\\''"`]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})', '') -notmatch '[A-Za-z0-9]') { return $false }
-    if ($body -match '^(?:0|1|-1)%?$') { return $false }
     return -not ($body -match '^#[A-Za-z][\w-]*$' -or $body -match '^\[id[\^$*~|]?=[^\]]*\]$' -or $body -match '^--[a-z][\w-]*$')
 }
 
@@ -271,15 +268,10 @@ function Test-TsRuleTesterPosition([string]$before) {
 function Get-TsNumberFinding([string]$code) {
     $blanked = $tsQuotedLiteral.Replace($code, "''")
     $blanked = $tsRegexLiteral.Replace($blanked, '/re/')
-    if ($script:TsGeneratorNames -and $script:TsGeneratorNames.Count -gt 0) {
-        $callee = ($script:TsGeneratorNames | ForEach-Object { [regex]::Escape($_) }) -join '|'
-        $blanked = [regex]::Replace($blanked, "(?<![\w.])((?:$callee)\s*\()[^()]*\)", '$1)')
-    }
     foreach ($m in $tsNumericLiteral.Matches($blanked)) {
-        if ($m.Value -in @('0', '1', '-1')) { continue }
         if (Test-TsNumberPositionIsAllowed -before $blanked.Substring(0, $m.Index)) { continue }
-        $statusCode = 0
-        if ([int]::TryParse($m.Value, [ref]$statusCode) -and $statusCode -ge 100 -and $statusCode -le 599 -and $code -match '(?i)status') {
+        $statusCode = $script:httpStatusLowest
+        if ([int]::TryParse($m.Value, [ref]$statusCode) -and $statusCode -ge $script:httpStatusLowest -and $statusCode -le $script:httpStatusHighest -and $code -match '(?i)status') {
             return @{ Category = $script:httpStatusCategory; Disposition = $script:borrowDisposition }
         }
         return @{ Category = $script:magicNumberCategory; Disposition = $script:generateDisposition }
@@ -289,8 +281,6 @@ function Get-TsNumberFinding([string]$code) {
 function Test-TsNumberPositionIsAllowed([string]$before) {
     if (([regex]::Matches($before, '`')).Count % 2 -eq 1) { return $true }
     if ($before -match $tsStructuralLiteralPrefix) { return $true }
-    if ($before -match '\b(?:randomInt|Math\.random\(\)\s*\*)\s*\(?[^)]*$') { return $true }
-    if ($before -match '\bparseInt\s*\([^,()]*,\s*$') { return $true }
     if (Test-CopyIsPin -extension $script:typeScriptExtension -before $before) { return $true }
     return [bool]($script:TsFileUsesRuleTester -and $before -match '\b(?:ecmaVersion|options)\s*:.*$')
 }
@@ -389,10 +379,6 @@ function Get-LiteralDisposition([string]$literal, [bool]$isNumeric, [string]$rel
         return @($script:cryptoTestCategory, $script:needsTriageDisposition)
     }
     if ($isNumeric) {
-        $bare = $literal -replace $script:numericSuffixPattern, '' -replace '^(-?\d+)\.0+$', '$1'
-        if ($bare -match $script:numericBoundaryPattern) {
-            return @($script:boundaryCategory, $script:keepBoundaryDisposition)
-        }
         return @($script:magicNumberCategory, $script:generateDisposition)
     }
     $inner = $literal.Trim('"').Trim()
@@ -1139,8 +1125,6 @@ function ConvertTo-LiteralFinding($disp, [bool]$isAttribute) {
 
 function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute, [string]$relPath) {
     $noStr = ConvertTo-LiteralBlankedLine -line $withoutNameof
-    $noStr = [regex]::Replace($noStr, '(Random\.Shared\.(?:Next|NextInt64|NextDouble|NextSingle)\s*\()[^()]*\)', '$1)')
-    $noStr = [regex]::Replace($noStr, '(Generated\.\w+\s*\()[^()]*\)', '$1)')
     foreach ($m in [regex]::Matches($noStr, '(?<![\w.])-?\d+(?:\.\d+)?[dmfLu]?(?![\w.])')) {
         ConvertTo-LiteralFinding -disp (Get-LiteralDisposition -literal $m.Value -isNumeric $true -relPath $relPath) -isAttribute $isAttribute
     }
@@ -1148,7 +1132,7 @@ function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute
 
 $script:copyScanExtensions = @($script:csharpSourceExtension, $script:pythonModuleExtension) + $script:scriptExtensions
 $copyHole = [string][char]0
-$copyMinimumLength = 6
+$script:copyMinimumLength = 6
 $moduleSpecifierPrefix = '(?:\bfrom|\bimport|\brequire\s*\(|\bvi\.(?:mock|doMock|importActual)\s*\(|\bjest\.mock\s*\(|\bdeclare\s+module)\s*$'
 
 function Get-CopyScanArea([string]$relPath) {
@@ -1163,7 +1147,7 @@ function Get-CopyScanArea([string]$relPath) {
 
 function Test-CopyCandidate([string]$text) {
     $fixed = $text.Replace($copyHole, '')
-    return $fixed.Length -ge $copyMinimumLength -and $fixed -match '[A-Za-z]' -and $fixed -notmatch '^__\w+__$'
+    return $fixed.Length -ge $script:copyMinimumLength -and $fixed -match '[A-Za-z]' -and $fixed -notmatch '^__\w+__$'
 }
 
 function ConvertTo-CopyLiteral([int]$line, [int]$column, [int]$length, [string]$text) {
@@ -1381,6 +1365,16 @@ foreach ($tsVariant in $script:scriptExtensions) { $copyConstantPath[$tsVariant]
 $typeofComparison = '\btypeof\s+[\w$.?\[\]]+\s*[!=]==?\s*$'
 
 $pyQuotedLiteral = [regex]::new('"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''')
+$script:testNumberPattern = [regex]::new('(?<![\w.])-?\d[\d_]*(?:\.\d+)?(?![\w.])')
+$script:fixtureLineBreak = "`n"
+
+function Get-FixtureNumberLine([string]$Body, $QuotedPattern) {
+    $lines = $Body.Replace($copyHole, ' ').Split($script:fixtureLineBreak)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $found = $script:testNumberPattern.Match($QuotedPattern.Replace($lines[$i], "''"))
+        if ($found.Success) { [pscustomobject]@{ Offset = $i; Value = $found.Value } }
+    }
+}
 $pyAdjacentLiterals = '(?:[rbuRBUfF]{0,2}(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')\s*)*'
 $pyArgnamesBefore = '(?:[rbuRBU]{0,2}(?:"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'')\s*,\s*)*'
 
@@ -1614,16 +1608,19 @@ function Search-PyFixtureSourceLiteral($Repo, [string]$Rel, [string]$Area, [stri
         $category, $disposition = Get-LiteralDisposition -literal ('"' + $inner.Text + '"') -isNumeric $false -relPath $Rel
         ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $lineNum -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$lineNum - 1]
     }
+    foreach ($number in @(Get-FixtureNumberLine -Body $Block.Text -QuotedPattern $pyQuotedLiteral)) {
+        $lineNum = $Block.Line + $number.Offset
+        $category, $disposition = Get-LiteralDisposition -literal $number.Value -isNumeric $true -relPath $Rel
+        ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $lineNum -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$lineNum - 1]
+    }
 }
 
 function Search-PyTestNumber($Repo, [string]$Rel, [string]$Area, [string[]]$Lines, $TripleLines) {
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         if ($TripleLines.Contains($i + 1)) { continue }
         $code = $pyQuotedLiteral.Replace(($Lines[$i] -replace '#.*$', ''), "''")
-        foreach ($m in [regex]::Matches($code, '(?<![\w.])-?\d[\d_]*(?:\.\d+)?(?![\w.])')) {
-            if ($m.Value -in @('0', '1', '-1')) { continue }
+        foreach ($m in $script:testNumberPattern.Matches($code)) {
             $category, $disposition = Get-LiteralDisposition -literal $m.Value -isNumeric $true -relPath $Rel
-            if ($disposition -eq $script:keepBoundaryDisposition) { continue }
             ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$i]
             break
         }

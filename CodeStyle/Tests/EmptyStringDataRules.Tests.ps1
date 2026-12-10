@@ -4,6 +4,13 @@ BeforeAll {
     function Split-Source([string]$Source) { , ($Source -split "`n") }
     function Get-Local { Get-LowercaseToken }
     function Get-Upper { Get-UppercaseToken }
+    function Get-LineNumber([string[]]$Lines, [string]$Line) {
+        $through = foreach ($each in $Lines) {
+            $each
+            if ($each -ceq $Line) { break }
+        }
+        @($through).Count
+    }
 }
 
 Describe 'Get-ShellEmptyStringFinding' {
@@ -23,9 +30,9 @@ echo ""
 '@ -f (Get-Local), (Get-Local), (Get-Local)))).Category | Should -Be $script:emptyStringArgumentCategory
     }
     It 'must-fire: an empty string inside a command substitution' {
-        Get-ShellEmptyStringFinding -Lines (Split-Source (@'
+        (Get-ShellEmptyStringFinding -Lines (Split-Source ($source = (@'
 {0}=$(printf '')
-'@ -f (Get-Local))) | Should -HaveCount 1
+'@ -f (Get-Local))))).Raw | Should -Be @($source.Trim())
     }
     It 'must-fire: a line after an arithmetic shift is still read' {
         $literal = @'
@@ -35,27 +42,27 @@ echo ""
 {0}=$(( {1}<<{2} ))
 '@ -f (Get-Local), (Get-Local), (Get-GeneratedNumber)
         $lines = @($shift, $literal)
-        (Get-ShellEmptyStringFinding -Lines $lines).Line | Should -Be ($lines.IndexOf($literal) + 1)
+        (Get-ShellEmptyStringFinding -Lines $lines).Line | Should -Be $lines.Count
     }
     It 'control: an equality test against an empty string' {
         Get-ShellEmptyStringFinding -Lines (Split-Source (@'
 if [ "${0}" = "" ]; then {1}; fi
-'@ -f (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an empty case pattern' {
         Get-ShellEmptyStringFinding -Lines (Split-Source (@'
     "") {0} ;;
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: IFS set to the empty separator' {
         Get-ShellEmptyStringFinding -Lines (Split-Source (@'
 IFS='' read -r {0}
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: read with the empty delimiter' {
         Get-ShellEmptyStringFinding -Lines (Split-Source (@'
 read -r -d '' {0}
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: a here-document body' {
         $body = @'
@@ -65,12 +72,12 @@ read -r -d '' {0}
         $open = @'
 cat <<{0}
 '@ -f $tag
-        Get-ShellEmptyStringFinding -Lines @($open, $body, $tag) | Should -HaveCount 0
+        Get-ShellEmptyStringFinding -Lines @($open, $body, $tag) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled in a shell comment' {
         Get-ShellEmptyStringFinding -Lines (Split-Source (@'
 # {0}=""
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
 }
 
@@ -105,32 +112,32 @@ BEGIN
 {0}
 END $$;
 '@ -f $literal)
-        (Get-SqlEmptyStringFinding -Lines $lines).Line | Should -Be ($lines.IndexOf($literal) + 1)
+        (Get-SqlEmptyStringFinding -Lines $lines).Line | Should -Be (Get-LineNumber $lines $literal)
     }
     It 'control: a WHERE comparison against an empty string' {
         Get-SqlEmptyStringFinding -Lines (Split-Source (@'
 UPDATE {0} SET {1} = NULL WHERE {1} = '';
-'@ -f (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an empty string in an IN list' {
         Get-SqlEmptyStringFinding -Lines (Split-Source (@'
-SELECT 1 FROM {0} WHERE {1} IN ('', '{2}');
-'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+SELECT {3} FROM {0} WHERE {1} IN ('', '{2}');
+'@ -f (Get-Local), (Get-Local), (Get-Local), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: regexp_replace removing text' {
         Get-SqlEmptyStringFinding -Lines (Split-Source (@'
 SELECT regexp_replace({0}, '{1}', '', '{2}') FROM {3};
-'@ -f (Get-Local), (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: a doubled quote escaping inside a string' {
         Get-SqlEmptyStringFinding -Lines (Split-Source (@'
 EXEC (N'{0} {1} <> ''{2}''');
-'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled in a line comment' {
         Get-SqlEmptyStringFinding -Lines (Split-Source (@'
 -- {0} held '' where NULL belongs
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
 }
 
@@ -141,9 +148,9 @@ Describe 'Get-YamlEmptyStringFinding' {
 '@ -f (Get-Local)))).Category | Should -Be $script:assignedEmptyStringCategory
     }
     It 'must-fire: a key mapped to an empty single-quoted scalar' {
-        Get-YamlEmptyStringFinding -Lines (Split-Source (@'
+        (Get-YamlEmptyStringFinding -Lines (Split-Source ($source = (@'
   {0}: ''
-'@ -f (Get-Local))) | Should -HaveCount 1
+'@ -f (Get-Local))))).Raw | Should -Be @($source.Trim())
     }
     It 'must-fire: an empty list item' {
         (Get-YamlEmptyStringFinding -Lines (Split-Source (@'
@@ -151,9 +158,9 @@ Describe 'Get-YamlEmptyStringFinding' {
 '@))).Category | Should -Be $script:emptyStringValueCategory
     }
     It 'must-fire: an empty scalar in a flow sequence' {
-        Get-YamlEmptyStringFinding -Lines (Split-Source (@'
+        (Get-YamlEmptyStringFinding -Lines (Split-Source ($source = (@'
 {0}: [{1}, ""]
-'@ -f (Get-Local), (Get-Local))) | Should -HaveCount 1
+'@ -f (Get-Local), (Get-Local))))).Raw | Should -Be @($source.Trim())
     }
     It 'must-fire: a key after a block scalar ends' {
         $literal = @'
@@ -163,22 +170,22 @@ Describe 'Get-YamlEmptyStringFinding' {
   {0} = ''
 '@ -f (Get-Local)
         $lines = @("$(Get-Local): |", $block, $literal)
-        (Get-YamlEmptyStringFinding -Lines $lines).Line | Should -Be ($lines.IndexOf($literal) + 1)
+        (Get-YamlEmptyStringFinding -Lines $lines).Line | Should -Be $lines.Count
     }
     It 'control: a single quote escaped inside a single-quoted scalar' {
         Get-YamlEmptyStringFinding -Lines (Split-Source (@'
 {0}: '{1}''{2}'
-'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an apostrophe inside a plain scalar' {
         Get-YamlEmptyStringFinding -Lines (Split-Source (@'
 {0}: {1}'{2} '' {3}
-'@ -f (Get-Local), (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled in a YAML comment' {
         Get-YamlEmptyStringFinding -Lines (Split-Source (@'
 {0}: {1} # {2}: ""
-'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local), (Get-Local), (Get-Local))) | Should -BeNullOrEmpty
     }
 }
 
@@ -193,16 +200,16 @@ Describe 'Get-CssEmptyStringFinding' {
 .{0} {{ content: ''; }}
 '@ -f (Get-Local)
         $lines = @('/*', (Get-Local), '*/', $literal)
-        (Get-CssEmptyStringFinding -Lines $lines).Line | Should -Be ($lines.IndexOf($literal) + 1)
+        (Get-CssEmptyStringFinding -Lines $lines).Line | Should -Be $lines.Count
     }
     It 'control: an attribute selector matching an empty value' {
         Get-CssEmptyStringFinding -Lines (Split-Source (@'
 a[{0}=""] {{ display: none; }}
-'@ -f (Get-Local))) | Should -HaveCount 0
+'@ -f (Get-Local))) | Should -BeNullOrEmpty
     }
     It 'control: an empty string spelled in a CSS comment' {
         Get-CssEmptyStringFinding -Lines (Split-Source (@'
 /* content: ""; */
-'@)) | Should -HaveCount 0
+'@)) | Should -BeNullOrEmpty
     }
 }

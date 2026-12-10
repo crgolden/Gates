@@ -15,41 +15,44 @@ function $Name($list) { }
 "@
     }
     $script:function = Get-LowercaseToken
-    $script:parameters = @((Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+    $script:kept = @((Get-LowercaseToken), (Get-LowercaseToken))
+    $script:parameters = $script:kept + @(Get-LowercaseToken)
+    $script:none = @()
+    function Get-ProblemOf([string]$Double, [string[]]$Parameter) {
+        $script:doubleContractProblem -f (Split-Path -Leaf $Double), $script:function, ($Parameter -join $script:doubleParameterJoin), (Split-Path -Leaf $script:real), ($script:parameters -join $script:doubleParameterJoin)
+    }
     $script:real = Write-DoubleScript (Get-FunctionSource $script:function $script:parameters)
 }
 
 Describe 'The gate doubles contract' {
     It 'control: a stand-in taking the real function''s parameters, in order, passes and is counted' {
-        $double = Write-DoubleScript (Get-FunctionSource $script:function $script:parameters)
-        $result = Get-ContractReport @($script:real) @($double)
+        $doubles = @(Write-DoubleScript (Get-FunctionSource $script:function $script:parameters))
+        $result = Get-ContractReport @($script:real) $doubles
         $result.Problems | Should -BeNullOrEmpty
-        $result.Checked | Should -Be 1
+        $result.Checked | Should -Be $doubles.Count
     }
     It 'names a double with one parameter dropped' {
-        $kept = $script:parameters | Select-Object -SkipLast 1
-        $double = Write-DoubleScript (Get-FunctionSource $script:function $kept)
-        $expected = $script:doubleContractProblem -f (Split-Path -Leaf $double), $script:function, ($kept -join $script:doubleParameterJoin), (Split-Path -Leaf $script:real), ($script:parameters -join $script:doubleParameterJoin)
-        (Get-ContractReport @($script:real) @($double)).Problems | Should -Be @($expected)
+        $double = Write-DoubleScript (Get-FunctionSource $script:function $script:kept)
+        (Get-ContractReport @($script:real) @($double)).Problems | Should -Be @(Get-ProblemOf $double $script:kept)
     }
     It 'names a double with its parameters reordered' {
         $reordered = @($script:parameters)
         [array]::Reverse($reordered)
         $double = Write-DoubleScript (Get-FunctionSource $script:function $reordered)
-        (Get-ContractReport @($script:real) @($double)).Problems | Should -HaveCount 1
+        (Get-ContractReport @($script:real) @($double)).Problems | Should -Be @(Get-ProblemOf $double $reordered)
     }
     It 'must-check: a stub a suite defines inside its BeforeAll block is checked' {
-        $stub = Get-FunctionSource $script:function ($script:parameters | Select-Object -SkipLast 1)
+        $stub = Get-FunctionSource $script:function $script:kept
         $double = Write-DoubleScript @"
 BeforeAll {
 $stub
 }
 "@
-        (Get-ContractReport @($script:real) @($double)).Problems | Should -HaveCount 1
+        (Get-ContractReport @($script:real) @($double)).Problems | Should -Be @(Get-ProblemOf $double $script:kept)
     }
     It 'control: a stand-in for no real function is not checked' {
         $double = Write-DoubleScript (Get-FunctionSource (Get-LowercaseToken) @(Get-LowercaseToken))
-        (Get-ContractReport @($script:real) @($double)).Checked | Should -Be 0
+        (Get-ContractReport @($script:real) @($double)).Checked | Should -Be $script:none.Count
     }
     It 'reads no suite or support script as a real module' {
         $root = Get-LowercaseToken

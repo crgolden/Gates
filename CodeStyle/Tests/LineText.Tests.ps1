@@ -37,7 +37,8 @@ Describe 'ConvertTo-LiteralBlankedLine' {
         ConvertTo-LiteralBlankedLine -line $line | Should -Be ('{0} = @"";' -f $script:name)
     }
     It 'must-blank: a char literal body' {
-        ConvertTo-LiteralBlankedLine -line ("{0} = '{1}';" -f $script:name, (Get-LowercaseToken -Length 1)) | Should -Be ("{0} = '';" -f $script:name)
+        $character, $null = (Get-LowercaseToken).ToCharArray()
+        ConvertTo-LiteralBlankedLine -line ("{0} = '{1}';" -f $script:name, $character) | Should -Be ("{0} = '';" -f $script:name)
     }
 }
 
@@ -85,7 +86,8 @@ const {0} = {1};
     }
     It 'must-keep: a script block line as code' {
         $statement = Get-Statement
-        (Get-Code @($script:scriptOpen, $statement, $script:scriptClose))[1] | Should -Be $statement
+        $null, $kept, $null = (Get-Code @($script:scriptOpen, $statement, $script:scriptClose))
+        $kept | Should -Be $statement
     }
     It 'must-keep: a template expression and blank the markup around it' {
         $expression = @'
@@ -94,27 +96,33 @@ const {0} = {1};
         $markup = @'
 <p>{0}</p>
 '@ -f $expression
-        (Get-Code @($markup))[0].Trim() | Should -Be $expression
+        $kept, $null = (Get-Code @($markup))
+        $kept.Trim() | Should -Be $expression
     }
     It 'must-keep: an expression open across lines' {
         $inner = Get-Statement
-        (Get-Code @($script:expressionOpen, $inner, $script:expressionClose))[1] | Should -Be $inner
+        $null, $kept, $null = (Get-Code @($script:expressionOpen, $inner, $script:expressionClose))
+        $kept | Should -Be $inner
     }
     It 'must-keep: a style block line as style' {
         $rule = Get-StyleRule
-        (Get-Style @($script:styleOpen, $rule, $script:styleClose))[1] | Should -Be $rule
+        $null, $kept, $null = (Get-Style @($script:styleOpen, $rule, $script:styleClose))
+        $kept | Should -Be $rule
     }
     It 'control: a style line is never code' {
-        (Get-Code @($script:styleOpen, (Get-StyleRule), $script:styleClose))[1] | Should -Be $script:blankedLine
+        $null, $kept, $null = (Get-Code @($script:styleOpen, (Get-StyleRule), $script:styleClose))
+        $kept | Should -Be $script:blankedLine
     }
     It 'control: a frontmatter line is never style' {
-        (Get-Style @($script:astroFence, (Get-Statement), $script:astroFence))[1] | Should -Be $script:blankedLine
+        $null, $kept, $null = (Get-Style @($script:astroFence, (Get-Statement), $script:astroFence))
+        $kept | Should -Be $script:blankedLine
     }
     It 'control: markup outside any expression keeps no text' {
         $markup = @'
 <a href="{0}">
 '@ -f (Get-LowercaseToken)
-        (Get-Code @($markup))[0].Trim() | Should -BeNullOrEmpty
+        $kept, $null = (Get-Code @($markup))
+        $kept.Trim() | Should -BeNullOrEmpty
     }
     It 'must-keep: one output line per input line' {
         $lines = @($script:astroFence, (Get-Statement), $script:astroFence, $script:styleOpen, $script:styleClose)
@@ -127,14 +135,15 @@ Describe 'Get-LaunchScanLineIndex' {
         $open = @"
 `$$(Get-LowercaseToken) = @'
 "@
-        $lines = @($open, (Get-LowercaseToken), "'@", (Get-LowercaseToken))
-        @(Get-LaunchScanLineIndex -Extension $script:powerShellScriptExtension -Lines $lines) | Should -Be @($lines.Count - 1)
+        $before = @($open, (Get-LowercaseToken), "'@")
+        @(Get-LaunchScanLineIndex -Extension $script:powerShellScriptExtension -Lines ($before + (Get-LowercaseToken))) | Should -Be @($before.Count)
     }
     It 'control: a Python triple-quoted body is skipped' {
-        $lines = @('"""', (Get-LowercaseToken), '"""', (Get-LowercaseToken))
-        @(Get-LaunchScanLineIndex -Extension $script:pythonModuleExtension -Lines $lines) | Should -Be @($lines.Count - 1)
+        $before = @('"""', (Get-LowercaseToken), '"""')
+        @(Get-LaunchScanLineIndex -Extension $script:pythonModuleExtension -Lines ($before + (Get-LowercaseToken))) | Should -Be @($before.Count)
     }
     It 'must-read: every line of another language' {
-        @(Get-LaunchScanLineIndex -Extension $script:shellExtension -Lines @((Get-LowercaseToken), (Get-LowercaseToken))) | Should -Be @(0, 1)
+        $lines = @((Get-LowercaseToken), (Get-LowercaseToken))
+        @(Get-LaunchScanLineIndex -Extension $script:shellExtension -Lines $lines) | Should -Be @($lines | ForEach-Object { [array]::IndexOf($lines, $_) })
     }
 }

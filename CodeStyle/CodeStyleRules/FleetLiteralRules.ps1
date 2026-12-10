@@ -9,6 +9,7 @@ $script:fleetSeparator = '/'
 $script:fleetParentSegment = '..'
 $script:fleetCurrentSegment = '.'
 $script:fleetProfileFolder = 'Users'
+$script:fleetBinaryMark = [char]0
 $script:fleetProfilePath = '(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]+' + $script:fleetProfileFolder + '[\\/]+[^\\/\s''"`<>%$]+'
 $script:fleetUrlToken = '[A-Za-z][A-Za-z0-9+.-]*://[^\s''"`<>)\]]*'
 $script:fleetActionKey = 'uses'
@@ -168,7 +169,7 @@ function Get-FleetLiteralLine([string[]]$Lines, $Terms, [string]$Folder, [script
 }
 
 function Test-FleetTextLine([string[]]$Lines) {
-    -not ([string]::Join([string]::Empty, $Lines).Contains([char]0))
+    -not ([string]::Join([string]::Empty, $Lines).Contains($script:fleetBinaryMark))
 }
 
 function Get-FleetFileFinding([string[]]$Lines, $Terms, [string]$RelativeFolder, [string]$Extension, $RepoPaths) {

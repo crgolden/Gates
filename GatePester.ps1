@@ -5,7 +5,8 @@ $script:pesterSkipped = 'Skipped'
 $script:pesterNotRun = 'NotRun'
 $script:pesterRanResults = @($script:pesterPassed, $script:pesterFailed, $script:pesterSkipped)
 $script:pesterItCommand = 'It'
-$script:pesterTableParameters = @('ForEach', 'TestCases')
+$script:pesterNameParameter = 'Name'
+$script:pesterLineFilter = '{0}:{1}'
 $script:pesterVerbosity = 'Normal'
 $script:pesterCoverageFormat = 'Cobertura'
 $script:pesterCoverageEncoding = 'UTF8'
@@ -15,12 +16,13 @@ $script:pesterFailMark = 'FAIL  '
 $script:pesterFailRow = $script:pesterFailMark + '{0}: {1}'
 $script:pesterSkipReason = 'skipped, and no test may skip (CODE-STYLE rule 21)'
 $script:pesterNoSuiteLine = '{0} PESTER: FAILED (no suite found)'
-$script:pesterProbeCountLine = "{0} PESTER: FAILED ('{1}' selects {2} tests and {3} ran; a probe runs exactly one)"
+$script:pesterNoDefinitionLine = "{0} PESTER: FAILED ('{1}' is the title of no It block in {2})"
+$script:pesterNoRowLine = "{0} PESTER: FAILED ('{1}' ran no test)"
 $script:pesterFailedLine = '{0} PESTER: FAILED ({1} of {2} tests, {3} suite(s) that did not load or run)'
 $script:pesterSkippedLine = '{0} PESTER: FAILED ({1} of {2} tests skipped)'
 $script:pesterNoTestLine = '{0} PESTER: FAILED (the suites ran no test, so nothing was proven)'
 $script:pesterPassedLine = '{0} PESTER: PASSED ({1} tests in {2}s)'
-$script:pesterProbePassedLine = '{0} PESTER: PASSED (1 tests named by the probe, {1} run in {2}s)'
+$script:pesterProbePassedLine = '{0} PESTER: PASSED (the test named by the probe, {1} run in {2}s)'
 $script:pesterProbeFailedLine = '{0} PESTER: FAILED (the test named by the probe {1})'
 $script:pesterTimeLine = 'TIME  {0,7:N2}s  {1} (discovery {2:N2}s, setup and tests {3:N2}s, framework {4:N2}s)'
 $script:pesterSlowLine = 'SLOW  {0,7:N2}s  {1}'
@@ -31,13 +33,31 @@ function ConvertTo-GatePesterResult([int]$ExitCode, [string[]]$Lines) {
     [pscustomobject]@{ ExitCode = $ExitCode; Lines = @($Lines) }
 }
 
-function Test-PesterDataTable([string]$Text) {
+function Get-PesterItTitle([Management.Automation.Language.CommandAst]$Command) {
+    $elements = @($Command.CommandElements)
+    for ($index = 1; $index -lt $elements.Count; $index++) {
+        $element = $elements[$index]
+        if ($element -is [Management.Automation.Language.CommandParameterAst]) {
+            if ($element.ParameterName -ne $script:pesterNameParameter) { $index++; continue }
+            $element = $elements[$index + 1]
+        }
+        if ($element -is [Management.Automation.Language.StringConstantExpressionAst] -or $element -is [Management.Automation.Language.ExpandableStringExpressionAst]) {
+            return [string]$element.Value
+        }
+    }
+    return $null
+}
+
+function Get-PesterDefinitionLine([string]$Text, [string]$Title) {
     $tree = [Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
-    $tables = $tree.FindAll({ param($node)
-            $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $script:pesterItCommand -and
-            @($node.CommandElements | Where-Object { $_ -is [Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -in $script:pesterTableParameters }).Count
-        }, $true)
-    return @($tables).Count -gt 0
+    $named = @($tree.FindAll({ param($node)
+                $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $script:pesterItCommand -and
+                [string]::Equals((Get-PesterItTitle -Command $node), $Title, [StringComparison]::Ordinal)
+            }, $true))
+    if (-not $named.Count) { return $null }
+    $body = @($named[0].CommandElements | Where-Object { $_ -is [Management.Automation.Language.ScriptBlockExpressionAst] })
+    if (-not $body.Count) { return $null }
+    return $body[0].Extent.StartLineNumber
 }
 
 function Get-GatePesterPin([string]$Path = (Get-GateDependenciesPath)) {
@@ -49,19 +69,8 @@ function Import-GatePester {
     Import-Module $script:pesterModuleName -RequiredVersion (Get-GatePesterPin).version -Force
 }
 
-function Test-SuiteNamesTest([string]$Suite, [string]$Name) {
-    if (-not (Test-GateFile -Path $Suite)) { return $false }
-    $text = Read-GateFileText -Path $Suite
-    return $text.Contains($Name) -or $text.Contains($Name.Replace("'", "''"))
-}
-
 function Get-RanTest($Result) {
     return @($Result.Tests | Where-Object { $_.Result -in $script:pesterRanResults })
-}
-
-function Get-ProbedTest($Result, [string]$Only) {
-    if (-not $Only) { return @() }
-    return @($Result.Tests | Where-Object { ([string]$_.ExpandedPath).Contains($Only) -and $_.Result -in $script:pesterRanResults })
 }
 
 function ConvertTo-GatePesterSecond([TimeSpan]$Duration) {
@@ -72,16 +81,16 @@ function Invoke-GatePesterSuite {
     param([string[]]$Suites, [string]$Label, [string]$Only, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential)
     Import-GatePester
     $suites = @($Suites | Where-Object { $_ })
-    if ($suites.Count -eq 0) { return ConvertTo-GatePesterResult -ExitCode 1 -Lines @($script:pesterNoSuiteLine -f $Label) }
+    if ($suites.Count -eq 0) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoSuiteLine -f $Label) }
     if ($Only) {
-        $config = ConvertTo-GatePesterConfiguration -Suites $suites -Only $Only -RepoRoot $RepoRoot
+        $suite = $suites[0]
+        $line = Get-PesterDefinitionLine -Text (Read-GateFileText -Path $suite) -Title $Only
+        if (-not $line) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoDefinitionLine -f $Label, $Only, $suite) }
+        $config = ConvertTo-GatePesterConfiguration -Suites @($suite) -DefinitionLine ($script:pesterLineFilter -f $suite, $line) -RepoRoot $RepoRoot
         $result = Invoke-Pester -Configuration $config
-        $named = @(Get-ProbedTest -Result $result -Only $Only)
         $ran = @(Get-RanTest -Result $result)
-        if ($named.Count -ne 1 -or $ran.Count -ne 1) {
-            return ConvertTo-GatePesterResult -ExitCode 1 -Lines @($script:pesterProbeCountLine -f $Label, $Only, $named.Count, $ran.Count)
-        }
-        return Get-GatePesterProbeResult -Result $result -Test $named[0] -Label $Label
+        if (-not $ran.Count) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoRowLine -f $Label, $Only) }
+        return Get-GatePesterProbeResult -Result $result -Tests $ran -Label $Label
     }
     $stepReport = if ($CoverageReport) { Get-CoberturaPath -Report $CoverageReport }
     $config = ConvertTo-GatePesterConfiguration -Suites $suites -CoveragePaths $CoveragePaths -CoverageReport $stepReport -Throttle $Throttle -RepoRoot $RepoRoot -Sequential:$Sequential
@@ -125,46 +134,47 @@ function Join-GatePesterSuiteRecord($Record, [TimeSpan]$Wall, [string]$Label) {
     $total = [int]$Record.totalTests
     if (-not $Record.passed) {
         $lines.Add(($script:pesterFailedLine -f $Label, [int]$Record.failedTests, $total, [int]$Record.failedSuites))
-        return ConvertTo-GatePesterResult -ExitCode 1 -Lines $lines
+        return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines $lines
     }
     $skipped = @($Record.skipped)
     if ($skipped.Count) {
         foreach ($name in $skipped) { $lines.Add(($script:pesterFailRow -f $name, $script:pesterSkipReason)) }
         $lines.Add(($script:pesterSkippedLine -f $Label, $skipped.Count, $total))
-        return ConvertTo-GatePesterResult -ExitCode 1 -Lines $lines
+        return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines $lines
     }
     if ([int]$Record.passedTests -eq 0) {
         $lines.Add(($script:pesterNoTestLine -f $Label))
-        return ConvertTo-GatePesterResult -ExitCode 1 -Lines $lines
+        return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines $lines
     }
     $lines.Add(($script:pesterPassedLine -f $Label, [int]$Record.passedTests, (ConvertTo-GatePesterSecond $Wall)))
-    return ConvertTo-GatePesterResult -ExitCode 0 -Lines $lines
+    return ConvertTo-GatePesterResult -ExitCode $script:commandSucceeded -Lines $lines
 }
 
-function Get-GatePesterProbeResult($Result, $Test, [string]$Label) {
+function Get-GatePesterProbeResult($Result, [object[]]$Tests, [string]$Label) {
     $lines = [Collections.Generic.List[string]]::new()
     foreach ($line in @(Get-GatePesterReportLine -Result $Result | Where-Object { -not $_.StartsWith($script:pesterFailMark, [StringComparison]::Ordinal) })) { $lines.Add($line) }
-    if ($Test.Result -eq $script:pesterPassed) {
-        $lines.Add(($script:pesterProbePassedLine -f $Label, $Result.PassedCount, (ConvertTo-GatePesterSecond $Result.Duration)))
-        return ConvertTo-GatePesterResult -ExitCode 0 -Lines $lines
+    $broken = @($Tests | Where-Object { $_.Result -ne $script:pesterPassed })
+    if (-not $broken.Count) {
+        $lines.Add(($script:pesterProbePassedLine -f $Label, $Tests.Count, (ConvertTo-GatePesterSecond $Result.Duration)))
+        return ConvertTo-GatePesterResult -ExitCode $script:commandSucceeded -Lines $lines
     }
-    $why = if ($Test.Result -eq $script:pesterSkipped) { $script:pesterSkipReason } else { [string]($Test.ErrorRecord | Select-Object -First 1) }
-    $lines.Add(($script:pesterFailRow -f $Test.ExpandedPath, $why))
-    $lines.Add(($script:pesterProbeFailedLine -f $Label, $Test.Result.ToLowerInvariant()))
-    return ConvertTo-GatePesterResult -ExitCode 1 -Lines $lines
+    foreach ($test in $broken) {
+        $why = if ($test.Result -eq $script:pesterSkipped) { $script:pesterSkipReason } else { [string]($test.ErrorRecord | Select-Object -First 1) }
+        $lines.Add(($script:pesterFailRow -f $test.ExpandedPath, $why))
+    }
+    $lines.Add(($script:pesterProbeFailedLine -f $Label, $broken[0].Result.ToLowerInvariant()))
+    return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines $lines
 }
 
 function ConvertTo-GatePesterConfiguration {
-    param([string[]]$Suites, [string]$Only, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential)
+    param([string[]]$Suites, [string]$DefinitionLine, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential)
     $config = New-PesterConfiguration
     $config.Run.Path = $Suites
     $config.Run.PassThru = $true
     $config.Output.Verbosity = $script:pesterVerbosity
     if ($RepoRoot) { $config.Run.RepoRoot = $RepoRoot }
-    if ($Only) {
-        $holding = @($Suites | Where-Object { Test-SuiteNamesTest -Suite $_ -Name $Only })
-        if ($holding.Count) { $config.Run.Path = $holding }
-        $config.Filter.FullName = @("*$Only*")
+    if ($DefinitionLine) {
+        $config.Filter.Line = @($DefinitionLine)
         return $config
     }
     if (-not $Sequential) {

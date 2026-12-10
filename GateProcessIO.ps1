@@ -4,6 +4,8 @@ $script:gateRunKindVariable = 'GATE_RUN_KIND'
 $script:gateTriageRunKind = 'triage'
 $script:gateRunKindRefusal = "{0} '{1}' is neither unset nor {2}"
 $script:machineNameVariable = 'COMPUTERNAME'
+$script:commandSucceeded = 0
+$script:commandFailed = 1
 
 function Get-GateVariable([string]$Name) {
     [Environment]::GetEnvironmentVariable($Name)

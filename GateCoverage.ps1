@@ -1,4 +1,5 @@
 $script:coberturaSuffix = '.cobertura.xml'
+$script:coberturaNoHits = 0
 $script:sonarCoverageOpen = '<coverage version="1">'
 $script:sonarFileOpen = '  <file path="{0}">'
 $script:sonarLineToCover = '    <lineToCover lineNumber="{0}" covered="{1}"/>'
@@ -29,7 +30,7 @@ function ConvertTo-CoverageLineMap([string]$Cobertura, [string]$RepoRoot) {
         $lines = $files[$relative]
         foreach ($line in @($class.SelectNodes('lines/line'))) {
             $number = [int]$line.number
-            $lines[$number] = ([long]$line.hits -gt 0) -or ($lines.ContainsKey($number) -and $lines[$number])
+            $lines[$number] = ([long]$line.hits -gt $script:coberturaNoHits) -or ($lines.ContainsKey($number) -and $lines[$number])
         }
     }
     return $files

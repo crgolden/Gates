@@ -1,3 +1,7 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -6,12 +10,16 @@ BeforeAll {
     $script:module = Get-LowercaseToken
     $script:script = Get-LowercaseToken
     $script:pythonTest = "$script:pythonTestPrefix$script:module$script:pythonModuleExtension"
-    function Get-TypeScriptExtension { Get-Random -InputObject $script:typeScriptExtensions }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-TypeScriptExtension { Get-First $script:typeScriptExtensions }
 }
 
 Describe 'Get-ScanArea' {
-    It 'must-classify: a Python test under a tests folder is a unit test' {
-        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, (Get-Random -InputObject $script:pythonTestFolders), $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea
+    It 'must-classify: a Python test under a tests folder is a unit test (<_>)' -ForEach @($script:pythonTestFolders) {
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, ($_), $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea
     }
     It 'must-classify: a Python test_ file beside its module is a unit test' {
         Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea
@@ -46,12 +54,12 @@ Describe 'Get-ScanArea' {
     It 'must-classify: a file in a .Tests.Unit project is a unit test' {
         Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, "$module$script:unitTestProjectMark", "$script$script:csharpSourceExtension")) | Should -Be $script:scanUnitArea
     }
-    It 'must-classify: a test runner''s config is a test config' {
-        $config = "$(Get-Random -InputObject $script:testRunnerConfigs)$script:testRunnerConfigMark$(Get-TypeScriptExtension)"
+    It 'must-classify: a test runner''s config is a test config (<_>)' -ForEach @($script:testRunnerConfigs) {
+        $config = "$($_)$script:testRunnerConfigMark$(Get-TypeScriptExtension)"
         Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $config)) | Should -Be $script:scanConfigArea
     }
-    It 'must-classify: a spec beside its source is a unit test' {
-        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, "$module$(Get-Random -InputObject $script:specMarks)$(Get-TypeScriptExtension)")) | Should -Be $script:scanUnitArea
+    It 'must-classify: a spec beside its source is a unit test (<_>)' -ForEach @($script:specMarks) {
+        Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, $folder, "$module$($_)$(Get-TypeScriptExtension)")) | Should -Be $script:scanUnitArea
     }
 }
 
@@ -83,9 +91,9 @@ Describe 'Test-TestFileName' {
     It 'control: a C# file in production is not a test' {
         Test-TestFileName -Name "$script$script:csharpSourceExtension" -Extension $script:csharpSourceExtension -Area $script:scanProductionArea | Should -BeFalse
     }
-    It 'must-name: a TypeScript spec' {
+    It 'must-name: a TypeScript spec (<_>)' -ForEach @($script:specMarks) {
         $extension = Get-TypeScriptExtension
-        Test-TestFileName -Name "$module$(Get-Random -InputObject $script:specMarks)$extension" -Extension $extension -Area $script:scanProductionArea | Should -BeTrue
+        Test-TestFileName -Name "$module$($_)$extension" -Extension $extension -Area $script:scanProductionArea | Should -BeTrue
     }
     It 'control: a TypeScript module is not a test' {
         $extension = Get-TypeScriptExtension

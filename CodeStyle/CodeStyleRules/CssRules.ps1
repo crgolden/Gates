@@ -1,6 +1,7 @@
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
 $script:styleRule = 14
+$script:cssFirstLine = 1
 $script:themeRule = '@theme'
 $script:pluginRule = '@plugin'
 $script:fontFaceRule = '@font-face'
@@ -63,14 +64,14 @@ function Get-ComponentInlineStyleFinding([string]$Raw, [string]$Area) {
 
 function Get-MarkupStyleBlock([string]$Text) {
     foreach ($match in [regex]::Matches($Text, $script:styleBlockPattern)) {
-        [pscustomobject]@{ Css = $match.Groups[1].Value; FirstLine = 1 + ([regex]::Matches($Text.Substring(0, $match.Groups[1].Index), "`n")).Count }
+        [pscustomobject]@{ Css = $match.Groups[1].Value; FirstLine = $script:cssFirstLine + ([regex]::Matches($Text.Substring(0, $match.Groups[1].Index), "`n")).Count }
     }
 }
 
 function Get-StyleFileFinding([string]$Extension, [string]$Text) {
     $lines = $Text -split "`r?`n"
     $css = $Extension -eq $script:cssExtension
-    $blocks = if ($css) { @([pscustomobject]@{ Css = $Text; FirstLine = 1 }) } else { @(Get-MarkupStyleBlock -Text $Text) }
+    $blocks = if ($css) { @([pscustomobject]@{ Css = $Text; FirstLine = $script:cssFirstLine }) } else { @(Get-MarkupStyleBlock -Text $Text) }
     foreach ($block in $blocks) {
         foreach ($finding in @(Get-CssRuleFourteenRow -css $block.Css -firstLine $block.FirstLine)) {
             $category = if ($css) { $finding.Category } else { $script:styleBlockCategoryFormat -f $finding.Category }

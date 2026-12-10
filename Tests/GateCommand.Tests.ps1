@@ -73,7 +73,7 @@ Describe 'Use-GateFolder' {
     It 'must-leave: a body that throws still leaves the folder' {
         $message = Get-LowercaseToken
         { Use-GateFolder -Path $script:folder -Body { throw [InvalidOperationException]::new($message) } } | Should -Throw -ExpectedMessage $message
-        $script:events[-1] | Should -Be $script:left
+        $script:events | Should -Be @($script:folder, $script:left)
     }
     It 'must-return: what the body run in the folder writes is the call''s output' {
         $value = Get-LowercaseToken
@@ -95,13 +95,13 @@ Describe 'Invoke-GateCommandInFolder' {
         $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)
     }
     It 'must-run: the command and its arguments in the folder, with the variables it is handed, returning its lines' {
-        Mock Invoke-GateCommandWithError { $script:events.Add((Get-RunLine -Command $Command -Arguments $Arguments -Value $script:variables[$script:name])); [pscustomobject]@{ ExitCode = 1; Output = [string[]]@($script:line) } }
+        Mock Invoke-GateCommandWithError { $script:events.Add((Get-RunLine -Command $Command -Arguments $Arguments -Value $script:variables[$script:name])); [pscustomobject]@{ ExitCode = $script:commandFailed; Output = [string[]]@($script:line) } }
         $output = Invoke-GateCommandInFolder -Command $script:command -Arguments @($script:argument) -WorkingDirectory $script:folder -Environment @{ $script:name = $script:value }
         $output | Should -Be @($script:line)
         $script:events | Should -Be @($script:folder, (Get-RunLine -Command $script:command -Arguments @($script:argument) -Value $script:value), $script:left)
     }
     It 'must-restore: the variable reads as before once the command ends' {
-        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = 0; Output = [string[]]@() } }
+        Mock Invoke-GateCommandWithError { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() } }
         $null = Invoke-GateCommandInFolder -Command $script:command -Arguments @() -WorkingDirectory $script:folder -Environment @{ $script:name = $script:value }
         $script:variables[$script:name] | Should -BeNullOrEmpty
     }

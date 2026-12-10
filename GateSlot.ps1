@@ -37,6 +37,7 @@ $script:queueNextLine = 'GATE QUEUE NEXT: owner {0} is first in the queue and th
 $script:slotHeldLine = 'slot: held by {0}, pid {1}, since {2}'
 $script:slotFreeLine = 'slot: free'
 $script:queueEntryLine = '  {0}. session {1} for {2}, joined {3}'
+$script:queueFirstPlace = 1
 $script:queueEmptyLine = '  (queue empty)'
 $script:launchingHolderNote = 'gate slot held by the launching process: {0}'
 $script:queueAheadRefusal = 'the slot is free, but {0}'
@@ -269,7 +270,7 @@ function Join-GateQueue([string]$SessionId, [string]$Repo, $ProcessId,
     foreach ($entry in (Get-GateQueue -IsLive $IsLive)) { $queue.Add($entry) }
     $at = 0
     for ($i = 0; $i -lt $queue.Count; $i++) {
-        if ([string]::Equals([string]$queue[$i].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { $at = $i + 1 }
+        if ([string]::Equals([string]$queue[$i].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { $at = $i + $script:queueFirstPlace }
     }
     if (-not $at) {
         $queue.Add([pscustomobject]@{ sessionId = $SessionId; repo = $Repo; joinedAt = [DateTimeOffset]::UtcNow.ToString($script:gateMomentFormat); pid = $parsed; processStartedAt = $started })
@@ -372,12 +373,12 @@ function Format-GateSlotLine($Holder) {
 }
 
 function Format-GateQueue([object[]]$Entries) {
-    $place = 0
+    $place = $script:queueFirstPlace
     foreach ($entry in $Entries) {
-        $place++
         $script:queueEntryLine -f $place, $entry.sessionId, $entry.repo, $entry.joinedAt
+        $place++
     }
-    if (-not $place) { $script:queueEmptyLine }
+    if ($place -eq $script:queueFirstPlace) { $script:queueEmptyLine }
 }
 
 function Resolve-GateSlotForGate([string]$Repo) {

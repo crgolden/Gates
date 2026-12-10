@@ -35,6 +35,9 @@ $script:sonarUnreadableGate = 'exit {0}, and the quality gate could not be read:
 $script:sonarConditionListing = '    quality gate: {0} {1} {2}, actual {3}'
 $script:sonarRedGateDetail = 'exit {0}, quality gate {1}: {2} failing condition(s), {3} open issue(s) (listed above)'
 $script:sonarQueryFailed = 'the SonarCloud query failed: {0}'
+$script:sonarNoLines = 0
+$script:sonarNoIssues = 0
+$script:sonarOffsetSeparator = ':'
 
 function Find-SonarScannerJavaHome {
     $scanner = Find-GateCommandPath -Name $script:sonarScannerCommand
@@ -60,7 +63,7 @@ function Get-SonarBranchName {
 }
 
 function ConvertFrom-SonarDate([string]$text) {
-    return [DateTimeOffset]::ParseExact(($text -replace '([+-]\d{2})(\d{2})$', '$1:$2'), $script:sonarDateFormat,
+    return [DateTimeOffset]::ParseExact(($text -replace '([+-]\d{2})(\d{2})$', ('$1' + $script:sonarOffsetSeparator + '$2')), $script:sonarDateFormat,
         [Globalization.CultureInfo]::InvariantCulture)
 }
 
@@ -75,8 +78,8 @@ function Get-SonarComponentPath([string]$Component) {
 
 function Read-SonarLinesOfCode($measures) {
     $ncloc = @($measures.component.measures | Where-Object { $_.metric -ceq $script:sonarLinesMetric })
-    $lines = 0
-    if ($ncloc.Count -ne 1 -or -not [int]::TryParse([string]$ncloc[0].value, [ref]$lines)) { return 0 }
+    $lines = $script:sonarNoLines
+    if ($ncloc.Count -ne 1 -or -not [int]::TryParse([string]$ncloc[0].value, [ref]$lines)) { return $script:sonarNoLines }
     return $lines
 }
 
@@ -98,7 +101,7 @@ function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
     $lines = [Collections.Generic.List[string]]::new()
     if ($null -ne $measures) {
         $code = Read-SonarLinesOfCode $measures
-        if ($code -le 0) {
+        if ($code -le $script:sonarNoLines) {
             $lines.Add(($script:sonarNoCodeLine -f $scope))
             return [pscustomobject]@{ Lines = $lines.ToArray(); Failed = $true }
         }
@@ -109,7 +112,7 @@ function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
         $lines.Add(($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $issue.line, $issue.rule, $issue.message))
     }
     $lines.Add(($script:sonarOpenIssuesLine -f $report.total, $scope))
-    [pscustomobject]@{ Lines = $lines.ToArray(); Failed = ($null -eq $report.total -or $report.total -ne 0) }
+    [pscustomobject]@{ Lines = $lines.ToArray(); Failed = ($null -eq $report.total -or $report.total -ne $script:sonarNoIssues) }
 }
 
 function Read-SonarIssueReport([string]$branchesJson, [string]$measuresJson, [string]$issuesJson, [string]$branch, [DateTimeOffset]$since) {
@@ -125,7 +128,7 @@ function Read-SonarIssueReport([string]$branchesJson, [string]$measuresJson, [st
     $floor = $since.AddTicks(-($since.Ticks % [TimeSpan]::TicksPerSecond))
     if ($analysedAt -lt $floor) { return [pscustomobject]@{ Problem = $script:sonarStaleAnalysis -f $branch, $analysedAt.ToString($script:gateMomentFormat), $floor.ToString($script:gateMomentFormat) } }
     $lines = Read-SonarLinesOfCode $measures
-    if ($lines -le 0) { return [pscustomobject]@{ Problem = $script:sonarNoCode -f $branch } }
+    if ($lines -le $script:sonarNoLines) { return [pscustomobject]@{ Problem = $script:sonarNoCode -f $branch } }
     if ($null -eq $report.total) { return [pscustomobject]@{ Problem = $script:sonarNoTotal } }
     [pscustomobject]@{ Problem = $null; AnalysedAt = $analysedAt; Lines = $lines; Total = [int]$report.total; Issues = @($report.issues) }
 }
@@ -140,7 +143,7 @@ function Test-SonarIssueReport([string]$name, [string]$branchesJson, [string]$me
     Use-GateModule $script:gateSonarModule
     $read = Read-SonarIssueReport -branchesJson $branchesJson -measuresJson $measuresJson -issuesJson $issuesJson -branch $branch -since $since
     if ($read.Problem) { Stop-GateRun $name $read.Problem }
-    if ($read.Total -eq 0) { Write-Row $name $script:gatePassVerdict ($script:sonarCleanDetail -f $branch, $read.Lines, $read.AnalysedAt.ToString($script:gateMomentFormat)); return }
+    if ($read.Total -eq $script:sonarNoIssues) { Write-Row $name $script:gatePassVerdict ($script:sonarCleanDetail -f $branch, $read.Lines, $read.AnalysedAt.ToString($script:gateMomentFormat)); return }
     Show-SonarIssue $read.Issues
     Stop-GateRun $name ($script:sonarOpenIssuesDetail -f $read.Total, $branch)
 }
@@ -174,7 +177,7 @@ function Assert-SonarScanExit([string]$name, [string]$projectKey, [string]$branc
     Use-GateModule $script:gateSonarModule
     $exitCode = $global:LASTEXITCODE
     if ($null -eq $exitCode) { Stop-GateRun $name $script:commandNeverRan }
-    if ($exitCode -eq 0) { Write-Row $name $script:gatePassVerdict $null; return }
+    if ($exitCode -eq $script:commandSucceeded) { Write-Row $name $script:gatePassVerdict $null; return }
     $headers = Get-SonarHeader
     $scope = Get-SonarAnalysisScope -Branch $branch
     try {

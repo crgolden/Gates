@@ -4,9 +4,13 @@ BeforeAll {
 
     function Get-MemberName { "$(Get-UppercaseToken)$(Get-LowercaseToken)" }
     function Get-LocalName { Get-LowercaseToken }
-    function Get-ConversionType { Get-Random -InputObject $script:stringConversionTypeNames }
-    function Get-UrlName { "$(Get-MemberName)$(Get-Random -InputObject $script:urlSuffixes)" }
-    function Get-Modifier { Get-Random -InputObject $script:accessModifiers }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-ConversionType { Get-First $script:stringConversionTypeNames }
+    function Get-UrlName { "$(Get-MemberName)$(Get-First $script:urlSuffixes)" }
+    function Get-Modifier { Get-First $script:accessModifiers }
 
     function Get-Fact([bool]$OData, [string[]]$Ignored = @(), [hashtable]$Members = @{}) {
         $ignoredSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -114,7 +118,7 @@ Describe 'Get-StringTypeFinding: a string parameter the file parses' {
     }
     It 'control: a string parameter nothing in its file converts' {
         Get-Finding @"
-    $(Get-Modifier) int $(Get-MemberName)($($script:stringKeyword) $(Get-LocalName)) => 0;
+    $(Get-Modifier) int $(Get-MemberName)($($script:stringKeyword) $(Get-LocalName)) => $(Get-GeneratedNumber);
 "@ (Get-Fact -OData $false) -ParsedLocals $script:locals | Should -BeNullOrEmpty
     }
     It 'control: a string parameter outside production code' {
@@ -148,7 +152,7 @@ Describe 'Get-ParsedStringLocalTable' {
     }
     It 'control: a name only a lambda binds' {
         $text = @"
-    $(Get-Modifier) int $(Get-MemberName)() => $($script:enumType).GetValues<$(Get-MemberName)>().Max($($script:name) => $($script:convertType).$($script:convertPrefix)$(Get-Random -InputObject $script:stringConvertTypeNames)($($script:name), $(Get-MemberName).$(Get-MemberName)));
+    $(Get-Modifier) int $(Get-MemberName)() => $($script:enumType).GetValues<$(Get-MemberName)>().Max($($script:name) => $($script:convertType).$($script:convertPrefix)$(Get-First $script:stringConvertTypeNames)($($script:name), $(Get-MemberName).$(Get-MemberName)));
 "@
         (Get-ParsedStringLocalTable -Text $text).ContainsKey($script:name) | Should -BeFalse
     }
@@ -202,7 +206,7 @@ Describe 'Get-ParsedStringMemberTable' {
     It 'control: a parsed local named like a property is no member' {
         (Get-ParsedStringMemberTable -Codes @"
     $(Get-Modifier) $($script:type) $(Get-MemberName)($($script:stringKeyword) $($script:owner)) => $($script:type).$($script:parseMember)($($script:owner));
-"@).Count | Should -Be 0
+"@).Keys | Should -BeNullOrEmpty
     }
     It 'control: a method call is no member' {
         (Get-ParsedStringMemberTable -Codes @"

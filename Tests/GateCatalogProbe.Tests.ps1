@@ -54,19 +54,20 @@ Describe 'Initialize-GateState in a probe' {
         Mock Test-GatePath { $true }
         Mock New-GateDirectory { }
         Mock Publish-GateLine { }
-        Mock Invoke-OriginFastForward { $script:order.Add($script:fastForward) }
+        $script:forwarded = [Collections.Generic.List[string]]::new()
+        Mock Invoke-OriginFastForward { $script:order.Add($script:fastForward); $script:forwarded.Add($repoPath) }
         Mock Get-GateManifest { $script:order.Add($script:manifestRead); @{} }
     }
 
     It 'catches the checkout up to origin before it fingerprints the tree' {
         Initialize-GateState -repo $script:repo -repoPath $script:repoPath -directory $TestDrive -ProbeStep $script:probedStep -Only $script:test
-        Should -Invoke Invoke-OriginFastForward -Times 1 -ParameterFilter { $repoPath -eq $script:repoPath }
+        $script:forwarded | Should -Be $script:repoPath
         $script:order | Should -Be @($script:fastForward, $script:manifestRead)
     }
     It 'takes no gate slot' {
         Mock Enter-GateSlotForGate { }
         Initialize-GateState -repo $script:repo -repoPath $script:repoPath -directory $TestDrive -ProbeStep $script:probedStep -Only $script:test
-        Should -Invoke Enter-GateSlotForGate -Times 0
+        Should -Not -Invoke Enter-GateSlotForGate
     }
 }
 
@@ -79,24 +80,24 @@ Describe 'Invoke-GateLibraryStep in a probe' {
         $script:probedStep = Get-LowercaseToken
         $script:gateDeclaredSteps = @($script:probedStep)
         $script:gateCarryDecisions = @{}
-        Mock Invoke-OriginCurrencyStep { }
-        Mock Invoke-DependencyOrderStep { }
+        $script:ran = [Collections.Generic.List[string]]::new()
+        Mock Invoke-OriginCurrencyStep { $script:ran.Add($script:gateOriginStep) }
+        Mock Invoke-DependencyOrderStep { $script:ran.Add($script:gateDependencyOrderStep) }
     }
 
     It 'checks origin in a probe that names another step' {
         $script:gateProbeSteps = @($script:probedStep)
         Invoke-GateLibraryStep
-        Should -Invoke Invoke-OriginCurrencyStep -Times 1
+        $script:ran | Should -Be $script:gateOriginStep
     }
     It 'runs no dependency step in a probe that does not name it' {
         $script:gateProbeSteps = @($script:probedStep)
         Invoke-GateLibraryStep
-        Should -Invoke Invoke-DependencyOrderStep -Times 0
+        Should -Not -Invoke Invoke-DependencyOrderStep
     }
     It 'runs both on a full gate' {
         $script:gateProbeSteps = $null
         Invoke-GateLibraryStep
-        Should -Invoke Invoke-OriginCurrencyStep -Times 1
-        Should -Invoke Invoke-DependencyOrderStep -Times 1
+        $script:ran | Should -Be @($script:gateOriginStep, $script:gateDependencyOrderStep)
     }
 }

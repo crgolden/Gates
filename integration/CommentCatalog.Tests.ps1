@@ -3,6 +3,7 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePaths.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     $script:catalog = (Get-GateCatalogScriptMap)[$script:gateCommentCatalogStep]
 
@@ -27,7 +28,7 @@ BeforeAll {
 
 Describe 'Get-CommentCatalog.ps1 over a checkout' {
     It 'must-run: the catalog over a checkout exits 0' {
-        $script:run.Code | Should -Be 0
+        $script:run.Code | Should -Be $script:commandSucceeded
     }
     It 'must-write: a comment reaches the CSV under its checkout, file and line' {
         $repo = Split-Path -Leaf $script:checkout
@@ -39,11 +40,12 @@ Describe 'Get-CommentCatalog.ps1 over a checkout' {
 
 Describe 'Get-CommentCatalog.ps1 refusals and exit codes' {
     It 'must-fail: -Only naming a category with a row exits 1' {
-        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:rows[0].Category; OutputPath = (Get-OutputPath) }).Code | Should -Be 1
+        $row, $null = $script:rows
+        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $row.Category; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandFailed
     }
     It 'must-fail: -Only naming no category the catalog reports exits 1' {
         $output = Get-OutputPath
-        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = (Get-LowercaseToken); OutputPath = $output }).Code | Should -Be 1
+        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = (Get-LowercaseToken); OutputPath = $output }).Code | Should -Be $script:commandFailed
         Test-Path -LiteralPath $output | Should -BeFalse
     }
 }

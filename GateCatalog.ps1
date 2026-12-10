@@ -127,7 +127,7 @@ function Invoke-CatalogStep([string]$step, [string]$catalogScript, [string]$outp
 }
 
 function Get-CatalogFailure([string]$csv, [AllowNull()][object]$exitCode) {
-    if ($exitCode -ne 0 -or -not (Test-GateFile -Path $csv)) { return $script:catalogIncompleteFormat -f $exitCode }
+    if ($exitCode -ne $script:commandSucceeded -or -not (Test-GateFile -Path $csv)) { return $script:catalogIncompleteFormat -f $exitCode }
     $rows = @(Read-GateCsv -Path $csv)
     foreach ($row in $rows) {
         Publish-GateLine -Text ($script:catalogRowLineFormat -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim())

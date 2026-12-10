@@ -57,7 +57,9 @@ $script:perCallKeyPattern = '(?<![\w.])' + (Join-TimeoutAlternative $script:perC
 
 $script:pythonSleepCalls = @('time.sleep', 'asyncio.sleep', 'trio.sleep')
 $script:pythonTimeoutMarker = 'pytest.mark.timeout'
-$script:powerShellSleepCommands = @('Start-Sleep', 'sleep')
+$script:powerShellSleepCommand = 'Start-Sleep'
+$script:powerShellSleepAlias = 'sleep'
+$script:powerShellSleepCommands = @($script:powerShellSleepCommand, $script:powerShellSleepAlias)
 $script:powerShellThreadSleep = 'Threading.Thread]::Sleep'
 $script:powerShellTimeoutParameters = @('Timeout', 'TimeoutSec', 'TimeoutSeconds', 'OperationTimeoutSec')
 $script:waitForExitCall = 'WaitForExit'

@@ -13,7 +13,11 @@ BeforeAll {
     }
     function Get-Language([string]$Extension) { (Get-ScanExtensionMap)[$Extension] }
     function Get-FreeRule { [int]::MaxValue - (Get-GeneratedNumber) }
-    function Get-FirstWord { @($script:bindingLanguageWords.Keys)[0] }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-FirstWord { Get-First @($script:bindingLanguageWords.Keys) }
 }
 
 Describe 'Get-RuleBinding' {
@@ -21,7 +25,7 @@ Describe 'Get-RuleBinding' {
         (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding $script:everyLanguagePhrase))).Languages | Should -Be @($script:bindingLanguageWords.Values)
     }
     It 'must-read: a rule naming its languages binds exactly those' {
-        $words = @($script:bindingLanguageWords.Keys | Select-Object -First (Get-GeneratedNumber -Minimum 2 -Maximum $script:bindingLanguageWords.Count))
+        $words = @($script:bindingLanguageWords.Keys | Select-Object -First (Get-GeneratedNumber -Maximum $script:bindingLanguageWords.Count))
         (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding ($words -join $script:bindingLanguageSeparator)))).Languages | Should -Be @($words | ForEach-Object { $script:bindingLanguageWords[$_] })
     }
     It 'must-read: in test files marks the rule as judging tests only' {
@@ -42,9 +46,10 @@ Describe 'Get-RuleBinding' {
         (Get-RuleBinding -Lines $lines).Stated | Should -BeFalse
     }
     It 'must-read: each rule keeps its own number' {
-        $first = Get-FreeRule
-        $lines = @((Get-RuleLine ($first - 1) (Get-Binding $script:everyLanguagePhrase)), (Get-RuleLine $first (Get-Binding $script:everyLanguagePhrase)))
-        (Get-RuleBinding -Lines $lines).Rule | Should -Be @(($first - 1), $first)
+        $second = Get-FreeRule
+        $first = $second - (Get-GeneratedNumber)
+        $lines = @((Get-RuleLine $first (Get-Binding $script:everyLanguagePhrase)), (Get-RuleLine $second (Get-Binding $script:everyLanguagePhrase)))
+        (Get-RuleBinding -Lines $lines).Rule | Should -Be @($first, $second)
     }
 }
 
@@ -65,32 +70,33 @@ Describe 'Get-RuleArmProblem' {
         @(Get-RuleArmProblem -Bindings @([pscustomobject]@{ Rule = $script:rule; Stated = $false; Languages = @(); TestsOnly = $false }) -Present @() -PresentInTests @() -Rules @($script:rule)) | Should -Be @($script:unboundRule -f $script:rule)
     }
     It 'control: an extension the arm reads' {
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present @($script:powerShellScriptExtension) -PresentInTests @() -Rules @($script:rule)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present @($script:powerShellScriptExtension) -PresentInTests @() -Rules @($script:rule)) | Should -BeNullOrEmpty
     }
     It 'control: a bound language the scanned tree does not hold' {
         $python = Get-Language $script:pythonModuleExtension
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false) -Present @($script:powerShellScriptExtension) -PresentInTests @() -Rules @($script:rule)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false) -Present @($script:powerShellScriptExtension) -PresentInTests @() -Rules @($script:rule)) | Should -BeNullOrEmpty
     }
     It 'control: a language the rule does not bind' {
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule)) | Should -BeNullOrEmpty
     }
     It 'control: a rule an external enforcer holds' {
-        $external = @($script:externalRuleEnforcers.Keys)[0]
+        $external = Get-First @($script:externalRuleEnforcers.Keys)
         $python = Get-Language $script:pythonModuleExtension
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $external -Languages @($python) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($external)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $external -Languages @($python) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($external)) | Should -BeNullOrEmpty
     }
     It 'control: a rule the run does not check' {
         $python = Get-Language $script:pythonModuleExtension
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule - 1)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule - (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: a tests-only rule judges only the extensions present in tests' {
         $python = Get-Language $script:pythonModuleExtension
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $true) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule)) | Should -HaveCount 0
+        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $true) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule)) | Should -BeNullOrEmpty
     }
     It 'must-fire: a tests-only rule leaves the next rule judging every file' {
         $python = Get-Language $script:pythonModuleExtension
-        $bindings = @((ConvertTo-Binding -Rule ($script:rule - 1) -Languages @($python) -TestsOnly $true), (ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false))
-        @(Get-RuleArmProblem -Bindings $bindings -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @(($script:rule - 1), $script:rule)) | Should -HaveCount 1
+        $testsOnly = $script:rule - (Get-GeneratedNumber)
+        $bindings = @((ConvertTo-Binding -Rule $testsOnly -Languages @($python) -TestsOnly $true), (ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false))
+        @(Get-RuleArmProblem -Bindings $bindings -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($testsOnly, $script:rule)) | Should -Be @($script:unarmedRule -f $script:rule, $python, $script:pythonModuleExtension)
     }
 }
 
@@ -99,6 +105,6 @@ Describe 'Get-RuleArmExtension' {
         Get-RuleArmExtension -Rule $script:emptyStringRule | Should -Be $script:emptyStringFileExtensions
     }
     It 'control: a rule with no arm reads nothing' {
-        Get-RuleArmExtension -Rule (Get-FreeRule) | Should -HaveCount 0
+        Get-RuleArmExtension -Rule (Get-FreeRule) | Should -BeNullOrEmpty
     }
 }

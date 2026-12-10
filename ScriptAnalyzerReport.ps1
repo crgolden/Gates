@@ -58,6 +58,6 @@ function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Ver
     $carried = $files.Count - $analyzed
     [pscustomobject]@{
         Lines    = $lines + ($script:analyzerSummaryLine -f $lines.Count, $Version, $analyzed, $carried)
-        ExitCode = [int]($lines.Count -gt 0)
+        ExitCode = if ($lines.Count) { $script:commandFailed } else { $script:commandSucceeded }
     }
 }

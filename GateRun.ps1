@@ -1,5 +1,7 @@
 $script:failures = 0
 $script:gateReportedSteps = @()
+$script:leastConcurrency = 1
+$script:memoryRoundingGb = 1
 $script:pythonSuffix = '.py'
 $script:powerShellLintSuffixes = @('.ps1', '.psd1')
 $script:pythonCommand = 'python'
@@ -109,23 +111,23 @@ function Use-CarriedVerdict([string]$name, $previous) {
 
 function Get-StepConcurrency($Settings = (Get-GateSetting)) {
     $override = 0
-    if ([int]::TryParse([string]$(Get-GateVariable $script:gateStepConcurrencyVariable), [ref]$override) -and $override -ge 1) { return $override }
+    if ([int]::TryParse([string]$(Get-GateVariable $script:gateStepConcurrencyVariable), [ref]$override) -and $override -ge $script:leastConcurrency) { return $override }
     $reserved = [int]$Settings.stepConcurrencyReservedCores
     $perWorker = [double]$Settings.stepConcurrencyGbPerWorker
     $cores = 0
     $memoryGb = 0
     try { $cores = [int](@(Get-CimInstance $script:cimProcessorClass -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
     try { $memoryGb = [Math]::Floor((Get-CimInstance $script:cimComputerClass -ErrorAction Stop).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = 0 }
-    if ($cores -lt 1) { $cores = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount / 2)) }
-    $byMemory = [Math]::Max(1, [Math]::Floor(($memoryGb + 1) / $perWorker))
-    return [int][Math]::Max(1, [Math]::Min($cores - $reserved, $byMemory))
+    if ($cores -lt $script:leastConcurrency) { $cores = [Math]::Max($script:leastConcurrency, [Math]::Floor([Environment]::ProcessorCount / 2)) }
+    $byMemory = [Math]::Max($script:leastConcurrency, [Math]::Floor(($memoryGb + $script:memoryRoundingGb) / $perWorker))
+    return [int][Math]::Max($script:leastConcurrency, [Math]::Min($cores - $reserved, $byMemory))
 }
 
 function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings) {
     if ($file.EndsWith($script:pythonSuffix, [StringComparison]::OrdinalIgnoreCase)) {
         $found = foreach ($arguments in $script:ruffRuns) {
             $result = Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments (@($script:ruffModule) + $arguments + @($file))
-            if ($result.ExitCode -ne 0) { $script:ruffFindingLine -f ($arguments -join ' '), ($result.Output -join "`n").Trim() }
+            if ($result.ExitCode -ne $script:commandSucceeded) { $script:ruffFindingLine -f ($arguments -join ' '), ($result.Output -join "`n").Trim() }
         }
         if (-not $found) { return $null }
         return $script:ruffProbeFailure -f (@($found) -join $script:lintFindingJoin)
@@ -178,6 +180,11 @@ class StepStopped : System.Exception {
 
 $script:gateStepDepth = 0
 
+function Initialize-GateRunCount {
+    $script:failures = 0
+    $script:gateStepDepth = 0
+}
+
 function Invoke-GateStep {
     param([Parameter(Mandatory)][string]$Name, [string[]]$Needs = @(), [Parameter(Mandatory)][scriptblock]$Body, [switch]$Always)
     if ($Always) { Enter-AlwaysStep $Name }
@@ -215,15 +222,15 @@ function Invoke-Gate([scriptblock]$Body) {
         . $Body | Out-String -Stream | ForEach-Object { Publish-GateLine -Text $_ }
     } catch {
         if ($script:gateCompleted) { return $script:gateExitCode }
-        if ($_.Exception.GetType().Name -eq $script:gateFailureId -or $_.FullyQualifiedErrorId -eq $script:gateFailureId) { return 1 }
+        if ($_.Exception.GetType().Name -eq $script:gateFailureId -or $_.FullyQualifiedErrorId -eq $script:gateFailureId) { return $script:commandFailed }
         Publish-GateLine -Text ($script:gateThrewLine -f $_.Exception.Message)
-        return 1
+        return $script:commandFailed
     } finally {
         $script:gateInsideInvoke = $false
     }
     if ($null -eq $script:gateExitCode) {
         Publish-GateLine -Text $script:gateNoCompleteLine
-        return 1
+        return $script:commandFailed
     }
     return $script:gateExitCode
 }
@@ -259,9 +266,9 @@ function Complete-Gate {
     if ($null -ne $script:gateProbeSteps) {
         Exit-GateSlot -Slot $script:gateSlot
         $script:gateSlot = $null
-        if ($script:failures -eq 0) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code 0 }
+        if ($script:failures -eq 0) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code $script:commandSucceeded }
         Publish-GateLine -Text $script:probeFailedLine
-        Exit-GateRun -Code 1
+        Exit-GateRun -Code $script:commandFailed
     }
     $landing = Get-GateSupersedingLanding
     if ($landing) { Stop-SupersededGate $landing }
@@ -271,8 +278,8 @@ function Complete-Gate {
     Save-GateRun $final
     Exit-GateSlot -Slot $script:gateSlot
     $script:gateSlot = $null
-    if ($drift) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict); Exit-GateRun -Code 1 }
-    if ($script:failures -eq 0) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code 0 }
+    if ($drift) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict); Exit-GateRun -Code $script:commandFailed }
+    if ($script:failures -eq 0) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code $script:commandSucceeded }
     Publish-GateLine -Text ($script:gateFailedLine -f $script:failures)
-    Exit-GateRun -Code 1
+    Exit-GateRun -Code $script:commandFailed
 }

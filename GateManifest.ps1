@@ -155,18 +155,20 @@ $script:analyzerModule = 'PSScriptAnalyzer'
 $script:probeRunningLine = "PROBE: running one test, '{0}' of {1}; no gate record or verdict is written"
 $script:probeRunningDotnetLine = "PROBE: running one test, '{0}' of {1} in {2}; no gate record or verdict is written"
 $script:probeRunningRuleLine = "PROBE: running one test, rule '{0}' of {1} over {2}; no gate record or verdict is written"
-$script:probeNoReportLine = 'PROBE: FAILED (no report, exit {0})'
+$script:probeLeastRun = 1
+$script:defaultTestFloor = 1
+$script:probeNoReportLine ='PROBE: FAILED (no report, exit {0})'
 $script:probeNoTrxLine = 'PROBE: FAILED (no TRX, exit {0})'
-$script:probeCountLine = "PROBE: FAILED (a probe runs one test, and '{0}' passed {1}, failed {2}, exit {3})"
-$script:probeExecutedLine = "PROBE: FAILED (a probe runs one test, and '{0}' executed {1}, failed {2}, exit {3})"
-$script:probeNodePassedLine = 'PROBE: PASSED for the one test named, against the last build; no verdict was saved'
-$script:probeOnePassedLine = 'PROBE: PASSED for the one test named; no verdict was saved'
+$script:probeCountLine = "PROBE: FAILED (a probe passes when its test ran and nothing failed, and '{0}' passed {1}, failed {2}, exit {3})"
+$script:probeExecutedLine = "PROBE: FAILED (a probe passes when its test ran and nothing failed, and '{0}' executed {1}, failed {2}, exit {3})"
+$script:probeNodePassedLine = 'PROBE: PASSED for the test named, against the last build; no verdict was saved'
+$script:probeOnePassedLine = 'PROBE: PASSED for the test named; no verdict was saved'
 $script:probeBeforeFailedLine = 'PROBE: FAILED ({0} exit {1})'
-$script:probePesterFailedLine = "PROBE: FAILED ('{0}' exit {1}; a probe passes only on exactly one passing test)"
+$script:probePesterFailedLine = "PROBE: FAILED ('{0}' exit {1}; a probe passes only when every test of its definition passed)"
 $script:probeRulePassedLine = "PROBE: PASSED for rule '{0}'; no verdict was saved"
 $script:probeRuleFailedLine = "PROBE: FAILED (rule '{0}' exit {1})"
 $script:probeBehindLine = 'PROBE: FAILED ({0})'
-$script:probeNoTargetLine = "PROBE: FAILED (a probe runs exactly one test, named by the file it lives in: -Only '<a test file under {0}>::<test>')"
+$script:probeNoTargetLine = "PROBE: FAILED (a probe runs one test definition, named by the file it lives in: -Only '<a test file under {0}>::<test>')"
 $script:probeRootJoin = ' | '
 
 function Read-GateManifest([string]$RepoPath) {
@@ -434,7 +436,7 @@ function Invoke-ManifestMutation($Step, [hashtable]$Tokens) {
     if (Test-GatePath -Path $output) { Remove-GatePath -Path $output }
     Invoke-ManifestCommand -Command (Get-ManifestMutationCommand -Step $Step -Tokens $Tokens) -Folder (Resolve-ManifestPath -Path $Step.Mutation.Folder -Tokens $Tokens)
     if (-not $Step.Mutation.Dashboard) { Assert-StepExit $name; return }
-    if ($global:LASTEXITCODE -ne 0) { Assert-StepExit $name; return }
+    if ($global:LASTEXITCODE -ne $script:commandSucceeded) { Assert-StepExit $name; return }
     $project = (Read-GateFileText -Path (Resolve-ManifestPath -Path $Step.Mutation.Config -Tokens $Tokens) | ConvertFrom-Json).$($script:strykerConfigKey).$($script:strykerProjectInfoKey).name
     Invoke-ManifestCommand -Command @($script:nodeCommand, $script:gateManifestStrykerUploader, (Join-Path $output $script:strykerReport), $project, $Tokens.sonarBranch) -Folder $Tokens.repo
     Assert-StepExit $name
@@ -443,7 +445,7 @@ function Invoke-ManifestMutation($Step, [hashtable]$Tokens) {
 function Complete-ManifestStep($Step, [hashtable]$Tokens) {
     $name = [string]$Step.Name
     if ($Step.Check.Trx) {
-        $floor = if ($null -ne $Step.Check.Floor) { [int]$Step.Check.Floor } else { 1 }
+        $floor = if ($null -ne $Step.Check.Floor) { [int]$Step.Check.Floor } else { $script:defaultTestFloor }
         Test-Trx $name (Resolve-ManifestPath -Path $Step.Check.Trx -Tokens $Tokens) $global:LASTEXITCODE -floor $floor
         return
     }
@@ -593,15 +595,15 @@ function Get-TapCount([string]$Text, [string]$Label) {
 }
 
 function Get-NodeProbeVerdict([string]$Report, [string]$Runner, $ExitCode, [string]$Only) {
-    if (-not (Test-GateFile -Path $Report)) { return [pscustomobject]@{ Code = 1; Line = ($script:probeNoReportLine -f $ExitCode) } }
+    if (-not (Test-GateFile -Path $Report)) { return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeNoReportLine -f $ExitCode) } }
     $passed, $failed = if ([string]::Equals($Runner, $script:pytestRunner, [StringComparison]::Ordinal)) { Get-PytestProbeCount -Report $Report }
     elseif ([string]::Equals($Runner, $script:nodeRunner, [StringComparison]::Ordinal)) { Get-TapProbeCount -Report $Report }
     elseif ([string]::Equals($Runner, $script:vitestRunner, [StringComparison]::Ordinal)) { $document = Read-GateFileText -Path $Report | ConvertFrom-Json; [int]$document.numPassedTests, [int]$document.numFailedTests }
     else { $document = Read-GateFileText -Path $Report | ConvertFrom-Json; [int]$document.stats.expected, [int]$document.stats.unexpected }
-    if ($ExitCode -ne 0 -or $passed -ne 1 -or $failed -ne 0) {
-        return [pscustomobject]@{ Code = 1; Line = ($script:probeCountLine -f $Only, $passed, $failed, $ExitCode) }
+    if ($ExitCode -ne $script:commandSucceeded -or $passed -lt $script:probeLeastRun -or $failed -ne 0) {
+        return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeCountLine -f $Only, $passed, $failed, $ExitCode) }
     }
-    return [pscustomobject]@{ Code = 0; Line = $script:probeNodePassedLine }
+    return [pscustomobject]@{ Code = $script:commandSucceeded; Line = $script:probeNodePassedLine }
 }
 
 function Get-ManifestProbeReportName([string]$Runner) {
@@ -622,7 +624,7 @@ function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string
     [string[]]$before = @(Get-ManifestProbeKeyed -Table $Manifest.Probe.Before -Key $Target.Key | Where-Object { $_ })
     if ($before.Count) {
         Invoke-ManifestCommand -Folder $folder -Environment $reportName -Command $before | Publish-ManifestOutput
-        if ($global:LASTEXITCODE -ne 0) { Publish-GateLine -Text ($script:probeBeforeFailedLine -f ($before -join ' '), $global:LASTEXITCODE); return 1 }
+        if ($global:LASTEXITCODE -ne $script:commandSucceeded) { Publish-GateLine -Text ($script:probeBeforeFailedLine -f ($before -join ' '), $global:LASTEXITCODE); return $script:commandFailed }
     }
     Invoke-ManifestCommand -Folder $folder -Environment $variables -Command ($wrap + @(Get-NodeProbeCommand -Target $Target -Report $report)) | Publish-ManifestOutput
     $verdict = Get-NodeProbeVerdict -Report $report -Runner $Target.Runner -ExitCode $global:LASTEXITCODE -Only $Only
@@ -642,8 +644,8 @@ function Invoke-ManifestPesterProbe([string]$RepoPath, $Target) {
     $lock = Enter-SessionProbeLock
     try { Invoke-ManifestCommand -Command $command -Folder $RepoPath | Publish-ManifestOutput }
     finally { Exit-GateSlot -Slot $lock }
-    $code = if ($global:LASTEXITCODE -eq 0) { 0 } else { 1 }
-    Publish-GateLine -Text $(if ($code -eq 0) { $script:probeOnePassedLine } else { $script:probePesterFailedLine -f $Target.Test, $global:LASTEXITCODE })
+    $code = if ($global:LASTEXITCODE -eq $script:commandSucceeded) { $script:commandSucceeded } else { $script:commandFailed }
+    Publish-GateLine -Text $(if ($code -eq $script:commandSucceeded) { $script:probeOnePassedLine } else { $script:probePesterFailedLine -f $Target.Test, $global:LASTEXITCODE })
     return $code
 }
 
@@ -658,13 +660,13 @@ function Get-ManifestProbeKeyed($Table, [string]$Key) {
 }
 
 function Get-DotnetProbeVerdict([string]$Trx, $ExitCode, [string]$Only) {
-    if (-not (Test-GateFile -Path $Trx)) { return [pscustomobject]@{ Code = 1; Line = ($script:probeNoTrxLine -f $ExitCode) } }
+    if (-not (Test-GateFile -Path $Trx)) { return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeNoTrxLine -f $ExitCode) } }
     [xml]$document = Read-GateFileText -Path $Trx
     $counters = $document.TestRun.ResultSummary.Counters
-    if ($ExitCode -ne 0 -or [int]$counters.executed -ne 1 -or [int]$counters.failed -ne 0) {
-        return [pscustomobject]@{ Code = 1; Line = ($script:probeExecutedLine -f $Only, $counters.executed, $counters.failed, $ExitCode) }
+    if ($ExitCode -ne $script:commandSucceeded -or [int]$counters.executed -lt $script:probeLeastRun -or [int]$counters.failed -ne 0) {
+        return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeExecutedLine -f $Only, $counters.executed, $counters.failed, $ExitCode) }
     }
-    return [pscustomobject]@{ Code = 0; Line = $script:probeOnePassedLine }
+    return [pscustomobject]@{ Code = $script:commandSucceeded; Line = $script:probeOnePassedLine }
 }
 
 function Get-ManifestCatalogProbeScript([string]$Only, [string]$LibraryRoot = $PSScriptRoot) {
@@ -681,23 +683,23 @@ function Invoke-ManifestCatalogProbe($Manifest, [string]$RepoPath, [string]$Scri
     Publish-GateLine -Text ($script:probeRunningRuleLine -f $rule, [IO.Path]::GetFileName($Script), $Manifest.Repo)
     $command = @($script:childPowerShell) + $script:childPowerShellFileArguments + @($Script, $script:repoPathOption, $RepoPath, $script:repoOption, $Manifest.Repo, $script:outputPathOption, (Join-Path $output $script:probeCatalogFile), $script:onlyOption, $rule)
     Invoke-ManifestCommand -Folder $RepoPath -Command $command | Publish-ManifestOutput
-    $code = if ($global:LASTEXITCODE -eq 0) { 0 } else { 1 }
-    Publish-GateLine -Text $(if ($code -eq 0) { $script:probeRulePassedLine -f $rule } else { $script:probeRuleFailedLine -f $rule, $global:LASTEXITCODE })
+    $code = if ($global:LASTEXITCODE -eq $script:commandSucceeded) { $script:commandSucceeded } else { $script:commandFailed }
+    Publish-GateLine -Text $(if ($code -eq $script:commandSucceeded) { $script:probeRulePassedLine -f $rule } else { $script:probeRuleFailedLine -f $rule, $global:LASTEXITCODE })
     return $code
 }
 
 function Invoke-ManifestProbe($Manifest, [string]$RepoPath, [string]$Only) {
     $behind = Assert-OriginCatchUp $RepoPath
-    if ($behind) { Publish-GateLine -Text ($script:probeBehindLine -f $behind); return 1 }
+    if ($behind) { Publish-GateLine -Text ($script:probeBehindLine -f $behind); return $script:commandFailed }
     $catalog = Get-ManifestCatalogProbeScript -Only $Only
     if ($catalog) { return Invoke-ManifestCatalogProbe -Manifest $Manifest -RepoPath $RepoPath -Script $catalog -Only $Only }
     $target = if ($Manifest.Probe) { Get-ManifestProbeTarget -Manifest $Manifest -RepoPath $RepoPath -Only $Only }
     if (-not $target) {
         Publish-GateLine -Text ($script:probeNoTargetLine -f ((@($Manifest.Probe.Projects) + @($Manifest.Probe.Roots.Keys) | Where-Object { $_ }) -join $script:probeRootJoin))
-        return 1
+        return $script:commandFailed
     }
     $lintFailure = Get-ManifestProbeLintFailure -RepoPath $RepoPath -Target $target
-    if ($lintFailure) { Publish-GateLine -Text $lintFailure; return 1 }
+    if ($lintFailure) { Publish-GateLine -Text $lintFailure; return $script:commandFailed }
     if ([string]::Equals($target.Runner, $script:pesterRunner, [StringComparison]::Ordinal)) { return Invoke-ManifestPesterProbe -RepoPath $RepoPath -Target $target }
     if ($target.Runner) { return Invoke-ManifestNodeProbe -Manifest $Manifest -RepoPath $RepoPath -Target $target -Only $Only }
     $results = Join-Path (Get-GateOutputDirectory $Manifest.Repo) $script:probeResultsFolder

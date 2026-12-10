@@ -1,3 +1,7 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
@@ -9,15 +13,19 @@ BeforeAll {
     function Get-Entry([string]$Repo, [string]$Name) {
         ConvertTo-RuleFileEntry -File ([IO.FileInfo](Get-SourcePath -Repo $Repo -Name $Name)) -WorkspaceRoot $script:root -RepoPath $null -Repo $null
     }
-    function Get-ExcludedName { "$(Get-LowercaseToken)$(Get-Random -InputObject $script:excludedFileSuffixes)" }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-ExcludedName { "$(Get-LowercaseToken)$(Get-First $script:excludedFileSuffixes)" }
 }
 
 Describe 'Test-RuleScanItem' {
     It 'control: every mode keeps a file whose name ends in an excluded suffix' {
         Test-RuleScanItem -FullName (Get-SourcePath -Repo $script:repo -Name (Get-ExcludedName)) -Mode $script:everyScanMode -CatalogPath $null | Should -BeTrue
     }
-    It 'must-skip: every mode drops a file under an excluded folder' {
-        $path = Join-Path (Join-Path (Get-RepoPath -Repo $script:repo) (Get-Random -InputObject $script:excludedFolderNames)) (Get-ScriptName)
+    It 'must-skip: every mode drops a file under an excluded folder (<_>)' -ForEach @($script:excludedFolderNames) {
+        $path = Join-Path (Join-Path (Get-RepoPath -Repo $script:repo) ($_)) (Get-ScriptName)
         Test-RuleScanItem -FullName $path -Mode $script:everyScanMode -CatalogPath $null | Should -BeFalse
     }
     It 'must-skip: directories mode drops the catalog script itself' {
@@ -57,32 +65,32 @@ Describe 'Get-RepoSettingsData' {
         $script:settings = @{ $script:repo = (Get-LowercaseToken) }
         $script:settingsFile = Get-LowercaseToken
         function Read-Setting([hashtable]$Cache, $Entry, [scriptblock]$Exists) {
-            Get-RepoSettingsData -Cache $Cache -Entry $Entry -FileName $script:settingsFile -Convert { @($args[0], $args[0]) } -Exists $Exists -Read {
-                $script:reads++
+            Get-RepoSettingsData -Cache $Cache -Entry $Entry -FileName $script:settingsFile -Convert { param($Text) @($Text, $Text) } -Exists $Exists -Read {
+                $script:reads.Add($script:repo)
                 $script:settings[$script:repo]
             }
         }
     }
-    BeforeEach { $script:reads = 0 }
+    BeforeEach { $script:reads = [Collections.Generic.List[string]]::new() }
     It 'must-read: a settings file converted' {
         $value = $script:settings[$script:repo]
         Read-Setting -Cache @{} -Entry (Get-Entry -Repo $script:repo -Name (Get-ScriptName)) -Exists { $true } | Should -Be @($value, $value)
     }
     It 'control: a repo with no settings file reads nothing' {
         Read-Setting -Cache @{} -Entry (Get-Entry -Repo $script:repo -Name (Get-ScriptName)) -Exists { $false } | Should -BeNullOrEmpty
-        $script:reads | Should -Be 0
+        $script:reads | Should -BeNullOrEmpty
     }
     It 'must-cache: two files of one repo read its settings once' {
         $cache = @{}
         $null = Read-Setting -Cache $cache -Entry (Get-Entry -Repo $script:repo -Name (Get-ScriptName)) -Exists { $true }
         $null = Read-Setting -Cache $cache -Entry (Get-Entry -Repo $script:repo -Name (Get-ScriptName)) -Exists { $true }
-        $script:reads | Should -Be 1
+        $script:reads | Should -Be $script:repo
     }
     It 'control: another repo reads its own settings' {
         $cache = @{}
         $entries = @((Get-Entry -Repo $script:repo -Name (Get-ScriptName)), (Get-Entry -Repo (Get-UppercaseToken) -Name (Get-ScriptName)))
         $entries | ForEach-Object { $null = Read-Setting -Cache $cache -Entry $_ -Exists { $true } }
-        $script:reads | Should -Be $entries.Count
+        $script:reads.Count | Should -Be $entries.Count
     }
 }
 
@@ -100,11 +108,11 @@ Describe 'Select-RepoFileByName' {
 }
 
 Describe 'Test-RuleJudgesFile' {
-    It 'must-judge: a test-only rule reads a test file' {
-        Test-RuleJudgesFile -Rule (Get-Random -InputObject $script:testOnlyRules) -Area $script:scanUnitArea -IsTest $true | Should -BeTrue
+    It 'must-judge: a test-only rule reads a test file (<_>)' -ForEach @($script:testOnlyRules) {
+        Test-RuleJudgesFile -Rule ($_) -Area $script:scanUnitArea -IsTest $true | Should -BeTrue
     }
     It 'control: a test-only rule skips a file that is no test' {
-        Test-RuleJudgesFile -Rule (Get-Random -InputObject $script:testOnlyRules) -Area $script:scanProductionArea -IsTest $false | Should -BeFalse
+        Test-RuleJudgesFile -Rule (Get-First $script:testOnlyRules) -Area $script:scanProductionArea -IsTest $false | Should -BeFalse
     }
     It 'must-judge: rule 20 reads an integration test' {
         Test-RuleJudgesFile -Rule $script:testTierRule -Area $script:scanIntegrationArea -IsTest $true | Should -BeTrue
@@ -121,17 +129,17 @@ Describe 'Test-RuleJudgesFile' {
     It 'control: rule 23 skips a test file' {
         Test-RuleJudgesFile -Rule $script:onePlaceRule -Area $script:scanProductionArea -IsTest $true | Should -BeFalse
     }
-    It 'must-judge: a production-only rule reads production code' {
-        Test-RuleJudgesFile -Rule (Get-Random -InputObject $script:productionOnlyRules) -Area $script:scanProductionArea -IsTest $false | Should -BeTrue
+    It 'must-judge: a production-only rule reads production code (<_>)' -ForEach @($script:productionOnlyRules) {
+        Test-RuleJudgesFile -Rule ($_) -Area $script:scanProductionArea -IsTest $false | Should -BeTrue
     }
     It 'control: a production-only rule skips a test named so in a production folder' {
-        Test-RuleJudgesFile -Rule (Get-Random -InputObject $script:productionOnlyRules) -Area $script:scanProductionArea -IsTest $true | Should -BeFalse
+        Test-RuleJudgesFile -Rule (Get-First $script:productionOnlyRules) -Area $script:scanProductionArea -IsTest $true | Should -BeFalse
     }
     It 'control: a production-only rule skips a file in a test area' {
-        Test-RuleJudgesFile -Rule (Get-Random -InputObject $script:productionOnlyRules) -Area $script:scanConfigArea -IsTest $false | Should -BeFalse
+        Test-RuleJudgesFile -Rule (Get-First $script:productionOnlyRules) -Area $script:scanConfigArea -IsTest $false | Should -BeFalse
     }
     It 'must-judge: a rule with no scope reads every file' {
-        $unscoped = Get-GeneratedNumber -Minimum (($script:scopedRules | Measure-Object -Maximum).Maximum + 1)
+        $unscoped = ($script:scopedRules | Measure-Object -Maximum).Maximum + (Get-GeneratedNumber)
         Test-RuleJudgesFile -Rule $unscoped -Area $script:scanE2EArea -IsTest $true | Should -BeTrue
     }
 }

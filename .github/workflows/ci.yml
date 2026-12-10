@@ -50,9 +50,6 @@ jobs:
       - name: Comment patterns
         run: pwsh -NoProfile -File scripts/gate/Assert-CommentPatterns.ps1 -Repo $env:GITHUB_WORKSPACE
 
-      - name: Pester data tables
-        run: pwsh -NoProfile -File scripts/gate/Assert-PesterTables.ps1 -Repo $env:GITHUB_WORKSPACE
-
       - name: Pester unit tests
         run: pwsh -NoProfile -File Invoke-PesterStep.ps1 -RepoPath $env:GITHUB_WORKSPACE -Paths '*,!integration/*' -Sequential -Coverage $env:COVERAGE -Report coverage-reports/pester-unit-coverage.xml
         env:

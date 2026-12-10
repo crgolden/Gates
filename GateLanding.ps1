@@ -148,6 +148,6 @@ function Stop-SupersededGate {
         Exit-GateSlot -Slot $script:gateSlot
         $script:gateSlot = $null
         Publish-GateLine -Text ($script:gateSupersededLine -f $script:gateLabel, $script:gateSupersededVerdict, $why)
-        Exit-GateRun -Code 1
+        Exit-GateRun -Code $script:commandFailed
     }
 }

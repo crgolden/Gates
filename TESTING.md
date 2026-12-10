@@ -50,8 +50,8 @@ environment.
   (`-Environment`), so a suite mocks the reader and asserts what the adapter is handed ([CODE-STYLE.md](CODE-STYLE.md)
   rule 25, which the code-style catalog enforces for any step that runs in parallel).
 - No test skips: a skipped test fails the step.
-- Every `It` is its own row, titled so no other title in its file starts with it, so a probe names exactly one; a
-  data-driven `It` (`-ForEach`, `-TestCases`) fails the `Pester data tables` step.
+- A test whose subject is a member of a production list runs one row per member, `-ForEach $script:<list>` over the
+  list itself; a test that only needs some member takes the list's first. No test draws a member at random.
 
 ## Integration tests
 

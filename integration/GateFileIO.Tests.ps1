@@ -57,7 +57,7 @@ Describe 'Get-GateFileStamp' {
     It 'is the length and write time of the file a listing found, and moves when the file is written again' {
         $file = Get-Folder
         Set-Content -LiteralPath $file -Value (Get-Word) -NoNewline
-        $item = @(Find-GateFileItem -Root $TestDrive -Filter (Split-Path -Leaf $file))[0]
+        $item, $null = @(Find-GateFileItem -Root $TestDrive -Filter (Split-Path -Leaf $file))
         $before = Get-GateFileStamp -Item $item
         $before | Should -BeExactly "$((Get-Item -LiteralPath $file).Length):$((Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks)"
         Set-Content -LiteralPath $file -Value "$(Get-Word)$(Get-Word)" -NoNewline
@@ -105,7 +105,7 @@ Describe 'The folder listings' {
         @(Find-GateFile -Root $script:root -Include @((Split-Path -Leaf $script:deepFile), "*.$(Get-Word)")) | Should -Be @($script:deepFile)
     }
     It 'control: a folder that does not exist lists nothing and does not throw' {
-        @(Get-GateChildDirectory -Path (Get-Folder)).Count | Should -Be 0
+        @(Get-GateChildDirectory -Path (Get-Folder)) | Should -BeNullOrEmpty
     }
     It 'must-list: Get-GateChildDirectory -Hidden lists a hidden folder too' {
         $folder = Get-Folder
@@ -113,7 +113,7 @@ Describe 'The folder listings' {
         New-Item -ItemType Directory -Force -Path $hidden | Out-Null
         (Get-Item -LiteralPath $hidden).Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::Hidden
         @(Get-GateChildDirectory -Path $folder -Hidden) | Should -Be @($hidden)
-        @(Get-GateChildDirectory -Path $folder).Count | Should -Be 0
+        @(Get-GateChildDirectory -Path $folder) | Should -BeNullOrEmpty
     }
 }
 
@@ -170,9 +170,9 @@ Describe 'Read-GateCsv and Write-GateFileLine' {
         $file = Get-Folder
         $column, $value = (Get-Word), (Get-Word)
         Write-GateFileLine -Path $file -Lines @($column, $value)
-        $rows = @(Read-GateCsv -Path $file)
-        $rows.Count | Should -Be 1
-        $rows[0].$column | Should -BeExactly $value
+        $row, $more = @(Read-GateCsv -Path $file)
+        $more | Should -BeNullOrEmpty
+        $row.$column | Should -BeExactly $value
     }
 }
 
@@ -253,11 +253,11 @@ Describe 'Remove-GateTree' {
         $file = Join-Path (Join-Path $tree (Get-Word)) (Get-Word)
         New-Item -ItemType File -Force -Path $file | Out-Null
         Set-ItemProperty -LiteralPath $file -Name IsReadOnly -Value $true
-        @(Remove-GateTree -Path $tree).Count | Should -Be 0
+        @(Remove-GateTree -Path $tree) | Should -BeNullOrEmpty
         Test-Path -LiteralPath $tree | Should -BeFalse
     }
     It 'control: a path that does not exist removes nothing and does not throw' {
-        @(Remove-GateTree -Path (Get-Folder)).Count | Should -Be 0
+        @(Remove-GateTree -Path (Get-Folder)) | Should -BeNullOrEmpty
     }
 }
 
@@ -285,7 +285,7 @@ Describe 'Clear-GateDirectory' {
         Set-Content -LiteralPath $hidden -Value (Get-Word)
         (Get-Item -LiteralPath $hidden).Attributes = [IO.FileAttributes]::Hidden
         Clear-GateDirectory -Path $folder
-        @(Get-ChildItem -Force -LiteralPath $folder).Count | Should -Be 0
+        @(Get-ChildItem -Force -LiteralPath $folder) | Should -BeNullOrEmpty
     }
     It 'creates a folder that did not exist' {
         $folder = Get-Folder

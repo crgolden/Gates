@@ -33,7 +33,7 @@ Describe 'Invoke-GateCommand' {
     }
     It 'control: leaves the command''s error stream out of the output' {
         $err = Get-LowercaseToken
-        $result = Invoke-GateCommand -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, 0))
+        $result = Invoke-GateCommand -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, $script:commandSucceeded))
         $result.Output | Should -Not -Contain $err
     }
 }
@@ -70,7 +70,7 @@ Describe 'Invoke-GateStreamedCommand over the real process adapter' {
 Describe 'Invoke-GateCommandInFolder over the real process adapter' {
     It 'must-capture: the command''s error stream is part of the output it returns' {
         $err = Get-LowercaseToken
-        Invoke-GateCommandInFolder -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, 1)) -WorkingDirectory $TestDrive | Should -Contain $err
+        Invoke-GateCommandInFolder -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, $script:commandFailed)) -WorkingDirectory $TestDrive | Should -Contain $err
     }
 }
 

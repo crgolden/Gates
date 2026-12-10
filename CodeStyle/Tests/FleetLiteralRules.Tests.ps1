@@ -1,3 +1,7 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\FleetLiteralRules.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\FleetLiteralRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
@@ -28,8 +32,8 @@ BeforeAll {
     function Get-FleetCategory($World, [string[]]$Lines, [string[]]$Held = @(), [string]$Folder, [string[]]$Names = @(), [switch]$Json) {
         $set = [Collections.Generic.HashSet[string]]::new([string[]]$Held, [StringComparer]::OrdinalIgnoreCase)
         $named = [Collections.Generic.HashSet[string]]::new([string[]]$Names, [StringComparer]::Ordinal)
-        $holds = { $set.Contains($args[0]) }.GetNewClosure()
-        $folders = { $named.Contains($args[0]) }.GetNewClosure()
+        $holds = { param($Path) $set.Contains($Path) }.GetNewClosure()
+        $folders = { param($Name) $named.Contains($Name) }.GetNewClosure()
         @(Get-FleetLiteralLine -Lines $Lines -Terms $World.Terms -Folder $Folder -Holds $holds -Names $folders -Json:$Json)
     }
 
@@ -40,7 +44,13 @@ BeforeAll {
     }
 
     function Get-FleetProfileRoot {
-        "$(Get-UppercaseToken -Length 1):\$script:fleetProfileFolder"
+        $drive, $null = (Get-UppercaseToken).ToCharArray()
+        "$($drive):\$script:fleetProfileFolder"
+    }
+
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
     }
 }
 
@@ -200,8 +210,8 @@ Describe 'Get-FleetRepoPath' {
     It 'control: a climb to a file the repo holds outside the judged file''s folder is its own path' {
         $world = Get-FleetWorld
         $paths = Get-FleetRepoPath -Paths @("$($world.Folder)\$($world.Name)", "$($world.Repo)\$($world.File)")
-        $holds = { $paths.Held.Contains($args[0]) }.GetNewClosure()
-        $names = { $paths.Names.Contains($args[0]) }.GetNewClosure()
+        $holds = { param($Path) $paths.Held.Contains($Path) }.GetNewClosure()
+        $names = { param($Name) $paths.Names.Contains($Name) }.GetNewClosure()
         @(Get-FleetLiteralLine -Lines @("..\$($world.Repo)\$($world.File)") -Terms $world.Terms -Folder $world.Folder -Holds $holds -Names $names) | Should -BeNullOrEmpty
     }
 }
@@ -253,7 +263,7 @@ Describe 'Get-FleetFileFinding' {
     It 'control: the same escape in a JSON file is decoded' {
         $world = Get-FleetWorld
         $line = "`"$($world.Name) $($world.Repo)\n$($world.File)`""
-        Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-First $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
     It 'control: a path the repo holds beside the file, its folder spelled with backslashes' {
         $world = Get-FleetWorld
@@ -263,12 +273,12 @@ Describe 'Get-FleetFileFinding' {
     }
     It 'control: a file holding a NUL character is read as no text' {
         $world = Get-FleetWorld
-        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)" + [char]0) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @("$($world.Repo)/$($world.File)" + $script:fleetBinaryMark) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ".$(Get-LowercaseToken)" -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
-    It 'must-fire: a JSON file of one line is judged by its decoded text' {
+    It 'must-fire: a JSON file of one line is judged by its decoded text (<_>)' -ForEach @($script:fleetJsonExtensions) {
         $world = Get-FleetWorld
         $line = "`"$($world.Repo)\/$($world.File)`""
-        (Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
+        (Get-FleetFileFinding -Lines @($line) -Terms $world.Terms -RelativeFolder $world.Folder -Extension ($_) -RepoPaths (Get-FleetRepoPath -Paths @())).Category | Should -Be @($script:fleetPathCategory)
     }
     It 'must-fire: a script file of one line is judged whole' {
         $world = Get-FleetWorld
@@ -276,7 +286,7 @@ Describe 'Get-FleetFileFinding' {
     }
     It 'control: an empty file reads no row' {
         $world = Get-FleetWorld
-        Get-FleetFileFinding -Lines @() -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-Random -InputObject $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
+        Get-FleetFileFinding -Lines @() -Terms $world.Terms -RelativeFolder $world.Folder -Extension (Get-First $script:fleetJsonExtensions) -RepoPaths (Get-FleetRepoPath -Paths @()) | Should -BeNullOrEmpty
     }
 }
 
@@ -309,7 +319,7 @@ Describe 'Test-FleetTextHoldsTerm' {
 
 Describe 'Test-FleetTextLine' {
     It 'reads a file holding a NUL character as no text' {
-        Test-FleetTextLine -Lines @((Get-LowercaseToken) + [char]0) | Should -BeFalse
+        Test-FleetTextLine -Lines @((Get-LowercaseToken) + $script:fleetBinaryMark) | Should -BeFalse
     }
     It 'control: lines with no NUL character are text' {
         Test-FleetTextLine -Lines @((Get-LowercaseToken), (Get-LowercaseToken)) | Should -BeTrue

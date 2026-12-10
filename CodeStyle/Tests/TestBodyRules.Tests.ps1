@@ -1,3 +1,8 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestBodyRules.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestBodyRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
@@ -11,6 +16,17 @@ BeforeAll {
     function Get-Aaa([string[]]$Lines) { @(Search-TestAaa -area $script:scanUnitArea -lines $Lines) }
     function Get-GeneratedTheoryRow([string[]]$Lines) { @(Search-GeneratedTheoryData -area $script:scanUnitArea -lines $Lines) }
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-LineNumber([string[]]$Lines, [string]$Line) {
+        $through = foreach ($each in $Lines) {
+            $each
+            if ($each -ceq $Line) { break }
+        }
+        @($through).Count
+    }
     function Get-PythonTestName { "$script:pythonTestPrefix$(Get-LowercaseToken)" }
     function ConvertTo-CsTestLine([string[]]$Body, [string]$Name = (Get-UppercaseToken)) {
         @((@'
@@ -35,7 +51,7 @@ Describe 'Search-TestLogic: branching in a C# test body' {
         $lines = ConvertTo-CsTestLine @($branch, '        {', '        }') $name
         $rows = Get-CsLogic $lines
         $rows.Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, $name)
-        $rows.Line | Should -Be ([array]::IndexOf($lines, $branch) + 1)
+        $rows.Line | Should -Be (Get-LineNumber $lines $branch)
     }
     It 'must-fire: if inside a Theory test body' {
         $lines = Split-Fixture (@'
@@ -43,9 +59,9 @@ Describe 'Search-TestLogic: branching in a C# test body' {
     [InlineData({0})]
     public void {1}(int {2})
     {{
-        if ({2} > 0) {{ }}
+        if ({2} > {3}) {{ }}
     }}
-'@ -f (Get-GeneratedNumber), (Get-UppercaseToken), (Get-LowercaseToken))
+'@ -f (Get-GeneratedNumber), (Get-UppercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))
         (Get-CsLogic $lines).Disposition | Should -Be $script:splitTestDisposition
     }
     It 'must-fire: if inside a test whose signature wraps' {
@@ -57,7 +73,7 @@ Describe 'Search-TestLogic: branching in a C# test body' {
         if ({2}) {{ }}
     }}
 '@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-CsLogic $lines | Should -HaveCount 1
+        (Get-CsLogic $lines).Disposition | Should -Be @($script:splitTestDisposition)
     }
     It 'must-fire: a foreach loop asks for a theory' {
         (Get-CsLogic (ConvertTo-CsTestLine (Split-Fixture (@'
@@ -82,13 +98,13 @@ Describe 'Search-TestLogic: branching in a C# test body' {
         return false;
     }}
 '@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-CsLogic $lines | Should -HaveCount 0
+        Get-CsLogic $lines | Should -BeNullOrEmpty
     }
     It 'control: a test body with no branch' {
         Get-CsLogic (ConvertTo-CsTestLine (Split-Fixture (@'
         var {0} = {1}();
         Assert.Equal({2}, {0});
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)))) | Should -BeNullOrEmpty
     }
 }
 
@@ -110,13 +126,13 @@ Describe 'Get-TestBodyFinding' {
         (Get-BodyRow -Rules $script:testLogicRule -Area $script:scanUnitArea -Extension $script:csharpSourceExtension -Lines $lines).Category |
             Should -Be @($script:generatedTheoryDataFormat -f $source)
     }
-    It 'must-fire: rule 12 in a TypeScript unit spec' {
+    It 'must-fire: rule 12 in a TypeScript unit spec (<_>)' -ForEach @($script:typeScriptExtensions) {
         $lines = Split-Fixture (@'
 it('{0}', () => {{
   if ({1}) {{ }}
 }});
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken))
-        (Get-BodyRow -Rules $script:testLogicRule -Area $script:scanUnitArea -Extension (Get-Random -InputObject $script:typeScriptExtensions) -Lines $lines).Rule |
+        (Get-BodyRow -Rules $script:testLogicRule -Area $script:scanUnitArea -Extension ($_) -Lines $lines).Rule |
             Should -Be @($script:testLogicRule)
     }
     It 'must-fire: rule 12 in a Python unit test' {
@@ -129,7 +145,7 @@ def {0}():
         pass
 '@))
         (Get-BodyRow -Rules $script:testLogicRule -Area $script:scanUnitArea -Extension $script:pythonModuleExtension -Lines $lines).Line |
-            Should -Be @([array]::IndexOf($lines, $branch) + 1)
+            Should -Be @(Get-LineNumber $lines $branch)
     }
     It 'control: rule 18 alone reads no branch' {
         Get-BodyRow -Rules $script:aaaRule -Area $script:scanUnitArea -Extension $script:csharpSourceExtension -Lines (ConvertTo-CsTestLine (Get-BranchBody)) |
@@ -176,7 +192,7 @@ Describe 'Search-GeneratedTheoryData' {
     [MemberData(nameof({1}))]
     public static TheoryData<Guid> {1} => new() {{ {0} }};
 '@ -f (Get-UppercaseToken), (Get-UppercaseToken))
-        Get-GeneratedTheoryRow $lines | Should -HaveCount 1
+        (Get-GeneratedTheoryRow $lines).Disposition | Should -Be @($script:splitIntoFactsDisposition)
     }
     It 'must-fire: a generated MemberData source asks to split into facts' {
         $lines = Split-Fixture (@'
@@ -190,12 +206,12 @@ Describe 'Search-GeneratedTheoryData' {
     [MemberData(nameof({0}))]
     public static TheoryData<string> {0}() => new() {{ "{1}", "{2}" }};
 '@ -f (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
-        Get-GeneratedTheoryRow $lines | Should -HaveCount 0
+        Get-GeneratedTheoryRow $lines | Should -BeNullOrEmpty
     }
     It 'control: a generator-backed method no MemberData names' {
         Get-GeneratedTheoryRow @((@'
     public static TheoryData<string> {0}() => new() {{ Generated.NewText() }};
-'@ -f (Get-UppercaseToken))) | Should -HaveCount 0
+'@ -f (Get-UppercaseToken))) | Should -BeNullOrEmpty
     }
 }
 
@@ -211,7 +227,8 @@ it('{0}', () => {{
         }
     }
     It 'must-fire: if inside a test callback' {
-        (Get-TsLogic (Get-TsBranchSpec)).Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, ($script:testAtLineFormat -f 1))
+        $spec = Get-TsBranchSpec
+        (Get-TsLogic $spec).Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, ($script:testAtLineFormat -f (Get-LineNumber $spec (Get-First $spec))))
     }
     It 'must-fire: an if in a test callback asks to split the test' {
         (Get-TsLogic (Get-TsBranchSpec)).Disposition | Should -Be $script:splitTestDisposition
@@ -225,12 +242,13 @@ test('{0}', () => {{
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber)))).Disposition | Should -Be $script:useEachDisposition
     }
     It 'must-fire: ?? inside a test' {
-        (Get-TsLogic (Split-Fixture (@'
+        $spec = Split-Fixture (@'
 it('{0}', () => {{
   const {1} = {2} ?? {3};
 }});
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)))).Category |
-            Should -Be ($script:logicCategoryFormat -f $script:nullCoalesceKind, ($script:testAtLineFormat -f 1))
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))
+        (Get-TsLogic $spec).Category |
+            Should -Be ($script:logicCategoryFormat -f $script:nullCoalesceKind, ($script:testAtLineFormat -f (Get-LineNumber $spec (Get-First $spec))))
     }
     It 'must-fire: branching in the callback after a multi-line it.each row' {
         $lines = Split-Fixture (@'
@@ -241,7 +259,7 @@ it.each([
   }}
 }});
 '@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken))
-        Get-TsLogic $lines | Should -HaveCount 1
+        (Get-TsLogic $lines).Disposition | Should -Be @($script:splitTestDisposition)
     }
     It 'control: branching inside a helper outside any test' {
         Get-TsLogic (Split-Fixture (@'
@@ -251,23 +269,23 @@ function {0}({1}: boolean) {{
   }}
   return {3};
 }}
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: an it.each table row is no callback' {
         Get-TsLogic (Split-Fixture (@'
 it.each([
   {{ {0}: {1} }},
 ])('{2}', ({{ {0} }}) => {{
-  expect({0}).toBeGreaterThan(0);
+  expect({0}).toBeGreaterThan({3});
 }});
-'@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
     It 'control: .map inside a test, as the C# arm ignores LINQ' {
         Get-TsLogic (Split-Fixture (@'
 it('{0}', () => {{
   const {1} = {2}.map(({3}) => {3});
 }});
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a hook inside test.describe is no test' {
         Get-TsLogic (Split-Fixture (@'
@@ -277,7 +295,7 @@ test.describe('{0}', () => {{
     }}
   }});
 }});
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
 }
 
@@ -303,7 +321,7 @@ def {0}():
 '@))
         $rows = Get-PyLogic $lines
         $rows.Category | Should -Be ($script:logicCategoryFormat -f $script:ifKind, $name)
-        $rows.Line | Should -Be ([array]::IndexOf($lines, $branch) + 1)
+        $rows.Line | Should -Be (Get-LineNumber $lines $branch)
     }
     It 'must-fire: an if in a pytest function asks to split the test' {
         (Get-PyLogic (Get-PyBranch (Get-PythonTestName))).Disposition | Should -Be $script:splitTestDisposition
@@ -325,7 +343,7 @@ def {0}():
         $lines = @((@'
 def {0}():
 '@ -f (Get-PythonTestName)), $ifLine, $pass, $elifLine, $pass, $elseLine, $pass)
-        (Get-PyLogic $lines).Line | Should -Be @($ifLine, $elifLine, $elseLine | ForEach-Object { [array]::IndexOf($lines, $_) + 1 })
+        (Get-PyLogic $lines).Line | Should -Be @($ifLine, $elifLine, $elseLine | ForEach-Object { Get-LineNumber $lines $_ })
     }
     It 'must-fire: a loop whose header spans lines' {
         (Get-PyLogic (Split-Fixture (@'
@@ -336,13 +354,13 @@ def {0}():
 '@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber)))).Disposition | Should -Be $script:useParametrizeDisposition
     }
     It 'must-fire: try asks for pytest.raises' {
-        (Get-PyLogic (Split-Fixture (@'
+        (Get-First (Get-PyLogic (Split-Fixture (@'
 def {0}():
     try:
         {1}()
     except ValueError:
         pass
-'@ -f (Get-PythonTestName), (Get-LowercaseToken))))[0].Disposition | Should -Be $script:usePytestRaisesDisposition
+'@ -f (Get-PythonTestName), (Get-LowercaseToken))))).Disposition | Should -Be $script:usePytestRaisesDisposition
     }
     It 'must-fire: match inside a test' {
         $name = Get-PythonTestName
@@ -365,7 +383,7 @@ def {0}():
 def {0}():
     {1} = [{2} * {3} for {2} in [{4}, {5}]]
 '@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber))) |
-            Should -HaveCount 0
+            Should -BeNullOrEmpty
     }
     It 'control: the for and if clauses of a multi-line generator' {
         Get-PyLogic (Split-Fixture (@'
@@ -375,17 +393,17 @@ def {0}():
         for {2} in {3}
         if {2}
     )
-'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: branching inside a helper' {
-        Get-PyLogic (Get-PyBranch (Get-LowercaseToken)) | Should -HaveCount 0
+        Get-PyLogic (Get-PyBranch (Get-LowercaseToken)) | Should -BeNullOrEmpty
     }
     It 'control: pytest.raises' {
         Get-PyLogic (Split-Fixture (@'
 def {0}():
     with pytest.raises(ValueError):
         {1}()
-'@ -f (Get-PythonTestName), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
     It 'control: a docstring that mentions if and for' {
         Get-PyLogic (Split-Fixture (@'
@@ -394,7 +412,7 @@ def {0}():
     {1} if {2} for {3}.
     """
     {4}()
-'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -HaveCount 0
+'@ -f (Get-PythonTestName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeNullOrEmpty
     }
 }
 
@@ -404,7 +422,7 @@ Describe 'Get-TestBodyFinding: a language rule 12 does not bind' {
     It '{0}' {{
         if (${1}) {{ ${2} = {3} }}
     }}
-'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber))) | Should -BeNullOrEmpty
     }
 }
 
@@ -417,7 +435,7 @@ Describe 'Search-TestAaa: Arrange, Act and Assert markers' {
         var {2} = {3}({0});
         // Assert
         Assert.Equal({1}, {2});
-'@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken), (Get-UppercaseToken)))) | Should -HaveCount 0
+'@ -f (Get-LowercaseToken), (Get-GeneratedNumber), (Get-LowercaseToken), (Get-UppercaseToken)))) | Should -BeNullOrEmpty
     }
     It 'must-fire: a body with no Act marker' {
         (Get-Aaa (ConvertTo-CsTestLine (Split-Fixture (@'
@@ -494,7 +512,7 @@ Describe 'Search-TestAaa: Arrange, Act and Assert markers' {
             Assert.NotNull({0});
         }});
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken))
-        @(Get-Aaa (ConvertTo-CsTestLine $body) | Where-Object Disposition -EQ $script:removeDuplicateMarkerDisposition) | Should -HaveCount 0
+        @(Get-Aaa (ConvertTo-CsTestLine $body) | Where-Object Disposition -EQ $script:removeDuplicateMarkerDisposition) | Should -BeNullOrEmpty
     }
     It 'control: markers inside a sample lambda beside an outer Arrange' {
         $body = Split-Fixture (@'
@@ -512,6 +530,6 @@ Describe 'Search-TestAaa: Arrange, Act and Assert markers' {
         }});
 '@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-UppercaseToken))
         @(Get-Aaa (ConvertTo-CsTestLine $body) | Where-Object Disposition -In $script:removeDuplicateMarkerDisposition, $script:reorderAaaMarkersDisposition) |
-            Should -HaveCount 0
+            Should -BeNullOrEmpty
     }
 }

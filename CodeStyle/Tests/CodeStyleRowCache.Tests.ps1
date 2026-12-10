@@ -22,9 +22,10 @@ BeforeAll {
 
 Describe 'the code-style catalog row cache' {
     BeforeEach {
+        $script:firstRule, $script:secondRule = (Get-GeneratedNumber), (Get-GeneratedNumber)
         $script:parts = @{
             CodeDigest = Get-LowercaseToken
-            Rule       = @((Get-GeneratedNumber), (Get-GeneratedNumber))
+            Rule       = @($script:firstRule, $script:secondRule)
             Area       = Get-LowercaseToken
             RelPath    = Get-LowercaseToken
             TextDigest = Get-LowercaseToken
@@ -38,15 +39,15 @@ Describe 'the code-style catalog row cache' {
             Rule = Get-GeneratedNumber; Category = Get-LowercaseToken; Disposition = Get-LowercaseToken; Snippet = Get-LowercaseToken }
         Save-RowCache -Path $path -Cache @{ $key = @($row) }
         $read = Read-RowCache -Path $path
-        ($read[$key][0].Category, $read[$key][0].Line) | Should -Be @($row.Category, $row.Line)
+        ($read[$key].Category, $read[$key].Line) | Should -Be @($row.Category, $row.Line)
     }
     It 'control: a missing cache reads as empty, so every file is scanned' {
-        (Read-RowCache -Path (Get-CachePath)).Count | Should -Be 0
+        (Read-RowCache -Path (Get-CachePath)) | Should -BeNullOrEmpty
     }
     It 'control: an unreadable cache reads as empty' {
         $path = Get-CachePath
         $script:files[$path] = Get-LowercaseToken
-        (Read-RowCache -Path $path).Count | Should -Be 0
+        (Read-RowCache -Path $path) | Should -BeNullOrEmpty
     }
     It 'control: a cache that cannot be written is left unwritten, and the scan goes on' {
         Mock Write-GateFileText { throw [UnauthorizedAccessException]::new() }
@@ -56,7 +57,7 @@ Describe 'the code-style catalog row cache' {
         Get-ChangedCacheKey -Change @{ CodeDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the rule set gives another key' {
-        Get-ChangedCacheKey -Change @{ Rule = @($script:parts.Rule[0]) } | Should -Not -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ Rule = @($script:firstRule) } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: a change to the area gives another key' {
         Get-ChangedCacheKey -Change @{ Area = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
@@ -71,7 +72,7 @@ Describe 'the code-style catalog row cache' {
         Get-ChangedCacheKey -Change @{ RepoDigest = Get-LowercaseToken } | Should -Not -Be (Get-ChangedCacheKey)
     }
     It 'control: the same rules in another order give the same key' {
-        Get-ChangedCacheKey -Change @{ Rule = @($script:parts.Rule[1], $script:parts.Rule[0]) } | Should -Be (Get-ChangedCacheKey)
+        Get-ChangedCacheKey -Change @{ Rule = @($script:secondRule, $script:firstRule) } | Should -Be (Get-ChangedCacheKey)
     }
     It 'must-miss: an edit to any file of the repo changes its digest' {
         $relPath = Get-LowercaseToken

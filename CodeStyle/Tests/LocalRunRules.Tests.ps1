@@ -1,3 +1,7 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LocalRunRules.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LocalRunRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
@@ -8,6 +12,17 @@ BeforeAll {
         @(Get-LocalRunFileFinding -RelPath (Join-Path $script:repo $Name) -Name $Name -Lines $Lines)
     }
     function Get-NestedPath([string]$Name) { Join-Path (Join-Path $script:repo (Get-Word)) $Name }
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+    function Get-MatchLineNumber([string[]]$Lines, [string]$Pattern) {
+        $through = foreach ($each in $Lines) {
+            $each
+            if ($each -match $Pattern) { break }
+        }
+        @($through).Count
+    }
     function Get-ScriptsBlock([string[]]$Scripts) {
         $open = @"
 {
@@ -135,14 +150,14 @@ Describe 'Get-LocalRunFileFinding: package scripts' {
     }
     It 'must-fire: a package below the repo root is still read' {
         $rows = Get-LocalRunFileFinding -RelPath (Get-NestedPath $script:packageManifestName) -Name $script:packageManifestName -Lines (Get-ScriptsBlock @(Get-CiScript))
-        @($rows).Count | Should -Be 1
+        @($rows).Disposition | Should -Be @($script:renameToE2eDisposition)
     }
 }
 
 Describe 'Get-LocalRunFileFinding: Angular and environment files' {
     It 'must-fire: an Angular configuration named ci' {
         $lines = Get-AngularConfiguration -Name $script:ciConfiguration
-        $expected = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($line) $line -match $script:angularCiPattern }) + 1
+        $expected = Get-MatchLineNumber $lines $script:angularCiPattern
         (Get-RootRow $script:angularManifestName $lines).Line | Should -Be @($expected)
     }
     It 'must-fire: the ci Angular configuration asks for the e2e configuration' {
@@ -174,11 +189,11 @@ Describe 'Get-LocalRunFileFinding: where CI is the runner itself' {
 
 Describe 'Get-LocalRunFileFinding: a test runner config' {
     BeforeAll {
-        function Get-RunnerConfigName { "$(Get-Random -InputObject $script:testRunnerConfigs)$($script:testRunnerConfigMark)$(Get-Random -InputObject $script:scriptExtensions)" }
+        function Get-RunnerConfigName { "$(Get-First $script:testRunnerConfigs)$($script:testRunnerConfigMark)$(Get-First $script:scriptExtensions)" }
         function Get-StrictnessLine([string]$Read) {
             @'
     {0}: {1},
-'@ -f (Get-Random -InputObject $script:runnerStrictnessKeys), $Read
+'@ -f (Get-First $script:runnerStrictnessKeys), $Read
         }
         function Get-EnvRead([string]$Name) {
             @'
@@ -193,19 +208,19 @@ Describe 'Get-LocalRunFileFinding: a test runner config' {
         $read = @'
 !!process.env['{0}']
 '@ -f $script:ciVariable
-        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine $read) | Should -HaveCount 1
+        (Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine $read)).Category | Should -Be @($script:runnerKeyedOnCiCategory)
     }
     It 'control: a strictness key held as a constant' {
-        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine ([string](Get-Random -InputObject @($true, $false))).ToLowerInvariant()) | Should -HaveCount 0
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine ([string]$true).ToLowerInvariant()) | Should -BeNullOrEmpty
     }
     It 'control: another key read from process.env.CI' {
         $line = @'
     {0}: {1},
 '@ -f (Get-Word), (Get-EnvRead $script:ciVariable)
-        Get-RootRow -Name (Get-RunnerConfigName) -Lines @($line) | Should -HaveCount 0
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @($line) | Should -BeNullOrEmpty
     }
     It 'control: a variable whose name only starts with CI' {
-        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine (Get-EnvRead "$($script:ciVariable)$(Get-UppercaseToken)")) | Should -HaveCount 0
+        Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine (Get-EnvRead "$($script:ciVariable)$(Get-UppercaseToken)")) | Should -BeNullOrEmpty
     }
     It 'must-select: a runner config by name' {
         Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive (Get-RunnerConfigName))) | Should -BeTrue
@@ -213,8 +228,8 @@ Describe 'Get-LocalRunFileFinding: a test runner config' {
 }
 
 Describe 'Test-LocalRunFile' {
-    It 'must-select: a file named as a local-run file' {
-        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive ($script:localRunFileNames | Get-Random))) | Should -BeTrue
+    It 'must-select: the local-run file <_>' -ForEach @($script:localRunFileNames) {
+        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive $_)) | Should -BeTrue
     }
     It 'control: any other file name' {
         Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive (Get-Word))) | Should -BeFalse

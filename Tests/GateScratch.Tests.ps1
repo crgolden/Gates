@@ -20,31 +20,34 @@ Describe 'Get-GateScratchPath and Initialize-GateScratchRoot' {
     BeforeEach {
         $script:stateRoot = Join-Path $TestDrive (Get-LowercaseToken)
         Mock Get-GateStateRoot { $script:stateRoot }
-        Mock New-GateDirectory { }
+        $script:made = [Collections.Generic.List[string]]::new()
+        Mock New-GateDirectory { $script:made.Add($Path) }
         $script:scratchRoot = Join-Path $script:stateRoot $script:gateScratchFolder
     }
     It 'must-not: Get-GateScratchPath names the path under the state root''s scratch folder and creates nothing' {
         $name = Get-LowercaseToken
         Get-GateScratchPath -Name $name | Should -BeExactly (Join-Path $script:scratchRoot $name)
-        Should -Invoke New-GateDirectory -Times 0
+        Should -Not -Invoke New-GateDirectory
     }
     It 'must-create: Initialize-GateScratchRoot creates the scratch folder' {
         Initialize-GateScratchRoot
-        Should -Invoke New-GateDirectory -Times 1 -Exactly -ParameterFilter { $Path -eq $script:scratchRoot }
+        $script:made | Should -Be $script:scratchRoot
     }
 }
 
 Describe 'Remove-GateFixtureTree' {
     It 'control: a tree the removal clears leaves nothing and does not throw' {
-        Mock Remove-GateTree { @() }
+        $script:removed = [Collections.Generic.List[string]]::new()
+        Mock Remove-GateTree { $script:removed.Add($Path); @() }
         $tree = Join-Path $TestDrive (Get-LowercaseToken)
         { Remove-GateFixtureTree -Path $tree } | Should -Not -Throw
-        Should -Invoke Remove-GateTree -Times 1 -Exactly -ParameterFilter { $Path -eq $tree }
+        $script:removed | Should -Be $tree
     }
     It 'must-throw: a tree the removal leaves paths in fails the teardown, naming the first' {
         $tree = Join-Path $TestDrive (Get-LowercaseToken)
-        $script:remaining = @((Join-Path $tree (Get-LowercaseToken)), $tree)
+        $left = Join-Path $tree (Get-LowercaseToken)
+        $script:remaining = @($left, $tree)
         Mock Remove-GateTree { $script:remaining }
-        { Remove-GateFixtureTree -Path $tree } | Should -Throw ($script:fixtureTeardownLeft -f $script:remaining.Count, $tree, $script:remaining[0])
+        { Remove-GateFixtureTree -Path $tree } | Should -Throw ($script:fixtureTeardownLeft -f $script:remaining.Count, $tree, $left)
     }
 }

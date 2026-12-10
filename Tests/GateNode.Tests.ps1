@@ -76,7 +76,7 @@ Describe 'Get-NodeInstallDrift' {
         $scoped = Get-ScopedName
         $scopedVersion = Get-Version
         $root = New-NodeFixture -Locked @{ $scoped = (Get-Locked $scopedVersion); $script:plain = (Get-Locked $script:version) } -Installed @{ $scoped = $scopedVersion; $script:plain = $script:version }
-        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -BeNullOrEmpty
     }
     It 'must-block: a package at another version than the lockfile is drift, whatever npm''s summary says' {
         $installed = Get-Version
@@ -85,15 +85,15 @@ Describe 'Get-NodeInstallDrift' {
     }
     It 'control: an optional package left uninstalled is no drift' {
         $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = (Get-Locked (Get-Version) $script:nodeLockOptional) } -Installed @{ $script:plain = $script:version }
-        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -BeNullOrEmpty
     }
     It 'control: a dev-optional package left uninstalled is no drift' {
         $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = (Get-Locked (Get-Version) $script:nodeLockDevOptional) } -Installed @{ $script:plain = $script:version }
-        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -BeNullOrEmpty
     }
     It 'control: a linked workspace package is not compared' {
         $root = New-NodeFixture -Locked @{ $script:plain = (Get-Locked $script:version); (Get-Name) = @{ $script:nodeLockLink = $true } } -Installed @{ $script:plain = $script:version }
-        @(Get-NodeInstallDrift -packageRoot $root).Count | Should -Be 0
+        @(Get-NodeInstallDrift -packageRoot $root) | Should -BeNullOrEmpty
     }
     It 'must-block: a required package not installed is drift' {
         $missing = Get-Name
@@ -129,33 +129,34 @@ Describe 'Install-PlaywrightBrowser' {
         Mock Write-Row { }
         Mock Stop-GateRun { throw $detail }
         Mock Test-GateFile { $script:markers -contains $Path }
-        $script:installs = 0
+        $script:installs = [Collections.Generic.List[string]]::new()
+        $script:installMark = Get-Word
         $script:step = Get-Name
     }
-    AfterEach { $global:LASTEXITCODE = 0 }
+    AfterEach { $global:LASTEXITCODE = $script:commandSucceeded }
 
     It 'control: every browser complete installs nothing and passes' {
         $listing = New-Browser -Complete
-        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $script:installs | Should -Be 0
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs.Add($script:installMark); $global:LASTEXITCODE = $script:commandSucceeded }
+        $script:installs | Should -BeNullOrEmpty
         Should -Invoke Write-Row -ParameterFilter { $verdict -eq $script:gatePassVerdict -and $detail -eq $script:playwrightInstalledDetail }
     }
     It 'must-pass: a browser missing its completion marker is installed' {
         $listing = New-Browser
-        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $script:installs | Should -Be 1
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs.Add($script:installMark); $global:LASTEXITCODE = $script:commandSucceeded }
+        $script:installs | Should -Be $script:installMark
     }
     It 'must-pass: a dry run naming no install location installs' {
         $listing = "$(Get-Name) $(Get-Version)"
-        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = 0 }
-        $script:installs | Should -Be 1
+        Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs.Add($script:installMark); $global:LASTEXITCODE = $script:commandSucceeded }
+        $script:installs | Should -Be $script:installMark
     }
     It 'must-block: a failed install stops the gate with its exit code' {
         $listing = New-Browser
         $code = Get-GeneratedNumber
-        { Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs++; $global:LASTEXITCODE = $code } } |
+        { Install-PlaywrightBrowser -Name $script:step -dryRun { $listing } -install { $script:installs.Add($script:installMark); $global:LASTEXITCODE = $code } } |
             Should -Throw -ExpectedMessage (Get-Escaped ($script:commandExited -f $code))
-        $script:installs | Should -Be 1
+        $script:installs | Should -Be $script:installMark
     }
 }
 
@@ -185,7 +186,7 @@ $(Get-Word):
 $(Get-Word):
   $($script:workflowRunKey) $(Get-Word) $(Get-Word)
 "@
-        @(Get-PublishCommandPrefix -workflowText $workflow).Count | Should -Be 0
+        @(Get-PublishCommandPrefix -workflowText $workflow) | Should -BeNullOrEmpty
     }
 }
 
@@ -223,27 +224,27 @@ $(Get-Word):
         $script:folder = Join-Path $TestDrive (Get-Word)
         $script:reachedOutput = [string[]]@("$($script:publishReachedMark) $(Get-Word)")
         $script:controlOutput = [string[]]@("$($script:publishUsageMark) $(Get-Word)")
-        Mock Invoke-GateCommandInFolder { $script:controlOutput }
-        Mock Invoke-GateCommandInFolder { $script:reachedOutput } -ParameterFilter { $Arguments -contains $script:publishAppOption }
+        $script:commands = [Collections.Generic.List[object]]::new()
+        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:controlOutput }
+        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:reachedOutput } -ParameterFilter { $Arguments -contains $script:publishAppOption }
     }
 
     It 'one option before publish-bdd-results reaches the command in order' {
         Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
-        $expected = @($script:prefix[1], $script:publishCommand, $script:publishAppOption, $script:app, $script:messages) -join ' '
-        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter {
-            $Command -eq $script:prefix[0] -and ($Arguments -join ' ') -eq $expected -and $WorkingDirectory -eq $script:folder }
+        $tool, $option = $script:prefix
+        $expected = @($option, $script:publishCommand, $script:publishAppOption, $script:app, $script:messages) -join ' '
+        $script:commands | ForEach-Object { "$($_.Command) $($_.Arguments) $($_.WorkingDirectory)" } | Should -Be "$tool $expected $($script:folder)"
     }
     It 'two options before publish-bdd-results reach the command in order' {
         $first, $second = "--$(Get-Word)", "--$(Get-Word)"
         $script:prefix = @((Get-Word), $first, $second)
         Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
         $expected = @($first, $second, $script:publishCommand, $script:publishAppOption, $script:app, $script:messages) -join ' '
-        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter { ($Arguments -join ' ') -eq $expected }
+        $script:commands.Arguments | Should -Be $expected
     }
     It 'must-unset: the command runs with GITHUB_RUN_ID removed from its environment' {
         Invoke-PublishCommand -prefix $script:prefix -app $script:app -workingDirectory $script:folder -messagesPath $script:messages | Out-Null
-        Should -Invoke Invoke-GateCommandInFolder -Times 1 -Exactly -ParameterFilter {
-            $Environment.ContainsKey($script:publishRunIdVariable) -and $null -eq $Environment[$script:publishRunIdVariable] }
+        $script:commands | ForEach-Object { $_.Environment.ContainsKey($script:publishRunIdVariable) -and $null -eq $_.Environment[$script:publishRunIdVariable] } | Should -Be $true
     }
     It 'must-block: a publish line whose arguments never reach the CLI stops the gate' {
         $folder = New-PublishCase

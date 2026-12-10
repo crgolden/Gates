@@ -4,7 +4,6 @@ $script:pesterTitleCommands = @('Describe', 'Context', 'It')
 $script:pesterBecauseParameter = 'Because'
 $script:pesterMockCommand = 'Mock'
 $script:pesterMockNameParameter = 'CommandName'
-$script:testDataGenerators = @('Get-LowercaseToken', 'Get-UppercaseToken', 'Get-GeneratedNumber')
 $script:formatTemplateHole = [regex]::new('\{\d+(?:,[^{}]*)?(?::[^{}]*)?\}')
 $script:formatTemplateBrace = [regex]::new('\{\{|\}\}')
 $script:hereStringTypes = @('SingleQuotedHereString', 'DoubleQuotedHereString')
@@ -24,7 +23,6 @@ function Test-PsExcusedCommandElement($Command, $Child) {
     $name = $Command.GetCommandName()
     $index = [array]::IndexOf(@($Command.CommandElements), $Child)
     $parameter = Get-PsCommandParameterBefore -Command $Command -Index $index
-    if ($script:testDataGenerators -contains $name) { return $true }
     if ($script:pesterTitleCommands -contains $name -and $index -eq 1) { return $true }
     if ($name -eq $script:pesterMockCommand -and ($index -eq 1 -or $parameter -eq $script:pesterMockNameParameter)) { return $true }
     return $parameter -eq $script:pesterBecauseParameter
@@ -113,6 +111,9 @@ function Get-PsHereStringFinding($Node, [string]$RelPath) {
         if (-not (Test-TsLiteralBodyIsData -body $value)) { continue }
         $line = $Node.Extent.StartLineNumber + 1 + ([regex]::Matches($body.Substring(0, $inner.Index), "`n")).Count
         ConvertTo-PsDataFinding -Line $line -Literal ('"' + $value + '"') -IsNumeric $false -RelPath $RelPath
+    }
+    foreach ($number in @(Get-FixtureNumberLine -Body $body -QuotedPattern $tsQuotedLiteral)) {
+        ConvertTo-PsDataFinding -Line ($Node.Extent.StartLineNumber + 1 + $number.Offset) -Literal $number.Value -IsNumeric $true -RelPath $RelPath
     }
 }
 

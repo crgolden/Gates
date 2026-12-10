@@ -13,7 +13,6 @@
         @{ Name = 'Entry loaders'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-EntryLoaders.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
         @{ Name = 'Gate doubles'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateDoubles.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
         @{ Name = 'Comment patterns'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-CommentPatterns.ps1', '-Repo', '{repo}'); Inputs = @('CommentAudit/*', 'Shared/ScanScopeHelper.ps1', 'GateFileIO.ps1', 'scripts/gate/Assert-CommentPatterns.ps1') }
-        @{ Name = 'Pester data tables'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-PesterTables.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
         @{
             Name   = 'Pester unit tests'
             Pester = @{

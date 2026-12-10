@@ -32,7 +32,7 @@ trap {
 
 if ($Only -and $Only -cnotin $commentCatalogCategories) {
     Show-OnlyCategoryRefusal -Categories $commentCatalogCategories -Only $Only
-    exit 1
+    exit $script:commandFailed
 }
 
 $vendorSuppressionIds = @((Read-GateFileText -Path (Join-Path $PSScriptRoot 'vendor-suppressions.json') | ConvertFrom-Json).experimentalApiDiagnostics | ForEach-Object { [string]$_.id })

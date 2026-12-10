@@ -19,9 +19,10 @@ Describe 'GateRow' {
 
 Describe 'Exit-GateFailure' {
     It 'publishes the failure line and stops the run with it' {
-        Mock Publish-GateLine { }
+        $script:published = [Collections.Generic.List[string]]::new()
+        Mock Publish-GateLine { $script:published.Add($Text) }
         $text = Get-LowercaseToken
         { Exit-GateFailure -Text $text } | Should -Throw -ExpectedMessage $text
-        Should -Invoke Publish-GateLine -Times 1 -Exactly -ParameterFilter { $Text -eq $text }
+        $script:published | Should -Be $text
     }
 }

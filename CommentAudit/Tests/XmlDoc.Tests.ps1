@@ -1,5 +1,9 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'XmlDocHelper.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'XmlDocHelper.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
@@ -8,16 +12,21 @@ BeforeAll {
         $Part -join [IO.Path]::DirectorySeparatorChar
     }
 
-    $script:root = Join-FixturePath @("$(Get-UppercaseToken -Length 1):", (Get-LowercaseToken))
+    function Get-First([object[]]$Items) {
+        $first, $null = $Items
+        $first
+    }
+
+    $drive, $null = (Get-UppercaseToken).ToCharArray()
+    $script:root = Join-FixturePath @("$($drive):", (Get-LowercaseToken))
 }
 
 Describe 'Test-XmlDocExcluded' {
-    It 'must-skip: a file under an excluded folder' {
-        $folder = Get-Random -InputObject $XmlDocExcludedDirectories
-        Test-XmlDocExcluded -FullName (Join-FixturePath @($script:root, (Get-LowercaseToken), $folder, (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeTrue
+    It 'must-skip: a file under the excluded folder <_>' -ForEach @($XmlDocExcludedDirectories) {
+        Test-XmlDocExcluded -FullName (Join-FixturePath @($script:root, (Get-LowercaseToken), $_, (Get-LowercaseToken), (Get-LowercaseToken))) | Should -BeTrue
     }
     It 'control: a source file, even one whose name holds an excluded folder name, is edited' {
-        $name = "$(Get-LowercaseToken)$($XmlDocExcludedDirectories[0])"
+        $name = "$(Get-LowercaseToken)$(Get-First $XmlDocExcludedDirectories)"
         Test-XmlDocExcluded -FullName (Join-FixturePath @($script:root, (Get-LowercaseToken), $name)) | Should -BeFalse
     }
 }
