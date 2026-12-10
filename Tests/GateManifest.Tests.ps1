@@ -63,7 +63,7 @@ BeforeAll {
     function Test-PublishCommandLine([string]$name, [string]$workflowPath, [string]$app, [string]$workingDirectory, [string]$messagesPath) { }
     function Test-JsonSchemaStep([string]$Name, [string]$RepoPath, [string[]]$Patterns, [string[]]$Files) { }
     function Get-GateDependency([string]$Path) { }
-    function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings) { }
+    function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings, [string]$typeCheckFolder) { }
     function Enter-SessionProbeLock([string]$SessionId) { }
     function Exit-GateSlot($Slot) { }
     function Assert-OriginCatchUp([string]$repoPath) { }
@@ -1279,5 +1279,46 @@ Describe 'a Pester probe' {
         Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only | Should -Be $script:commandFailed
         $script:lines | Should -Contain $script:finding
         $script:ran | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-ManifestTypeChecked' {
+    It 'must-check: a step running the type checker as a Python module' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:pythonModuleOption, $script:typeCheckModule, (Get-Word)) }
+        Test-ManifestTypeChecked -Manifest (Get-Manifest -Steps @((Get-RunStep), $step)) | Should -BeTrue
+    }
+    It 'control: a step naming the type checker with no module option' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:typeCheckModule) }
+        Test-ManifestTypeChecked -Manifest (Get-Manifest -Steps @($step)) | Should -BeFalse
+    }
+    It 'control: the module option running another module' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:pythonModuleOption, (Get-Word)) }
+        Test-ManifestTypeChecked -Manifest (Get-Manifest -Steps @($step)) | Should -BeFalse
+    }
+    It 'control: the module option as a step''s last word' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:pythonModuleOption) }
+        Test-ManifestTypeChecked -Manifest (Get-Manifest -Steps @($step)) | Should -BeFalse
+    }
+    It 'control: the type checker''s name in another case' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:pythonModuleOption, $script:typeCheckModule.ToUpperInvariant()) }
+        Test-ManifestTypeChecked -Manifest (Get-Manifest -Steps @($step)) | Should -BeFalse
+    }
+}
+
+Describe 'Get-ManifestProbeLintFailure' {
+    BeforeEach {
+        $script:target = [pscustomobject]@{ File = Get-Word }
+        $script:folders = [Collections.Generic.List[string]]::new()
+        Mock Get-GateDependency { }
+        Mock Get-ProbeLintFailure { $script:folders.Add($typeCheckFolder) }
+    }
+    It 'must-name: a manifest that runs the type checker hands the probe the repo folder to run it in' {
+        $step = Get-RunStep -With @{ Run = @((Get-Word), $script:pythonModuleOption, $script:typeCheckModule) }
+        $null = Get-ManifestProbeLintFailure -Manifest (Get-Manifest -Steps @($step)) -RepoPath $TestDrive -Target $script:target
+        $script:folders | Should -Be @("$TestDrive")
+    }
+    It 'control: a manifest that runs no type checker hands the probe no folder' {
+        $null = Get-ManifestProbeLintFailure -Manifest (Get-Manifest) -RepoPath $TestDrive -Target $script:target
+        $script:folders | Should -BeNullOrEmpty
     }
 }

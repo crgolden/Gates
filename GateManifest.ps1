@@ -632,10 +632,20 @@ function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string
     return $verdict.Code
 }
 
-function Get-ManifestProbeLintFailure([string]$RepoPath, $Target) {
+function Get-ManifestProbeLintFailure($Manifest, [string]$RepoPath, $Target) {
     $analyzer = [string]@(Get-GateDependency | Where-Object name -EQ $script:analyzerModule)[0].version
     $settings = Join-Path $RepoPath $script:gateManifestAnalyzerSettings
-    return Get-ProbeLintFailure -file (Join-Path $RepoPath $Target.File) -analyzerVersion $analyzer -analyzerSettings $(if (Test-GateFile -Path $settings) { $settings })
+    $typeChecked = if (Test-ManifestTypeChecked -Manifest $Manifest) { $RepoPath }
+    return Get-ProbeLintFailure -file (Join-Path $RepoPath $Target.File) -analyzerVersion $analyzer -analyzerSettings $(if (Test-GateFile -Path $settings) { $settings }) -typeCheckFolder $typeChecked
+}
+
+function Test-ManifestTypeChecked($Manifest) {
+    foreach ($step in @($Manifest.Steps | Where-Object { $_ })) {
+        $run = [string[]]@($step.Run)
+        $option = [array]::IndexOf($run, $script:pythonModuleOption)
+        if ($option -ge 0 -and $option + 1 -lt $run.Count -and [string]::Equals($run[$option + 1], $script:typeCheckModule, [StringComparison]::Ordinal)) { return $true }
+    }
+    return $false
 }
 
 function Invoke-ManifestPesterProbe([string]$RepoPath, $Target) {
@@ -698,7 +708,7 @@ function Invoke-ManifestProbe($Manifest, [string]$RepoPath, [string]$Only) {
         Publish-GateLine -Text ($script:probeNoTargetLine -f ((@($Manifest.Probe.Projects) + @($Manifest.Probe.Roots.Keys) | Where-Object { $_ }) -join $script:probeRootJoin))
         return $script:commandFailed
     }
-    $lintFailure = Get-ManifestProbeLintFailure -RepoPath $RepoPath -Target $target
+    $lintFailure = Get-ManifestProbeLintFailure -Manifest $Manifest -RepoPath $RepoPath -Target $target
     if ($lintFailure) { Publish-GateLine -Text $lintFailure; return $script:commandFailed }
     if ([string]::Equals($target.Runner, $script:pesterRunner, [StringComparison]::Ordinal)) { return Invoke-ManifestPesterProbe -RepoPath $RepoPath -Target $target }
     if ($target.Runner) { return Invoke-ManifestNodeProbe -Manifest $Manifest -RepoPath $RepoPath -Target $target -Only $Only }

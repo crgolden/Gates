@@ -6,6 +6,8 @@ $script:gateRunKindRefusal = "{0} '{1}' is neither unset nor {2}"
 $script:machineNameVariable = 'COMPUTERNAME'
 $script:commandSucceeded = 0
 $script:commandFailed = 1
+$script:pythonModuleOption = '-m'
+$script:typeCheckModule = 'mypy'
 
 function Get-GateVariable([string]$Name) {
     [Environment]::GetEnvironmentVariable($Name)

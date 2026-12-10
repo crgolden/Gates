@@ -207,7 +207,10 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   appended to, such as a script that holds a service open around it), `Before` (a command that must pass first) and
   `Compiled` (the folder that replaces a root whose tests run compiled, `.ts` becoming `.js`).
 - **A probe lints the file it probes before its test** (`Get-ProbeLintFailure`): ruff for a Python file,
-  PSScriptAnalyzer at the pinned version with the repo's settings for a PowerShell one. Only that file.
+  PSScriptAnalyzer at the pinned version with the repo's settings for a PowerShell one. Only that file. When a
+  manifest step runs `python -m mypy` (`Test-ManifestTypeChecked`), a Python probe also runs mypy on that file from
+  the repo folder, so the repo's own mypy configuration applies, and a type error fails the probe beside any ruff
+  finding.
 - **A probe's unit is one test definition, every row of it.** It passes when at least one test ran and none failed or
   skipped, read from the runner's own report: TRX for .NET, JSON for vitest and Playwright, JUnit for pytest, TAP for
   `node --test`, and Pester's result object. A theory, a parametrized test or a data-driven `It` is one definition.

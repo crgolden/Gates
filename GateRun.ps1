@@ -12,6 +12,7 @@ $script:ruffRuns = @(, $script:ruffCheckArguments + , $script:ruffFormatArgument
 $script:ruffFindingLine = 'ruff {0}: {1}'
 $script:lintFindingJoin = ' | '
 $script:ruffProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's ruff steps would fail it): {0}"
+$script:typeCheckProbeFailure = "PROBE: FAILED (a type error in the probed file; the full gate's mypy step would fail it): {0}"
 $script:analyzerProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's PSScriptAnalyzer step would fail it): {0}"
 $script:gateNoInputsProblem = "'{0}' declares no inputs"
 $script:gateVolatileUnregistered = "'{0}' is declared volatile but is not a registered step, so the step it meant would carry"
@@ -123,14 +124,14 @@ function Get-StepConcurrency($Settings = (Get-GateSetting)) {
     return [int][Math]::Max($script:leastConcurrency, [Math]::Min($cores - $reserved, $byMemory))
 }
 
-function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings) {
+function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings, [string]$typeCheckFolder) {
     if ($file.EndsWith($script:pythonSuffix, [StringComparison]::OrdinalIgnoreCase)) {
-        $found = foreach ($arguments in $script:ruffRuns) {
-            $result = Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments (@($script:ruffModule) + $arguments + @($file))
-            if ($result.ExitCode -ne $script:commandSucceeded) { $script:ruffFindingLine -f ($arguments -join ' '), ($result.Output -join "`n").Trim() }
-        }
-        if (-not $found) { return $null }
-        return $script:ruffProbeFailure -f (@($found) -join $script:lintFindingJoin)
+        $failures = @(
+            Get-ProbeRuffFailure -file $file
+            if ($typeCheckFolder) { Get-ProbeTypeFailure -file $file -folder $typeCheckFolder }
+        ) | Where-Object { $_ }
+        if (-not $failures) { return $null }
+        return @($failures) -join $script:lintFindingJoin
     }
     if (@($script:powerShellLintSuffixes | Where-Object { $file.EndsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) {
         $findings = @(Get-ProbeScriptAnalyzerFinding -file $file -version $analyzerVersion -settings $analyzerSettings)
@@ -138,6 +139,23 @@ function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$
         return $script:analyzerProbeFailure -f ($findings -join $script:lintFindingJoin)
     }
     return $null
+}
+
+function Get-ProbeRuffFailure([string]$file) {
+    $found = foreach ($arguments in $script:ruffRuns) {
+        $result = Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments (@($script:ruffModule) + $arguments + @($file))
+        if ($result.ExitCode -ne $script:commandSucceeded) { $script:ruffFindingLine -f ($arguments -join ' '), ($result.Output -join "`n").Trim() }
+    }
+    if (-not $found) { return $null }
+    return $script:ruffProbeFailure -f (@($found) -join $script:lintFindingJoin)
+}
+
+function Get-ProbeTypeFailure([string]$file, [string]$folder) {
+    $result = Use-GateFolder -Path $folder -Body {
+        Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments @($script:pythonModuleOption, $script:typeCheckModule, $file)
+    }
+    if ($result.ExitCode -eq $script:commandSucceeded) { return $null }
+    return $script:typeCheckProbeFailure -f ($result.Output -join "`n").Trim()
 }
 
 function Get-ProbeScriptAnalyzerFinding([string]$file, [string]$version, [string]$settings) {
