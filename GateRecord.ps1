@@ -18,7 +18,8 @@ $script:gateTreeScratchPrefix = 'gate-tree-'
 $script:gitIndexName = 'index'
 $script:gitIndexPathArguments = @('rev-parse', '--git-path', $script:gitIndexName)
 $script:gitAddAllArguments = @('add', '-A', '--', '.')
-$script:gitUncacheArguments = @('rm', '--cached', '-r', '-q', '--ignore-unmatch', '--')
+$script:gitForceOption = '-f'
+$script:gitUncacheArguments = @('rm', '--cached', '-r', '-q', $script:gitForceOption, '--ignore-unmatch', '--')
 $script:gitWriteTreeArguments = @('write-tree')
 $script:gitWorktreeListArguments = @('worktree', 'list', '--porcelain')
 $script:gitStatusArguments = @('status', '--porcelain', '--untracked-files=all')

@@ -92,7 +92,7 @@ Describe 'Get-GateTreeId' {
         Mock Remove-GateTree { $script:removed.Add($Path); @() }
         Mock Invoke-GateGit { Get-GitResult -Output @($script:index) } -ParameterFilter { "$Arguments" -eq "$script:gitIndexPathArguments" }
         Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -ExitCode $script:addExit } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitAddAllArguments) }
-        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitUncacheArguments) }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); $script:uncached = $Arguments; Get-GitResult } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitUncacheArguments) }
         Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -Output @($script:tree) } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitWriteTreeArguments) }
     }
     It 'must-leave: the scratch folder it makes for the index copy is removed once the tree id is taken' {
@@ -105,6 +105,11 @@ Describe 'Get-GateTreeId' {
         $script:settingsPath = Get-Folder
         $expected = $script:gateNoPathspecs -f $script:settingsPath
         { Get-GateTreeId -RepoPath $script:repo -Settings ([pscustomobject]@{}) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+    }
+    It 'must-force: the excluded paths leave the index copy even where its staged content differs from both the file and HEAD' {
+        $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
+        $script:uncached | Should -Contain $script:gitForceOption
+        $script:uncached | Should -Contain $script:spec
     }
     It 'must-return: the tree write-tree prints' {
         Get-GateTreeId -RepoPath $script:repo -Settings $script:settings | Should -Be $script:tree
