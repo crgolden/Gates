@@ -149,9 +149,22 @@ function Select-ScanPath {
     return @($Items | Where-Object { $PathSet.Contains($_.FullName) })
 }
 
+$script:generatedCollectionMarkers = @('opencollection.yml')
+
+function Get-GeneratedCollectionFolder([string[]]$Paths) {
+    @($Paths | Where-Object { $script:generatedCollectionMarkers -contains [IO.Path]::GetFileName($_) } |
+            ForEach-Object { [IO.Path]::GetDirectoryName($_) + [IO.Path]::DirectorySeparatorChar })
+}
+
+function Test-InGeneratedCollection([string]$Path, [string[]]$Folders) {
+    [bool]@($Folders | Where-Object { $Path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+}
+
 function ConvertTo-RepoListing([string]$Root, [string[]]$Listed) {
     $full = [string[]]@($Listed | ForEach-Object { [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $_)) })
-    [pscustomobject]@{ Root = $Root.TrimEnd([IO.Path]::DirectorySeparatorChar); Paths = $full }
+    $generated = [string[]]@(Get-GeneratedCollectionFolder -Paths $full)
+    $kept = [string[]]@($full | Where-Object { -not (Test-InGeneratedCollection -Path $_ -Folders $generated) })
+    [pscustomobject]@{ Root = $Root.TrimEnd([IO.Path]::DirectorySeparatorChar); Paths = $kept }
 }
 
 function Test-UnderListedRoot([string]$Path, [object[]]$Listings) {

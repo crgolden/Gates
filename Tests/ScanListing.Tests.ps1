@@ -1,3 +1,7 @@
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
+}
+
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
@@ -79,5 +83,28 @@ Describe 'ConvertTo-RepoListing' {
         $folder = Get-LowercaseToken
         $leaf = Get-Leaf
         (ConvertTo-RepoListing -Root $root -Listed @("$folder/$leaf")).Paths | Should -Be @(Join-Path (Join-Path $root $folder) $leaf)
+    }
+    It 'must drop: every listed file under a folder holding a generated collection marker, the marker included' -ForEach $script:generatedCollectionMarkers {
+        $root = Join-Path $TestDrive (Get-LowercaseToken)
+        $collection = Get-LowercaseToken
+        $kept = Get-Leaf
+        $listed = @("$collection/$_", "$collection/$(Get-LowercaseToken)/$(Get-Leaf)", "$collection/$(Get-Leaf)", $kept)
+        (ConvertTo-RepoListing -Root $root -Listed $listed).Paths | Should -Be @(Join-Path $root $kept)
+    }
+    It 'must drop: a marker spelled in another case still marks its folder' -ForEach $script:generatedCollectionMarkers {
+        $root = Join-Path $TestDrive (Get-LowercaseToken)
+        $collection = Get-LowercaseToken
+        (ConvertTo-RepoListing -Root $root -Listed @("$collection/$($_.ToUpperInvariant())", "$collection/$(Get-Leaf)")).Paths | Should -BeNullOrEmpty
+    }
+    It 'control: a sibling folder whose name starts with the collection folder''s is kept' -ForEach $script:generatedCollectionMarkers {
+        $root = Join-Path $TestDrive (Get-LowercaseToken)
+        $collection = Get-LowercaseToken
+        $sibling = "$collection$(Get-LowercaseToken)/$(Get-Leaf)"
+        (ConvertTo-RepoListing -Root $root -Listed @("$collection/$_", $sibling)).Paths | Should -Be @([IO.Path]::GetFullPath([IO.Path]::Combine($root, $sibling)))
+    }
+    It 'control: a file whose name only ends with a marker marks nothing' -ForEach $script:generatedCollectionMarkers {
+        $root = Join-Path $TestDrive (Get-LowercaseToken)
+        $listed = "$(Get-LowercaseToken)/$(Get-LowercaseToken)$_"
+        (ConvertTo-RepoListing -Root $root -Listed @($listed)).Paths | Should -Be @([IO.Path]::GetFullPath([IO.Path]::Combine($root, $listed)))
     }
 }

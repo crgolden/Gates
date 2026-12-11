@@ -184,7 +184,9 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   reads another file.
 - **Both catalogs read only what git lists.** In a checkout, `Get-ScanItem` (`Shared/ScanListing.ps1`) yields the
   files `git ls-files -co --exclude-standard` names, the set the fingerprints cover, so gitignored output is never
-  opened; only a folder outside every checkout is walked.
+  opened; only a folder outside every checkout is walked. A request collection Bruno generates is generated output
+  too: every listed file under a folder whose listing holds its `opencollection.yml` marker leaves the scan
+  (`ConvertTo-RepoListing`), since the next export rewrites it whole.
 - **Both catalogs read one extension list:** `Get-ScanExtensionMap` in `Shared/ScanScopeHelper.ps1`, so a row count
   from either catalog means the same set of files. A catalog with no rule for a language reports it as
   unimplemented rather than reading zero as compliance.
