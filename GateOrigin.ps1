@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateOriginModule = Split-Path -Leaf $PSCommandPath
 $script:dotNetProjectFilter = '*.csproj'
 $script:dotNetProjectExtensions = @('csproj', 'props')
@@ -11,6 +12,12 @@ $script:npmPackageVersion = 'version'
 $script:nuGetConfigFile = 'nuget.config'
 $script:nuGetPublicSource = 'api.nuget.org'
 $script:nuGetWildcard = '*'
+$script:nuGetSourcePath = '/configuration/packageSources/add'
+$script:nuGetMappingPath = '/configuration/packageSourceMapping/packageSource'
+$script:nuGetPackageElement = 'package'
+$script:nuGetKeyAttribute = 'key'
+$script:nuGetValueAttribute = 'value'
+$script:nuGetPatternAttribute = 'pattern'
 $script:dependencyNone = 'pins no shared package'
 $script:dependencyNoSource = "{0} pins {1} {2}, but the package's source is not in the workspace, so the order cannot be checked"
 $script:dependencyNotPlain = '{0} pins {1} {2} against local {3}, and one of them is not a plain version'
@@ -127,10 +134,14 @@ function Get-PrivateNuGetPatternList([string]$repoPath, [string]$file) {
 function Get-NuGetConfigPrivatePattern([string]$path) {
     [xml]$doc = Read-GateFileText -Path $path
     $sources = @{}
-    foreach ($add in @($doc.configuration.packageSources.add)) { if ($add.key) { $sources[$add.key] = $add.value } }
-    foreach ($source in @($doc.configuration.packageSourceMapping.packageSource)) {
-        if ($source -and $sources.ContainsKey($source.key) -and -not "$($sources[$source.key])".Contains($script:nuGetPublicSource, [StringComparison]::OrdinalIgnoreCase)) {
-            @($source.package) | Where-Object { $_.pattern } | ForEach-Object { $_.pattern }
+    foreach ($add in @($doc.SelectNodes($script:nuGetSourcePath))) {
+        $key = $add.GetAttribute($script:nuGetKeyAttribute)
+        if ($key) { $sources[$key] = $add.GetAttribute($script:nuGetValueAttribute) }
+    }
+    foreach ($source in @($doc.SelectNodes($script:nuGetMappingPath))) {
+        $key = $source.GetAttribute($script:nuGetKeyAttribute)
+        if ($key -and $sources.ContainsKey($key) -and -not "$($sources[$key])".Contains($script:nuGetPublicSource, [StringComparison]::OrdinalIgnoreCase)) {
+            @($source.SelectNodes($script:nuGetPackageElement)) | ForEach-Object { $_.GetAttribute($script:nuGetPatternAttribute) } | Where-Object { $_ }
         }
     }
 }
@@ -161,6 +172,7 @@ function Get-NpmSharedPin([string]$repoPath, [string]$file, [string]$full) {
     if ($scopes.Count -eq 0) { return }
     $manifest = Read-GateFileText -Path $full | ConvertFrom-Json -AsHashtable
     foreach ($section in $script:npmDependencySections) {
+        if ($manifest[$section] -isnot [Collections.IDictionary]) { continue }
         foreach ($package in @($manifest[$section].Keys | Where-Object { $_ })) {
             if ($scopes | Where-Object { $package.StartsWith("$_/") }) {
                 [ordered]@{ package = $package; pin = $manifest[$section][$package]; file = $file }
@@ -218,6 +230,9 @@ function Invoke-OriginFetch([string]$repoPath) {
 }
 
 $script:gateOriginChecked = $false
+$script:gateOriginFastForward = $null
+$script:gateOriginCatchUpFailed = $false
+$script:gateOriginFetchFailure = $null
 
 function Assert-OriginCatchUp([string]$repoPath) {
     Invoke-OriginFastForward $repoPath

@@ -1,4 +1,6 @@
-﻿function Show-OnlyCategoryRefusal([string[]]$Categories, [string]$Only) {
+﻿Set-StrictMode -Version Latest
+$script:vendorSuppressionIds = @()
+function Show-OnlyCategoryRefusal([string[]]$Categories, [string]$Only) {
     Show-GateConsoleLine -Text "COMMENT CATALOG: FAILED (-Only names one category this catalog reports, one of $($Categories -join ', '); got '$Only')"
 }
 
@@ -35,9 +37,29 @@ $script:sectionBannerCategory = 'section-banner'
 $script:suppressionCategory = 'suppression-directive'
 $script:trailingCommentCategory = 'trailing-comment'
 $script:xmlDocCategory = 'xml-doc'
+$script:scanCrashedCategory = 'scan-crashed'
 $script:commentCatalogCategories = @($script:aaaOutsideCSharpCategory, $script:aaaOutsideUnitTestsCategory, $script:aaaWithNarrativeCategory,
     $script:blockCommentCategory, $script:commentBasedHelpCategory, $script:docstringCategory, $script:jsdocBlockCategory,
-    $script:narrativeCategory, $script:sectionBannerCategory, $script:suppressionCategory, $script:trailingCommentCategory, $script:xmlDocCategory)
+    $script:narrativeCategory, $script:sectionBannerCategory, $script:suppressionCategory, $script:trailingCommentCategory, $script:xmlDocCategory,
+    $script:scanCrashedCategory)
+$script:fixTheScanDisposition = 'fix-the-scan'
+$script:scanCrashLine = '  {0}: CRASHED ({1})'
+$script:scanCrashFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]+?): line (?<line>\d+)\r?$')
+$script:scanCrashSiteFormat = '{0} at {1}:{2}'
+$script:scanCrashNoLine = 0
+
+function ConvertTo-ScanCrashRow([string]$Repo, [string]$Rel, [string]$Lang, [string]$Message, [string]$Trace) {
+    $frame = $script:scanCrashFramePattern.Match($Trace)
+    [pscustomobject]@{
+        Repo        = $Repo
+        Path        = $Rel
+        Line        = $script:scanCrashNoLine
+        Language    = $Lang
+        Category    = $script:scanCrashedCategory
+        Disposition = $script:fixTheScanDisposition
+        Snippet     = $(if ($frame.Success) { $script:scanCrashSiteFormat -f $Message, $frame.Groups['file'].Value, $frame.Groups['line'].Value } else { $Message })
+    }
+}
 $script:needsTriageDisposition = 'needs-triage'
 $script:deleteDisposition = 'delete'
 $script:fixTheCauseDisposition = 'fix-the-cause'
@@ -428,7 +450,11 @@ function Invoke-CommentCatalog {
         if ($n % 200 -eq 0) { Show-ScanProgress -Scanned $n -Total $total }
         $repo = Get-RepoName -fullPath $f.FullName -root $WorkspaceRoot
         $rel = $f.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
-        @(Search-CommentFile -File $f -Repo $repo -Rel $rel -Lang $extMap[$f.Extension]) | Add-Row
+        try { @(Search-CommentFile -File $f -Repo $repo -Rel $rel -Lang $extMap[$f.Extension]) | Add-Row }
+        catch {
+            Show-GateConsoleLine -Text ($script:scanCrashLine -f $rel, $_.Exception.Message)
+            ConvertTo-ScanCrashRow -Repo $repo -Rel $rel -Lang $extMap[$f.Extension] -Message $_.Exception.Message -Trace ([string]$_.ScriptStackTrace) | Add-Row
+        }
     }
 
     $outDir = Split-Path -Parent $OutputPath

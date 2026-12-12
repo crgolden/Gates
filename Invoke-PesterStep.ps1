@@ -8,6 +8,7 @@ param(
     [int]$Throttle,
     [switch]$Sequential
 )
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')

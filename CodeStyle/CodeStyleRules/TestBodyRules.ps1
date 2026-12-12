@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 
 $script:testLogicRule = 12
@@ -64,7 +65,8 @@ function Read-CSharpTestLine($lines, [switch]$KeepCommentLines) {
         $net = ([regex]::Matches($code, '\{')).Count - ([regex]::Matches($code, '\}')).Count
         if ($state.Pending) {
             $step = Step-TestSignature -state $state -i $i -Raw $raw -code $code
-            if ($step) { $step }
+            if ($null -eq $step) { $state.Depth += $net; continue }
+            $step
             if ($step.Role -ne 'start') { $state.Depth += $net; continue }
         }
         elseif ($state.InTest -and $state.BodyEntered) { ConvertTo-TestLineEvent -Role 'body' -state $state -Index $i -Raw $raw -Code $code }

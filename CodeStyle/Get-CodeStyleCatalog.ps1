@@ -9,6 +9,7 @@ param(
     [string]$PathsFile,
     [string]$FleetManifest
 )
+Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
@@ -35,10 +36,16 @@ function Show-PhaseTiming([string]$Phase, [TimeSpan]$Elapsed, [int]$Rows) {
     Show-GateConsoleLine -Text ($script:phaseTimingLine -f $Phase, $Elapsed.TotalSeconds, $Rows)
 }
 
+$script:phaseCrashLine = '  {0}: CRASHED ({1})'
+
 function Invoke-TimedPhase([string]$Phase, [scriptblock]$Body) {
     $before = $rows.Count
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & $Body
+    Invoke-CatalogPhase -Body $Body -OnCrash {
+        param($Crash)
+        Show-GateConsoleLine -Text ($script:phaseCrashLine -f $Phase, $Crash.Exception.Message)
+        ConvertTo-CatalogCrashRow -Repo $script:catalogRepo -Phase $Phase -Message $Crash.Exception.Message -Trace ([string]$Crash.ScriptStackTrace) | Add-Row
+    }
     $clock.Stop()
     Show-PhaseTiming -Phase $Phase -Elapsed $clock.Elapsed -Rows ($rows.Count - $before)
 }
@@ -122,6 +129,7 @@ if (-not (Test-GateDirectory -Path $WorkspaceRoot)) {
     throw "WorkspaceRoot '$WorkspaceRoot' does not exist. Pass -WorkspaceRoot or -RepoPath naming the folder to scan."
 }
 $WorkspaceRoot = Get-GateItemPath -Path $WorkspaceRoot
+$script:catalogRepo = if ($Repo) { $Repo } else { Split-Path -Leaf $WorkspaceRoot }
 
 . (Join-Path $PSScriptRoot 'CodeStyleRules\ScanExclusionRules.ps1')
 . (Join-Path $PSScriptRoot 'CodeStyleRules\RuleScope.ps1')
@@ -269,8 +277,9 @@ foreach ($repo in $repoStamps.Keys) { $repoDigests[$repo] = Get-RepoScanDigest -
 $cachedRows = Read-RowCache -Path $rowCachePath
 $keptRows = @{}
 
+$script:catalogFileTotal = $files.Count
 Invoke-TimedPhase -Phase 'line rules' -Body {
-    $total = $files.Count
+    $total = $script:catalogFileTotal
     $n = 0
     foreach ($f in $files) {
         $n++
@@ -320,10 +329,9 @@ $readLines = {
 $settingExists = { Test-GateFile -Path $args[0] }
 $readSetting = { Read-GateDataFile -Path $args[0] }
 
-$script:rulePhase = 'rule {0}'
 
 if ($Rule -contains 14) {
-    Invoke-TimedPhase -Phase ($script:rulePhase -f 14) -Body {
+    Invoke-TimedPhase -Phase ($script:catalogRulePhase -f 14) -Body {
         $styleEntries = @($walked | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
         Get-StyleFileRow -Entries $styleEntries -ReadText { Read-GateFileText -Path $args[0].File.FullName -ErrorAction SilentlyContinue } | Add-Row
     }
@@ -331,11 +339,15 @@ if ($Rule -contains 14) {
 
 if ($Rule -contains $script:fleetLiteralRule) {
     if (-not $FleetManifest) { $FleetManifest = Get-FleetManifestPath }
-    Invoke-TimedPhase -Phase ($script:rulePhase -f $script:fleetLiteralRule) -Body {
+    Invoke-TimedPhase -Phase ($script:catalogRulePhase -f $script:fleetLiteralRule) -Body {
         Get-FleetManifestRow -Manifest $FleetManifest -Entries { Get-RuleEntry -EveryFile } -RepoEntries { Get-RuleEntry -EveryFile -WholeRepo } -ReadLines $readLines | Add-Row
     }
 }
 
+$script:defaultEntries = @()
+$script:directoryEntries = @()
+$script:defaultLookup = @()
+$script:directoryLookup = @()
 Invoke-TimedPhase -Phase 'rule entries' -Body {
     $script:defaultEntries = if (@(1, 7, 11, 13, 17, 22, 24, 25, 27, 28, 30, 31) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
     $script:directoryEntries = if (@(19, 20, 21, 23, 26) | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
@@ -364,7 +376,7 @@ foreach ($entryRule in $entryRules) {
     $runs = $Rule -contains $entryRule.Rule -or ($entryRule.Rule -eq $script:repoClimbRule -and $Rule -contains $script:machineBranchRule)
     if (-not $runs) { continue }
     $ruleBody = $entryRule.Body
-    Invoke-TimedPhase -Phase ($script:rulePhase -f $entryRule.Rule) -Body { & $ruleBody | Add-Row }
+    Invoke-TimedPhase -Phase ($script:catalogRulePhase -f $entryRule.Rule) -Body { & $ruleBody | Add-Row }
 }
 
 $outDir = Split-Path -Parent $OutputPath
@@ -377,4 +389,4 @@ if ($Only) {
     exit $(if ($failing.Count) { $script:commandFailed } else { $script:commandSucceeded })
 }
 
-Show-CatalogSummary -Total $total -Rows $rows.ToArray() -OutputPath $OutputPath -Rules $Rule
+Show-CatalogSummary -Total $script:catalogFileTotal -Rows $rows.ToArray() -OutputPath $OutputPath -Rules $Rule

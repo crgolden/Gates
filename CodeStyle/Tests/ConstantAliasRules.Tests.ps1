@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
@@ -40,11 +41,6 @@ Describe 'Get-ConstantAliasFinding: PowerShell' {
         (Get-PowerShellFound -Lines ($source = @"
 `$script:$(Get-Lower) = [$(Get-Upper)]::$(Get-Upper)
 "@)).Raw | Should -Be $source.Trim()
-    }
-    It 'control: a script-scope constant holding a language literal' {
-        (Get-PowerShellFound -Lines @(@"
-`$script:$(Get-Lower) = `$$(Get-First $script:powerShellLiteralNames)
-"@)) | Should -BeNullOrEmpty
     }
     It 'control: a script-scope constant holding a variable outside the script scope' {
         (Get-PowerShellFound -Lines @(@"

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
 foreach ($libraryFile in Get-GateChildFile -Path $PSScriptRoot -Filter 'Gate*.ps1') {
     $parseErrors = $null

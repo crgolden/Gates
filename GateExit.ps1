@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateExitModule = Split-Path -Leaf $PSCommandPath
 $script:commandNeverRan = 'command never ran'
 $script:commandExited = 'exit {0}'

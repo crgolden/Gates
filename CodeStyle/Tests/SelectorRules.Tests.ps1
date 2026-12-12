@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\SelectorRules.ps1')
 }

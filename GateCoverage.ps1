@@ -1,5 +1,7 @@
+Set-StrictMode -Version Latest
 $script:coberturaSuffix = '.cobertura.xml'
 $script:coberturaNoHits = 0
+$script:coberturaSourcePath = '/coverage/sources/source'
 $script:sonarCoverageOpen = '<coverage version="1">'
 $script:sonarFileOpen = '  <file path="{0}">'
 $script:sonarLineToCover = '    <lineToCover lineNumber="{0}" covered="{1}"/>'
@@ -23,7 +25,7 @@ function ConvertTo-CoverageLineMap([string]$Cobertura, [string]$RepoRoot) {
     $root = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
     $files = [Collections.Generic.SortedDictionary[string, Collections.Generic.SortedDictionary[int, bool]]]::new([StringComparer]::Ordinal)
     $report = [xml]$Cobertura
-    $source = @($report.coverage.sources.source | Where-Object { $_ }) | Select-Object -First 1
+    $source = @($report.SelectNodes($script:coberturaSourcePath) | ForEach-Object { $_.InnerText } | Where-Object { $_ }) | Select-Object -First 1
     foreach ($class in @($report.SelectNodes('//class'))) {
         $relative = Get-CoverageRelativePath -Name ([string]$class.filename) -Source ([string]$source) -Root $root
         if (-not $files.ContainsKey($relative)) { $files[$relative] = [Collections.Generic.SortedDictionary[int, bool]]::new() }

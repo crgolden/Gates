@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$RepoPath, [string]$Only)
+Set-StrictMode -Version Latest
 
 $ErrorActionPreference = 'Continue'
 $InformationPreference = 'Continue'

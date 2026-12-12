@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 $script:hashCommentMark = '#'
 $script:hashCommentExtensions = @($script:pythonModuleExtension, $script:shellExtension) + $script:powerShellExtensions

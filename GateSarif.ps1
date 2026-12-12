@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateSarifModule = Split-Path -Leaf $PSCommandPath
 $script:inspectCodeCacheFolder = 'jb-caches'
 $script:sarifMissing = 'no SARIF report written'

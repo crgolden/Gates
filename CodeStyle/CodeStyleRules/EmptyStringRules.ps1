@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'CSharpLineRules.ps1')
 
 $script:emptyStringFileExtensions = @($script:csharpSourceExtension, $script:pythonModuleExtension, $script:astroExtension, $script:shellExtension, $script:sqlExtension, $script:yamlExtension, $script:yamlLongExtension, $script:cssExtension) + $script:powerShellExtensions + $script:scriptExtensions

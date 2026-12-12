@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -86,6 +87,14 @@ Describe 'Set-GateMachineEnvironment' {
         $script:lookups | Should -Be $script:path
         $script:variables["$($script:plainName)"] | Should -BeExactly $script:plainValue
     }
+    It 'control: an environment file holding no repos and no vault sets nothing and still reports its line' {
+        $script:files[$script:path] = ConvertTo-FixtureJson ([ordered]@{})
+
+        Set-GateMachineEnvironment -Repo $script:repo -Path $script:path -ReadSecret $script:reader
+
+        Should -Not -Invoke Set-GateVariable
+        $script:published | Should -Be ($script:machineEnvironmentLine -f $script:variables.Count, $script:repo, $script:path)
+    }
     It 'control: a machine with no environment file changes nothing' {
         Set-GateMachineEnvironment -Repo $script:repo -Path $null -ReadSecret $script:reader
 
@@ -116,26 +125,26 @@ Describe 'Resolve-GateEnvironmentValue' {
         $script:relative = Join-Path (Join-Path ([IO.Path]::GetRelativePath($script:environmentDirectory, $script:base)) $script:folder) $script:fileName
     }
     It 'must-resolve: a File entry takes its key from the file named relative to the environment file''s folder' {
-        Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $script:relative; Key = $script:key }) -BaseDirectory $script:environmentDirectory |
+        Resolve-GateEnvironmentValue -Value (@{ File = $script:relative; Key = $script:key }) -BaseDirectory $script:environmentDirectory |
             Should -BeExactly $script:value
     }
     It 'must-fail: a File entry naming a key the file lacks stops the gate' {
         $missing = Get-LowercaseToken
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $script:relative; Key = $missing }) -BaseDirectory $script:environmentDirectory } |
+        { Resolve-GateEnvironmentValue -Value (@{ File = $script:relative; Key = $missing }) -BaseDirectory $script:environmentDirectory } |
             Should -Throw -ExpectedMessage ($script:environmentKeyAbsent -f $missing, $script:filePath)
     }
     It 'must-fail: a File entry naming an absent file stops the gate' {
         $absent = Get-LowercaseToken
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ File = $absent; Key = $script:key }) -BaseDirectory $script:environmentDirectory } |
+        { Resolve-GateEnvironmentValue -Value (@{ File = $absent; Key = $script:key }) -BaseDirectory $script:environmentDirectory } |
             Should -Throw -ExpectedMessage ($script:environmentFileAbsent -f (Join-Path $script:environmentDirectory $absent))
     }
     It 'control: an entry that is neither a string nor a reference is refused' {
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ Other = Get-LowercaseToken }) -BaseDirectory $script:environmentDirectory } |
+        { Resolve-GateEnvironmentValue -Value (@{ Other = Get-LowercaseToken }) -BaseDirectory $script:environmentDirectory } |
             Should -Throw -ExpectedMessage $script:environmentEntryShape
     }
     It 'must-fail: a Key Vault entry in a file that declares no vault stops the gate' {
         $secret = Get-LowercaseToken
-        { Resolve-GateEnvironmentValue -Value ([pscustomobject]@{ KeyVault = $secret }) -Vault $null -BaseDirectory $script:environmentDirectory } |
+        { Resolve-GateEnvironmentValue -Value (@{ KeyVault = $secret }) -Vault $null -BaseDirectory $script:environmentDirectory } |
             Should -Throw -ExpectedMessage ($script:keyVaultUndeclared -f $secret)
     }
 }

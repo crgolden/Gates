@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateSonarModule = Split-Path -Leaf $PSCommandPath
 $script:sonarServer = 'https://sonarcloud.io'
 $script:sonarTokenVariable = 'SONAR_TOKEN'
@@ -77,9 +78,11 @@ function Get-SonarComponentPath([string]$Component) {
 }
 
 function Read-SonarLinesOfCode($measures) {
-    $ncloc = @($measures.component.measures | Where-Object { $_.metric -ceq $script:sonarLinesMetric })
+    $component = $measures['component']
+    $reported = if ($null -ne $component) { $component['measures'] }
+    $ncloc = @($reported | Where-Object { $_ -and $_['metric'] -ceq $script:sonarLinesMetric })
     $lines = $script:sonarNoLines
-    if ($ncloc.Count -ne 1 -or -not [int]::TryParse([string]$ncloc[0].value, [ref]$lines)) { return $script:sonarNoLines }
+    if ($ncloc.Count -ne 1 -or -not [int]::TryParse([string]$ncloc[0]['value'], [ref]$lines)) { return $script:sonarNoLines }
     return $lines
 }
 
@@ -97,6 +100,10 @@ function Get-SonarIssuesUri([string]$Server, [string]$ProjectKey, [string]$Scope
     $script:sonarIssuesUri -f $Server, [Uri]::EscapeDataString($ProjectKey), $Scope
 }
 
+function Read-SonarResponse([string]$Json) {
+    return $Json | ConvertFrom-Json -AsHashtable -DateKind String
+}
+
 function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
     $lines = [Collections.Generic.List[string]]::new()
     if ($null -ne $measures) {
@@ -108,34 +115,36 @@ function Get-SonarAnalysisVerdict($measures, $report, [string]$scope) {
         $lines.Add(($script:sonarCodeLine -f $code, $scope))
     }
     else { $lines.Add($script:sonarPullRequestNote) }
-    foreach ($issue in @($report.issues)) {
-        $lines.Add(($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $issue.line, $issue.rule, $issue.message))
+    foreach ($issue in @($report['issues'] | Where-Object { $_ })) {
+        $lines.Add(($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue['component']), $issue['line'], $issue['rule'], $issue['message']))
     }
-    $lines.Add(($script:sonarOpenIssuesLine -f $report.total, $scope))
-    [pscustomobject]@{ Lines = $lines.ToArray(); Failed = ($null -eq $report.total -or $report.total -ne $script:sonarNoIssues) }
+    $total = $report['total']
+    $lines.Add(($script:sonarOpenIssuesLine -f $total, $scope))
+    [pscustomobject]@{ Lines = $lines.ToArray(); Failed = ($null -eq $total -or $total -ne $script:sonarNoIssues) }
 }
 
 function Read-SonarIssueReport([string]$branchesJson, [string]$measuresJson, [string]$issuesJson, [string]$branch, [DateTimeOffset]$since) {
     try {
-        $branches = $branchesJson | ConvertFrom-Json -DateKind String
-        $measures = $measuresJson | ConvertFrom-Json -DateKind String
-        $report = $issuesJson | ConvertFrom-Json -DateKind String
+        $branches = Read-SonarResponse $branchesJson
+        $measures = Read-SonarResponse $measuresJson
+        $report = Read-SonarResponse $issuesJson
     }
     catch { return [pscustomobject]@{ Problem = $script:sonarUnparsable -f $_ } }
-    $analysis = @($branches.branches | Where-Object { $_.name -ceq $branch })
-    if ($analysis.Count -ne 1 -or -not $analysis[0].analysisDate) { return [pscustomobject]@{ Problem = $script:sonarNoAnalysis -f $branch } }
-    $analysedAt = ConvertFrom-SonarDate -text $analysis[0].analysisDate
+    $analysis = @($branches['branches'] | Where-Object { $_ -and $_['name'] -ceq $branch })
+    $analysisDate = if ($analysis.Count -eq 1) { $analysis[0]['analysisDate'] }
+    if (-not $analysisDate) { return [pscustomobject]@{ Problem = $script:sonarNoAnalysis -f $branch } }
+    $analysedAt = ConvertFrom-SonarDate -text $analysisDate
     $floor = $since.AddTicks(-($since.Ticks % [TimeSpan]::TicksPerSecond))
     if ($analysedAt -lt $floor) { return [pscustomobject]@{ Problem = $script:sonarStaleAnalysis -f $branch, $analysedAt.ToString($script:gateMomentFormat), $floor.ToString($script:gateMomentFormat) } }
     $lines = Read-SonarLinesOfCode $measures
     if ($lines -le $script:sonarNoLines) { return [pscustomobject]@{ Problem = $script:sonarNoCode -f $branch } }
-    if ($null -eq $report.total) { return [pscustomobject]@{ Problem = $script:sonarNoTotal } }
-    [pscustomobject]@{ Problem = $null; AnalysedAt = $analysedAt; Lines = $lines; Total = [int]$report.total; Issues = @($report.issues) }
+    if ($null -eq $report['total']) { return [pscustomobject]@{ Problem = $script:sonarNoTotal } }
+    [pscustomobject]@{ Problem = $null; AnalysedAt = $analysedAt; Lines = $lines; Total = [int]$report['total']; Issues = @($report['issues']) }
 }
 
 function Show-SonarIssue($issues) {
     @($issues) | Where-Object { $_ } | ForEach-Object {
-        Publish-GateLine -Text ($script:sonarIssueListing -f $_.rule, (Get-SonarComponentPath $_.component), $_.line, $_.message)
+        Publish-GateLine -Text ($script:sonarIssueListing -f $_['rule'], (Get-SonarComponentPath $_['component']), $_['line'], $_['message'])
     }
 }
 
@@ -161,16 +170,17 @@ function Get-SonarIssueResponse([string]$projectKey, [string]$branch, [string]$s
 function Test-SonarQualityGateReport([string]$name, [int]$exitCode, [string]$statusJson, [string]$issuesJson) {
     Use-GateModule $script:gateSonarModule
     try {
-        $status = ($statusJson | ConvertFrom-Json -DateKind String).projectStatus
-        $report = $issuesJson | ConvertFrom-Json -DateKind String
+        $status = (Read-SonarResponse $statusJson)['projectStatus']
+        $report = Read-SonarResponse $issuesJson
     }
     catch { Stop-GateRun $name ($script:sonarUnreadableGate -f $exitCode, ($script:sonarUnparsable -f $_)) }
-    $failing = @($status.conditions | Where-Object { $_.status -ceq $script:sonarErrorStatus })
+    $conditions = if ($null -ne $status) { $status['conditions'] }
+    $failing = @($conditions | Where-Object { $_ -and $_['status'] -ceq $script:sonarErrorStatus })
     $failing | ForEach-Object {
-        Publish-GateLine -Text ($script:sonarConditionListing -f $_.metricKey, $_.comparator, $_.errorThreshold, $_.actualValue)
+        Publish-GateLine -Text ($script:sonarConditionListing -f $_['metricKey'], $_['comparator'], $_['errorThreshold'], $_['actualValue'])
     }
-    Show-SonarIssue $report.issues
-    Stop-GateRun $name ($script:sonarRedGateDetail -f $exitCode, $status.status, $failing.Count, [int]$report.total)
+    Show-SonarIssue $report['issues']
+    Stop-GateRun $name ($script:sonarRedGateDetail -f $exitCode, $(if ($null -ne $status) { $status['status'] }), $failing.Count, [int]$report['total'])
 }
 
 function Assert-SonarScanExit([string]$name, [string]$projectKey, [string]$branch, [string]$server = $script:sonarServer) {

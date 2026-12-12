@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -10,6 +11,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\TestDataRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\ConstantAliasRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\RuleScope.ps1')
     $script:catalog = (Get-GateCatalogScriptMap)[$script:gateCodeStyleCatalogStep]
 
     function Write-Fixture([string]$Path, [string[]]$Lines) {
@@ -116,10 +118,11 @@ if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
 }
 
 Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
-    It 'must-fail: rule 29 with an absent fleet manifest' {
-        $absent = Get-OutputPath
-        $result = Invoke-Catalog @{ WorkspaceRoot = $script:workspace; Rule = $script:fleetLiteralRule; OutputPath = (Get-OutputPath); FleetManifest = $absent }
-        $result.Code | Should -Be $script:commandFailed -Because ($result.Lines -join [Environment]::NewLine)
+    It 'must-write: rule 29 with an absent fleet manifest is a crashed row of its own, naming the manifest' {
+        $absent, $output = (Get-OutputPath), (Get-OutputPath)
+        $result = Invoke-Catalog @{ WorkspaceRoot = $script:workspace; Rule = $script:fleetLiteralRule; OutputPath = $output; FleetManifest = $absent }
+        @(Import-Csv -LiteralPath $output | ForEach-Object { '{0}|{1}' -f $_.Rule, $_.Category }) |
+            Should -Be @('{0}|{1}' -f $script:fleetLiteralRule, $script:catalogCrashCategory) -Because ($result.Lines -join [Environment]::NewLine)
         @($result.Lines -like "*$($script:fleetManifestAbsent -f $absent)*") | Should -Not -BeNullOrEmpty
     }
     It 'must-fail: -Only naming a rule with a finding exits 1' {

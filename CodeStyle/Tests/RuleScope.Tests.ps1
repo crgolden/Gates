@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
 }
@@ -18,6 +19,48 @@ BeforeAll {
         $first
     }
     function Get-ExcludedName { "$(Get-LowercaseToken)$(Get-First $script:excludedFileSuffixes)" }
+}
+
+Describe 'Invoke-CatalogPhase' {
+    It 'must-continue: a body that throws hands its error to the crash handler and returns, so the next phase still runs' {
+        $message = Get-LowercaseToken
+        $script:crashes = [Collections.Generic.List[string]]::new()
+        Invoke-CatalogPhase -Body { throw $message } -OnCrash { param($Crash) $script:crashes.Add($Crash.Exception.Message) }
+        $next = Get-LowercaseToken
+        Invoke-CatalogPhase -Body { $next } -OnCrash { param($Crash) $script:crashes.Add($Crash.Exception.Message) } | Should -Be $next
+        $script:crashes | Should -Be $message
+    }
+    It 'control: a body that completes hands its output on and never calls the crash handler' {
+        $output = Get-LowercaseToken
+        $script:crashes = [Collections.Generic.List[string]]::new()
+        Invoke-CatalogPhase -Body { $output } -OnCrash { param($Crash) $script:crashes.Add($Crash.Exception.Message) } | Should -Be $output
+        $script:crashes | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'ConvertTo-CatalogCrashRow' {
+    BeforeAll {
+        $script:throwFile = Join-Path $TestDrive "$(Get-LowercaseToken)$($script:powerShellScriptExtension)"
+        $script:throwLine = Get-GeneratedNumber
+        $script:callerLine = Get-GeneratedNumber
+        $script:trace = @"
+at $(Get-UppercaseToken), $($script:throwFile): line $($script:throwLine)
+at $(Get-UppercaseToken), $(Join-Path $TestDrive (Get-LowercaseToken)): line $($script:callerLine)
+"@
+    }
+    It 'must-name: the throw site from the innermost frame and the rule its phase names' {
+        $rule = Get-GeneratedNumber
+        $message = Get-LowercaseToken
+        $phase = $script:catalogRulePhase -f $rule
+        $row = ConvertTo-CatalogCrashRow -Repo $script:repo -Phase $phase -Message $message -Trace $script:trace
+        ($row.Path, $row.Line, $row.Rule, $row.Category, $row.Disposition, $row.Snippet) |
+            Should -Be @($script:throwFile, $script:throwLine, $rule, $script:catalogCrashCategory, $script:catalogCrashDisposition, ($script:catalogCrashSnippetFormat -f $phase, $message))
+    }
+    It 'control: a phase naming no rule and a trace with no frame name the phase itself' {
+        $phase = Get-LowercaseToken
+        $row = ConvertTo-CatalogCrashRow -Repo $script:repo -Phase $phase -Message (Get-LowercaseToken) -Trace (Get-LowercaseToken)
+        ($row.Path, $row.Line, $row.Rule) | Should -Be @($phase, $script:catalogNoLine, $script:catalogNoRule)
+    }
 }
 
 Describe 'Test-RuleScanItem' {

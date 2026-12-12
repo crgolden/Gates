@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 function Get-GateSettingsPath {
     return Join-Path $PSScriptRoot 'gate-settings.json'
 }

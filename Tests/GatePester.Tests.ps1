@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
@@ -44,8 +45,8 @@ BeforeAll {
     function ConvertTo-TimedTest([string]$Path, [double]$Seconds, [string]$Result = $script:pesterPassed) {
         [pscustomobject]@{ ExpandedPath = $Path; Result = $Result; Duration = [TimeSpan]::FromSeconds($Seconds) }
     }
-    function ConvertTo-Suite([string]$Item, [double]$Discovery, [double]$User, [double]$Framework) {
-        [pscustomobject]@{ Result = $script:pesterPassed; Item = $Item; ErrorRecord = $null; Duration = [TimeSpan]::FromSeconds($Discovery + $User + $Framework)
+    function ConvertTo-Suite([string]$Item, [double]$Discovery, [double]$User, [double]$Framework, [string]$Result = $script:pesterPassed, $ErrorRecord) {
+        [pscustomobject]@{ Result = $Result; Item = $Item; ErrorRecord = $ErrorRecord; Duration = [TimeSpan]::FromSeconds($Discovery + $User + $Framework)
             DiscoveryDuration = [TimeSpan]::FromSeconds($Discovery); UserDuration = [TimeSpan]::FromSeconds($User) }
     }
 }
@@ -85,7 +86,7 @@ Describe 'Invoke-GatePesterSuite' {
     }
     It 'must-block: a suite that never loaded reports a FAIL line naming it, though no test failed' {
         $item, $message = (Get-Folder), (Get-Word)
-        $script:broken = @([pscustomobject]@{ Result = $script:pesterFailed; Item = $item; ErrorRecord = $message })
+        $script:broken = @(ConvertTo-Suite -Item $item -Result $script:pesterFailed -ErrorRecord $message)
         $script:noFailure = @()
         Mock Invoke-Pester { ConvertTo-PesterResult -Result $script:pesterFailed -Failed $script:noFailure -Containers $script:broken -FailedContainers $script:broken.Count }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
@@ -94,7 +95,7 @@ Describe 'Invoke-GatePesterSuite' {
         Get-LastWord $result.Lines | Should -Be ($script:pesterFailedLine -f $script:label, $script:noFailure.Count, $script:total, $script:broken.Count)
     }
     It 'control: a passing suite reports no container FAIL line' {
-        $loaded = [pscustomobject]@{ Result = $script:pesterPassed; Item = (Get-Folder); ErrorRecord = $null }
+        $loaded = ConvertTo-Suite -Item (Get-Folder)
         Mock Invoke-Pester { ConvertTo-PesterResult -Containers @($loaded) }
         $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
         $result.ExitCode | Should -Be $script:commandSucceeded

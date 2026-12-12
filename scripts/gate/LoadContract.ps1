@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:dotSourcedSuffix = '.ps1'
 $script:dotSourcedFile = [regex]::new('(?:^|[\\/])([\w.-]+' + [regex]::Escape($script:dotSourcedSuffix) + ')$')
 $script:missingCallLine = '{0}: {1}'

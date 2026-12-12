@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
@@ -74,12 +75,12 @@ function Select-TestLanguageViolation([string]$Area, [object[]]$Findings, [strin
 
 function Get-TestLanguageFileFinding([string]$Extension, [string]$Area, [string[]]$Lines) {
     $launches = if (Test-ProcessLaunchExtension -Extension $Extension) { @(Get-ProcessLaunchLine -Extension $Extension -Lines $Lines).Count } else { 1 }
-    foreach ($finding in @(Select-TestLanguageViolation -Area $Area -Findings @(Get-TestLanguageRow -Extension $Extension -Lines $Lines) -Extension $Extension -Launches $launches)) {
+    foreach ($finding in @(Select-TestLanguageViolation -Area $Area -Findings @(Get-TestLanguageLaunchLine -Extension $Extension -Lines $Lines) -Extension $Extension -Launches $launches)) {
         [pscustomobject]@{ Line = $finding.Line; Raw = $finding.Raw; Category = $script:testLanguageCategory; Disposition = ($script:rewriteDispositionFormat -f $finding.Language) }
     }
 }
 
-function Get-TestLanguageRow([string]$Extension, [string[]]$Lines) {
+function Get-TestLanguageLaunchLine([string]$Extension, [string[]]$Lines) {
     $launch = $script:testLanguageLaunch[$Extension]
     $mark = if ($script:hashCommentExtensions -contains $Extension) { $script:hashCommentMark } else { $script:slashCommentMark }
     $comment = '^\s*' + [regex]::Escape($mark)

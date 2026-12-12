@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -21,8 +22,13 @@ BeforeAll {
     }
     function ConvertTo-Cobertura([string]$Source, [string[]]$Classes) {
         $joined = -join $Classes
+        $sources = if ($Source) {
 @"
-<coverage><sources><source>$Source</source></sources><packages><package><classes>$joined</classes></package></packages></coverage>
+<sources><source>$Source</source></sources>
+"@
+        }
+@"
+<coverage>$sources<packages><package><classes>$joined</classes></package></packages></coverage>
 "@
     }
 }
@@ -48,6 +54,12 @@ Describe 'ConvertTo-CoverageLineMap' {
         $folder, $subfolder, $name = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $report = ConvertTo-Cobertura -Source (Join-Path $script:root $folder) -Classes @(ConvertTo-CoberturaClass -File (Join-Path $subfolder $name) -Hits @{ (Get-GeneratedNumber) = Get-GeneratedNumber })
         @((ConvertTo-CoverageLineMap -Cobertura $report -RepoRoot $script:root).Keys) | Should -Be @(($folder, $subfolder, $name) -join '/')
+    }
+    It 'control: a report naming no source keeps each class''s own path' {
+        $name = Get-LowercaseToken
+        $file = Join-Path $script:root $name
+        $report = ConvertTo-Cobertura -Source $null -Classes @(ConvertTo-CoberturaClass -File $file -Hits @{ (Get-GeneratedNumber) = Get-GeneratedNumber })
+        @((ConvertTo-CoverageLineMap -Cobertura $report -RepoRoot $script:root).Keys) | Should -Be @($name)
     }
 }
 

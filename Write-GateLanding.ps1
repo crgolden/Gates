@@ -1,6 +1,7 @@
 #Requires -Version 7
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$RepoPath)
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')

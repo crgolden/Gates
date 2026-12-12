@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateNodeModule = Split-Path -Leaf $PSCommandPath
 $script:nodeLockFile = 'package-lock.json'
 $script:nodePackageManifest = 'package.json'
@@ -85,7 +86,7 @@ function Invoke-PublishCommand([string[]]$prefix, [string]$app, [string]$working
 
 function Test-PublishCommandLine([string]$name, [string]$workflowPath, [string]$app, [string]$workingDirectory, [string]$messagesPath) {
     Use-GateModule $script:gateNodeModule
-    $prefix = Get-PublishCommandPrefix -workflowText (Read-GateFileText -Path $workflowPath)
+    $prefix = @(Get-PublishCommandPrefix -workflowText (Read-GateFileText -Path $workflowPath))
     if ($prefix.Count -eq 0) { Stop-GateRun $name ($script:publishNoLineFormat -f $script:publishCommand, $script:publishAppOption, $workflowPath) }
     if (-not (Test-GatePath -Path (Join-Path $workingDirectory $messagesPath))) {
         Stop-GateRun $name ($script:publishNoMessagesFormat -f $messagesPath, $workingDirectory)

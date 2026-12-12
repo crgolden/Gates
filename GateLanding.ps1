@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateLandingVerdict = 'LANDED'
 $script:gateLandingReplacedKeys = @('verdict', 'startedAt', 'completedAt', 'session', 'pid')
 $script:gitAncestorArguments = @('merge-base', '--is-ancestor', 'HEAD')

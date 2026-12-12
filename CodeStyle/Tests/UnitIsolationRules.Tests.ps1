@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
@@ -8,7 +9,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
-    function Get-FindingFound([string]$Kind, [string[]]$Lines) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines).Raw }
+    function Get-FindingFound([string]$Kind, [string[]]$Lines) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines | ForEach-Object Raw) }
     function Get-FunctionName { "$(Get-UppercaseToken)-$(Get-UppercaseToken)" }
     function Get-First([object[]]$Items) {
         $first, $null = $Items

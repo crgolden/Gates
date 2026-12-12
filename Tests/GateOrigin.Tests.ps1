@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -147,6 +148,19 @@ Describe 'Get-PrivateNuGetPatternList' {
         $script:files = @{ $script:config = Get-NuGetConfig -Private (Get-Name) -Patterns $patterns }
         Mock Get-GateChildFile { $script:config } -ParameterFilter { $Path -eq $script:repo -and $Filter -eq $script:nuGetConfigFile }
         [string[]](Get-PrivateNuGetPatternList -repoPath $script:repo -file "$(Get-Name)$($script:dotNetProjectFilter.TrimStart($script:nuGetWildcard))").ToArray() | Should -Be $patterns
+    }
+    It 'control: a config that maps no source to its packages reads no pattern' {
+        $script:repo = Join-Path $TestDrive (Get-Name)
+        $script:config = Join-Path $script:repo $script:nuGetConfigFile
+        $script:files = @{ $script:config = @"
+<configuration>
+  <packageSources>
+    <add key="$(Get-Name)" value="$(Get-Url)" />
+  </packageSources>
+</configuration>
+"@ }
+        Mock Get-GateChildFile { $script:config } -ParameterFilter { $Path -eq $script:repo -and $Filter -eq $script:nuGetConfigFile }
+        (Get-PrivateNuGetPatternList -repoPath $script:repo -file "$(Get-Name)$($script:dotNetProjectFilter.TrimStart($script:nuGetWildcard))") | Should -BeNullOrEmpty
     }
 }
 
@@ -411,17 +425,15 @@ Describe 'The origin steps' {
         }
         It 'must-quiet: the fetch runs while the environment turns every credential prompt off' {
             Mock Invoke-GateGitWithError {
-                $script:quiet = [pscustomobject]@{ Prompt = $script:variables.GIT_TERMINAL_PROMPT; Interactive = $script:variables.GCM_INTERACTIVE }
+                $script:quiet = @($script:originQuietEnvironment.Keys | Sort-Object | ForEach-Object { $script:variables[$_] })
                 [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() }
             } -ParameterFilter { Test-FetchLine $Arguments }
             Invoke-OriginFastForward $script:gateRepoPath
-            $script:quiet.Prompt | Should -BeExactly $script:originQuietEnvironment.GIT_TERMINAL_PROMPT
-            $script:quiet.Interactive | Should -BeExactly $script:originQuietEnvironment.GCM_INTERACTIVE
+            $script:quiet | Should -BeExactly @($script:originQuietEnvironment.Keys | Sort-Object | ForEach-Object { $script:originQuietEnvironment[$_] })
         }
         It 'control: once the fetch ends, the credential prompt variables read as before' {
             Invoke-OriginFastForward $script:gateRepoPath
-            $script:variables.GIT_TERMINAL_PROMPT | Should -BeNullOrEmpty
-            $script:variables.GCM_INTERACTIVE | Should -BeNullOrEmpty
+            @($script:originQuietEnvironment.Keys | ForEach-Object { $script:variables[$_] } | Where-Object { $null -ne $_ }) | Should -BeNullOrEmpty
         }
         It 'leaves a checkout alone when the fetch fails' {
             Set-Checkout @{ FetchExit = (Get-GeneratedNumber) }

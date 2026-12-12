@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:scriptSeparatorCallees = @('join', 'split', 'replace', 'replaceAll')
 $script:scriptComparisons = @('===', '!==', '==', '!=')
 $script:scriptCaseKeyword = 'case'

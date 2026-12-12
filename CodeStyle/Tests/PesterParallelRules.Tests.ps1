@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\PesterParallelRules.ps1')
 }
@@ -8,7 +9,7 @@ BeforeAll {
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Number { Get-GeneratedNumber }
-    function Get-WriteFound([string[]]$Lines) { @(Get-PesterStateWriteLine -Lines $Lines).Raw }
+    function Get-WriteFound([string[]]$Lines) { @(Get-PesterStateWriteLine -Lines $Lines | ForEach-Object Raw) }
     function Get-LineNumber([string[]]$Lines, [string]$Line) {
         $through = foreach ($each in $Lines) {
             $each

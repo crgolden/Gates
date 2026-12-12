@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -8,6 +9,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSettings.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRun.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
@@ -41,6 +43,18 @@ Describe 'Invoke-Gate' {
         $message = Get-Word
         Invoke-Gate -Body { throw $message } | Should -Be $script:commandFailed
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewLine -f $message) }
+    }
+    It 'must-print: a body that throws names the file and line it threw at' {
+        $script:throwingFile = $PSCommandPath
+        Invoke-Gate -Body { throw (Get-Word) } | Should -Be $script:commandFailed
+        Should -Invoke Publish-GateLine -ParameterFilter { $Text -like ($script:gateThrewAtLine -f $script:throwingFile, '*') }
+    }
+    It 'must-print: a throw inside a function the body calls is named at the function''s own line, not the call' {
+        function Invoke-ThrowingStep { throw (Get-Word) }
+        $script:throwingLine = (Get-Command Invoke-ThrowingStep).ScriptBlock.Ast.Extent.StartLineNumber
+        $script:throwingFile = $PSCommandPath
+        Invoke-Gate -Body { Invoke-ThrowingStep } | Should -Be $script:commandFailed
+        Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewAtLine -f $script:throwingFile, $script:throwingLine) }
     }
     It 'must-fail: a body that ended without Complete-Gate returns 1, saying so' {
         Invoke-Gate -Body { $null = Get-Word } | Should -Be $script:commandFailed
@@ -408,7 +422,7 @@ Describe 'Get-StepConcurrency' {
         Mock Get-GateVariable { $script:concurrency } -ParameterFilter { $Name -eq $script:gateStepConcurrencyVariable }
         $script:reserved = Get-GeneratedNumber
         $script:perWorker = Get-GeneratedNumber
-        $script:settings = [pscustomobject]@{ stepConcurrencyReservedCores = $script:reserved; stepConcurrencyGbPerWorker = $script:perWorker }
+        $script:settings = Complete-GateSetting -Parsed @{ $script:settingReservedCoresKey = $script:reserved; $script:settingGbPerWorkerKey = $script:perWorker }
         $script:cores = $null
         $script:memoryGb = $null
         Mock Get-CimInstance { [pscustomobject]@{ NumberOfCores = $script:cores } } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:powerShellScriptExtension = '.ps1'
 $script:powerShellModuleExtension = '.psm1'
 $script:pythonModuleExtension = '.py'

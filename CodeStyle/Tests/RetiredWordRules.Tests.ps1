@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RetiredWordRules.ps1')
 }
@@ -10,7 +11,7 @@ BeforeAll {
     $script:retired = Get-CapitalizedWord
     $script:use = "$script:retired$(Get-CapitalizedWord)"
     $script:widget = [pscustomobject]@{ Name = $script:name; Spellings = @("\b$script:retired\b(?!$script:use)"); Use = $script:use }
-    function Get-RetiredFound([string[]]$Lines) { @(Get-RetiredWordLine -Lines $Lines -Word $script:widget).Raw }
+    function Get-RetiredFound([string[]]$Lines) { @(Get-RetiredWordLine -Lines $Lines -Word $script:widget | ForEach-Object Raw) }
     function ConvertTo-FixtureFile([string]$Name) { [IO.FileInfo]::new((Join-Path $TestDrive $Name)) }
 }
 

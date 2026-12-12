@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateVerdictsFile = $null
 $script:gateRecordFile = $null
 $script:gateRepoPath = $null
@@ -72,8 +73,8 @@ function Save-GateRun([string]$verdict) {
     Write-GateStateFile $script:gateRecordFile ($record | ConvertTo-Json -Depth 5)
 }
 
-function Get-GateTreeId([string]$RepoPath, $Settings = (Get-GateSetting)) {
-    $specs = @($Settings.treeExcludedPathspecs | Where-Object { $_ })
+function Get-GateTreeId([string]$RepoPath, [Collections.IDictionary]$Settings = (Get-GateSetting)) {
+    $specs = @($Settings[$script:settingExcludedPathspecsKey] | Where-Object { $_ })
     if (-not $specs.Count) { throw ($script:gateNoPathspecs -f (Get-GateSettingsPath)) }
     $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitIndexPathArguments
     $index = $found.Output -join ''
@@ -110,8 +111,7 @@ function Get-GateWorktreeList([string]$RepoPath) {
 function Get-GateUncommittedList([string]$RepoPath) {
     $status = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitStatusArguments
     if ($status.ExitCode -ne 0) { return $null }
-    $leftover = if ($script:gateLeftoverPattern) { $script:gateLeftoverPattern } else { '(?!)' }
-    , @($status.Output | Where-Object { $_ } | ForEach-Object { $_.Substring(3).Trim('"') } | Where-Object { $_ -notmatch $leftover })
+    , @($status.Output | Where-Object { $_ } | ForEach-Object { $_.Substring(3).Trim('"') } | Where-Object { $_ -notmatch $script:gateLeftoverPattern })
 }
 
 function Get-GateGitValue([string]$RepoPath, [string[]]$Arguments) {
@@ -141,9 +141,7 @@ function Get-MainWorktreeVerdictTable([string]$repo, [string]$repoPath, [string]
     $file = Get-MainWorktreeStatePath -repoPath $repoPath -directory $directory -leaf $leaf
     if (-not $file -or [string]::Equals([IO.Path]::GetFullPath($file), [IO.Path]::GetFullPath((Join-Path $directory $leaf)), [StringComparison]::OrdinalIgnoreCase)) { return @{} }
     if (-not (Test-GateFile -Path $file)) { return @{} }
-    $loaded = Read-GateSharedText -Path $file | ConvertFrom-Json -AsHashtable
-    if ($loaded) { return $loaded }
-    return @{}
+    ConvertTo-StepVerdictTable -Parsed (Read-GateSharedText -Path $file | ConvertFrom-Json -AsHashtable)
 }
 
 function Write-GateStagedFile([string]$Path, [string]$Text) {
@@ -283,8 +281,7 @@ function Read-PreviousGateRun {
 
 function Import-GateVerdictState([string]$repo, [string]$repoPath, [string]$directory) {
     if (Test-GatePath -Path $script:gateVerdictsFile) {
-        $loaded = Read-GateSharedText -Path $script:gateVerdictsFile | ConvertFrom-Json -AsHashtable
-        if ($loaded) { $script:gateVerdicts = $loaded }
+        $script:gateVerdicts = ConvertTo-StepVerdictTable -Parsed (Read-GateSharedText -Path $script:gateVerdictsFile | ConvertFrom-Json -AsHashtable)
     }
     $operator = [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))
     $inherited = if ($operator) { Get-MainWorktreeVerdictTable -repo $repo -repoPath $repoPath -directory $directory } else { @{} }

@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'XmlDocHelper.ps1')

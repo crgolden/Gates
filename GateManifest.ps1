@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateManifestFile = 'gate.steps.psd1'
 $script:gateLibraryScript = 'GateCommon.ps1'
 $script:gateEntryScript = 'Invoke-RepoGate.ps1'
@@ -37,6 +38,10 @@ $script:pesterRunner = 'pester'
 $script:gateManifestNodeRunners = @($script:vitestRunner, $script:playwrightRunner, $script:pytestRunner, $script:nodeRunner, $script:pesterRunner)
 $script:gateManifestKeys = @('Schema', 'Repo', 'Workflow', 'Sonar', 'Probe', 'Environment', 'Settings', 'Steps')
 $script:gateManifestProbeKeys = @('Kind', 'Projects', 'Roots', 'Folder', 'PlaywrightArguments', 'Environment', 'Wrap', 'Before', 'Compiled')
+$script:gateManifestProbeMaps = @('Roots', 'Environment', 'Wrap', 'Before', 'Compiled')
+$script:gateManifestSonarKeys = @('ProjectKey', 'Branch')
+$script:gateManifestPlaywrightKeys = @('DryRun', 'Install')
+$script:gateManifestPublishKeys = @('App', 'Messages')
 $script:wholeRepoInput = '*'
 $script:manifestListJoin = ', '
 $script:manifestKindJoin = ' and '
@@ -63,6 +68,8 @@ $script:manifestFastNeedsFull = "'{0}' is in the fast tier and needs '{1}', whic
 $script:manifestUnreadProbeKey = "Probe holds the key '{0}', which this library does not read"
 $script:manifestUnknownProbeKind = "Probe.Kind '{0}' is none of {1}"
 $script:manifestProbeRootsNoTable = 'Probe.Roots maps each folder to the runner of its tests, and it is no table'
+$script:manifestEnvironmentNoTable = 'Environment maps each variable to its value, and it is no table'
+$script:manifestStepEnvironmentNoTable = "'{0}' Environment maps each variable to its value, and it is no table"
 $script:manifestUnknownRunner = "Probe.Roots runs '{0}' with '{1}', which is none of {2}"
 $script:manifestAbsent = 'the repo holds no {0}'
 $script:manifestUnknownSchema = "Schema '{0}' is none this library reads ({1})"
@@ -174,22 +181,60 @@ $script:probeRootJoin = ' | '
 function Read-GateManifest([string]$RepoPath) {
     $path = Join-Path $RepoPath $script:gateManifestFile
     if (-not (Test-GateFile -Path $path)) { return $null }
-    return Read-GateDataFile -Path $path
+    return Complete-GateManifest -Manifest (Read-GateDataFile -Path $path)
+}
+
+function Complete-GateTable($Table, [string[]]$Keys) {
+    if ($Table -isnot [Collections.IDictionary]) { return $Table }
+    $complete = @{}
+    foreach ($key in $Table.Keys) { $complete[$key] = $Table[$key] }
+    foreach ($key in @($Keys | Where-Object { -not $complete.ContainsKey($_) })) { $complete[$key] = $null }
+    return $complete
+}
+
+function Complete-GateManifestStep($Step) {
+    $complete = Complete-GateTable -Table $Step -Keys $script:gateManifestStepKeys
+    if ($complete -isnot [Collections.IDictionary]) { return $complete }
+    $check = if ($null -eq $complete.Check) { @{} } else { $complete.Check }
+    $complete.Check = Complete-GateTable -Table $check -Keys $script:gateManifestCheckKeys
+    $complete.Pester = Complete-GateTable -Table $complete.Pester -Keys $script:gateManifestPesterKeys
+    $complete.Mutation = Complete-GateTable -Table $complete.Mutation -Keys $script:gateManifestMutationKeys
+    $complete.PlaywrightInstall = Complete-GateTable -Table $complete.PlaywrightInstall -Keys $script:gateManifestPlaywrightKeys
+    $complete.PublishCommand = Complete-GateTable -Table $complete.PublishCommand -Keys $script:gateManifestPublishKeys
+    return $complete
+}
+
+function Complete-GateManifest($Manifest) {
+    $complete = Complete-GateTable -Table $Manifest -Keys $script:gateManifestKeys
+    if ($complete -isnot [Collections.IDictionary]) { return $complete }
+    if ($null -eq $complete.Environment) { $complete.Environment = @{} }
+    $sonar = if ($null -eq $complete.Sonar) { @{} } else { $complete.Sonar }
+    $complete.Sonar = Complete-GateTable -Table $sonar -Keys $script:gateManifestSonarKeys
+    $complete.Probe = Complete-GateTable -Table $complete.Probe -Keys $script:gateManifestProbeKeys
+    if ($complete.Probe -is [Collections.IDictionary]) {
+        foreach ($map in $script:gateManifestProbeMaps) { if ($null -eq $complete.Probe[$map]) { $complete.Probe[$map] = @{} } }
+    }
+    $complete.Steps = @($complete.Steps | Where-Object { $_ } | ForEach-Object { Complete-GateManifestStep -Step $_ })
+    return $complete
 }
 
 function Test-ManifestUsesPowerShellModule($Manifest) {
-    if (@($Manifest.Steps | Where-Object { $_.ContainsKey('Pester') -or $_.ScriptAnalyzer }).Count) { return $true }
+    $Manifest = Complete-GateManifest -Manifest $Manifest
+    if (@($Manifest.Steps | Where-Object { $null -ne $_.Pester -or $_.ScriptAnalyzer }).Count) { return $true }
     $roots = $Manifest.Probe.Roots
-    return $roots -is [hashtable] -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
+    return $null -ne $roots -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
 }
 
 function Get-ManifestStepKind($Step) {
-    $kinds = @($script:gateManifestStepKinds | Where-Object { $Step.ContainsKey($_) })
+    $Step = Complete-GateManifestStep -Step $Step
+    $kinds = @($script:gateManifestStepKinds | Where-Object { $null -ne $Step[$_] })
     if ([string]::Equals([string]$Step.Sonar, $script:sonarIssuesRole, [StringComparison]::Ordinal)) { $kinds += $script:sonarIssuesKind }
     return @($kinds)
 }
 
 function Get-ManifestStepProblem($Step, [string[]]$Names, $Manifest) {
+    $Step = Complete-GateManifestStep -Step $Step
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $name = [string]$Step.Name
     if ([string]::IsNullOrWhiteSpace($name)) { return @($script:manifestNoStepName) }
     $problems = [Collections.Generic.List[string]]::new()
@@ -203,27 +248,39 @@ function Get-ManifestStepProblem($Step, [string[]]$Names, $Manifest) {
     foreach ($problem in @(Get-ManifestSonarRoleProblem -Step $Step -Manifest $Manifest)) { $problems.Add($problem) }
     foreach ($problem in @(Get-ManifestTierProblem -Step $Step -Manifest $Manifest)) { $problems.Add($problem) }
     if (-not $Step.Delivery -and -not @($Step.Inputs).Count) { $problems.Add(($script:manifestNoInputs -f $name)) }
-    if ($Step.ContainsKey('Environment') -and -not $Step.ContainsKey('Run')) { $problems.Add(($script:manifestEnvironmentWithoutRun -f $name)) }
+    foreach ($problem in @(Get-ManifestStepEnvironmentProblem -Step $Step)) { $problems.Add($problem) }
     foreach ($problem in @(Get-ManifestStepTableProblem -Step $Step)) { $problems.Add($problem) }
     return @($problems)
 }
 
-function Get-ManifestStepTableProblem($Step) {
+function Get-ManifestStepEnvironmentProblem($Step) {
+    $Step = Complete-GateManifestStep -Step $Step
+    if ($null -eq $Step.Environment) { return @() }
     $name = [string]$Step.Name
-    $problems = @(@($Step.Check.Keys | Where-Object { $_ -and $_ -notin $script:gateManifestCheckKeys }) | ForEach-Object { $script:manifestUnreadCheck -f $name, $_ })
-    if ($Step.ContainsKey('Pester')) {
+    if ($null -eq $Step.Run) { $script:manifestEnvironmentWithoutRun -f $name }
+    if ($Step.Environment -isnot [Collections.IDictionary]) { $script:manifestStepEnvironmentNoTable -f $name }
+}
+
+function Get-ManifestStepTableProblem($Step) {
+    $Step = Complete-GateManifestStep -Step $Step
+    $name = [string]$Step.Name
+    $checkKeys = if ($Step.Check -is [Collections.IDictionary]) { @($Step.Check.Keys) } else { @() }
+    $problems = @(@($checkKeys | Where-Object { $_ -and $_ -notin $script:gateManifestCheckKeys }) | ForEach-Object { $script:manifestUnreadCheck -f $name, $_ })
+    if ($null -ne $Step.Pester) {
         $problems += @(@($Step.Pester.Keys | Where-Object { $_ -notin $script:gateManifestPesterKeys }) | ForEach-Object { $script:manifestUnreadPesterKey -f $name, $_ })
         if (-not @($Step.Pester.Paths | Where-Object { $_ }).Count) { $problems += $script:manifestPesterNoPaths -f $name }
         if ([bool]$Step.Pester.Coverage -ne [bool]$Step.Pester.Report) { $problems += $script:manifestPesterHalfCoverage -f $name }
-        if ($Step.Pester.ContainsKey('Parallel') -and $Step.Pester.Parallel -isnot [bool]) { $problems += $script:manifestPesterParallel -f $name }
+        if ($null -ne $Step.Pester.Parallel -and $Step.Pester.Parallel -isnot [bool]) { $problems += $script:manifestPesterParallel -f $name }
     }
-    if (-not $Step.ContainsKey('Mutation')) { return $problems }
+    if ($null -eq $Step.Mutation) { return $problems }
     $problems += @(@($Step.Mutation.Keys | Where-Object { $_ -notin $script:gateManifestMutationKeys }) | ForEach-Object { $script:manifestUnreadMutationKey -f $name, $_ })
     $problems += @(@($script:gateManifestMutationRequired | Where-Object { [string]::IsNullOrWhiteSpace([string]$Step.Mutation[$_]) }) | ForEach-Object { $script:manifestMutationMissing -f $name, $_ })
     return @($problems)
 }
 
 function Get-ManifestSonarRoleProblem($Step, $Manifest) {
+    $Step = Complete-GateManifestStep -Step $Step
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     if (-not $Step.Sonar) { return @() }
     $name = [string]$Step.Name
     $problems = @()
@@ -233,15 +290,18 @@ function Get-ManifestSonarRoleProblem($Step, $Manifest) {
 }
 
 function Get-ManifestStepTier($Step) {
+    $Step = Complete-GateManifestStep -Step $Step
     if ($Step.Tier) { return [string]$Step.Tier }
-    if (@($script:gateManifestFastKinds | Where-Object { $Step.ContainsKey($_) }).Count) { return $script:fastTier }
+    if (@($script:gateManifestFastKinds | Where-Object { $null -ne $Step[$_] }).Count) { return $script:fastTier }
     return $script:fullTier
 }
 
 function Get-ManifestTierProblem($Step, $Manifest) {
-    if (-not $Step.ContainsKey('Tier') -and $Step.Delivery) { return @() }
+    $Step = Complete-GateManifestStep -Step $Step
+    $Manifest = Complete-GateManifest -Manifest $Manifest
+    if ($null -eq $Step.Tier -and $Step.Delivery) { return @() }
     $name = [string]$Step.Name
-    if ($Step.ContainsKey('Tier') -and $Step.Tier -cnotin $script:gateManifestTiers) { return @($script:manifestUnknownTier -f $name, $Step.Tier, ($script:gateManifestTiers -join $script:manifestListJoin)) }
+    if ($null -ne $Step.Tier -and $Step.Tier -cnotin $script:gateManifestTiers) { return @($script:manifestUnknownTier -f $name, $Step.Tier, ($script:gateManifestTiers -join $script:manifestListJoin)) }
     if ($Step.Delivery) { return @($script:manifestDeliveryTier -f $name) }
     if ((Get-ManifestStepTier -Step $Step) -cne $script:fastTier) { return @() }
     if ($Step.Sonar) { return @($script:manifestFastSonar -f $name) }
@@ -251,10 +311,10 @@ function Get-ManifestTierProblem($Step, $Manifest) {
 
 function Get-ManifestProbeProblem($Probe) {
     if (-not $Probe) { return @() }
+    $Probe = Complete-GateTable -Table $Probe -Keys $script:gateManifestProbeKeys
     $problems = [Collections.Generic.List[string]]::new()
-    if ($Probe -is [hashtable]) {
-        foreach ($key in @($Probe.Keys | Where-Object { $_ -cnotin $script:gateManifestProbeKeys })) { $problems.Add(($script:manifestUnreadProbeKey -f $key)) }
-    }
+    if ($Probe -isnot [Collections.IDictionary]) { $Probe = Complete-GateTable -Table @{} -Keys $script:gateManifestProbeKeys }
+    foreach ($key in @($Probe.Keys | Where-Object { $_ -cnotin $script:gateManifestProbeKeys })) { $problems.Add(($script:manifestUnreadProbeKey -f $key)) }
     if ($Probe.Kind -cnotin $script:gateManifestProbeKinds) { $problems.Add(($script:manifestUnknownProbeKind -f $Probe.Kind, ($script:gateManifestProbeKinds -join $script:manifestListJoin))) }
     $roots = $Probe.Roots
     if (-not $roots) { return @($problems) }
@@ -267,16 +327,18 @@ function Get-ManifestProbeProblem($Probe) {
 
 function Get-GateManifestProblem($Manifest) {
     if ($null -eq $Manifest) { return @($script:manifestAbsent -f $script:gateManifestFile) }
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $problems = [Collections.Generic.List[string]]::new()
     if ($Manifest.Schema -notin $script:gateManifestSchemas) { $problems.Add(($script:manifestUnknownSchema -f $Manifest.Schema, ($script:gateManifestSchemas -join $script:manifestListJoin))) }
     if ([string]::IsNullOrWhiteSpace($Manifest.Repo)) { $problems.Add($script:manifestNoRepo) }
     foreach ($key in @($Manifest.Keys | Where-Object { $_ -cnotin $script:gateManifestKeys })) { $problems.Add(($script:manifestUnreadKey -f $key)) }
+    if ($Manifest.Environment -isnot [Collections.IDictionary]) { $problems.Add($script:manifestEnvironmentNoTable) }
     foreach ($problem in @(Get-ManifestProbeProblem -Probe $Manifest.Probe)) { $problems.Add($problem) }
     $steps = @($Manifest.Steps | Where-Object { $_ })
     if (-not $steps.Count) { $problems.Add($script:manifestNoSteps) }
     $names = @($steps | ForEach-Object { [string]$_.Name })
     foreach ($group in @($names | Group-Object | Where-Object { $_.Count -gt 1 })) { $problems.Add(($script:manifestDuplicateStep -f $group.Name)) }
-    $reports = @($steps | Where-Object { $_.Pester -and $_.Pester.Report } | ForEach-Object { [string]$_.Pester.Report })
+    $reports = @($steps | Where-Object { $null -ne $_.Pester -and $_.Pester.Report } | ForEach-Object { [string]$_.Pester.Report })
     foreach ($group in @($reports | Group-Object | Where-Object { $_.Count -gt 1 })) { $problems.Add(($script:manifestDuplicateReport -f $group.Name)) }
     foreach ($step in $steps) {
         foreach ($problem in @(Get-ManifestStepProblem -Step $step -Names $names -Manifest $Manifest)) { $problems.Add($problem) }
@@ -289,7 +351,7 @@ function Get-WorkflowRunStepName([string]$Text) {
     $item = $null
     foreach ($line in @($Text -split "`r?`n")) {
         if ($line -match '^(?<indent>\s*)-\s+(?<key>[\w-]+):\s*(?<value>.*)$') {
-            $item = @{ Indent = $Matches.indent.Length; Name = $null; Counted = $false }
+            $item = @{ Indent = $Matches.indent.Length; Name = $null; Run = $false; Counted = $false }
             $key, $value = $Matches.key, $Matches.value
         }
         elseif ($item -and $line -match '^(?<indent>\s+)(?<key>[\w-]+):\s*(?<value>.*)$' -and $Matches.indent.Length -eq $item.Indent + 2) {
@@ -304,6 +366,7 @@ function Get-WorkflowRunStepName([string]$Text) {
 }
 
 function Get-ManifestWorkflowGap($Manifest, [string]$RepoPath) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     if ([string]::IsNullOrWhiteSpace($Manifest.Workflow)) { return @() }
     $path = Join-Path $RepoPath $Manifest.Workflow
     if (-not (Test-GateFile -Path $path)) { return @($script:workflowMissing -f $Manifest.Workflow) }
@@ -323,17 +386,20 @@ function Resolve-ManifestPath([string]$Path, [hashtable]$Tokens) {
 }
 
 function Get-ManifestStepInput($Step) {
+    $Step = Complete-GateManifestStep -Step $Step
     $patterns = @($Step.Inputs)
     if ($patterns -contains $script:wholeRepoInput) { return $patterns }
     return @($patterns) + $script:gateManifestFile
 }
 
 function Get-ManifestSonarBranch($Manifest) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     if (-not [string]::IsNullOrWhiteSpace($Manifest.Sonar.Branch)) { return [string]$Manifest.Sonar.Branch }
     Get-SonarBranchName
 }
 
 function Get-ManifestTokenTable($Manifest, [string]$RepoPath) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $output = Get-GateOutputDirectory $Manifest.Repo
     $tokens = @{
         $script:repoToken = $RepoPath; $script:outputToken = $output; $script:inspectCacheToken = (New-InspectCodeCache $output); $script:sonarBranchToken = (Get-ManifestSonarBranch -Manifest $Manifest)
@@ -344,16 +410,19 @@ function Get-ManifestTokenTable($Manifest, [string]$RepoPath) {
 }
 
 function Get-ManifestSetting($Manifest, [string]$RepoPath) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     if ([string]::IsNullOrWhiteSpace($Manifest.Settings)) { return @() }
     return @((Read-GateFileText -Path (Join-Path $RepoPath $Manifest.Settings) | ConvertFrom-Json).PSObject.Properties)
 }
 
 function Get-ManifestWorkingFolder($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     if ($Step.WorkingDirectory) { return Resolve-ManifestPath -Path $Step.WorkingDirectory -Tokens $Tokens }
     return $Tokens.repo
 }
 
 function Invoke-ManifestNodeInstall($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     Use-GateModule $script:gateNodeModule
     $name = [string]$Step.Name
     $packageRoot = Get-ManifestWorkingFolder -Step $Step -Tokens $Tokens
@@ -366,7 +435,8 @@ function Invoke-ManifestNodeInstall($Step, [hashtable]$Tokens) {
 }
 
 function Test-ManifestKindStep($Step) {
-    [bool]($Step.Tool -or $Step.ContainsKey('NodeInstall') -or $Step.PlaywrightInstall -or $Step.PublishCommand -or $Step.Mutation -or $Step.JsonSchema -or $Step.ScriptAnalyzer -or $Step.Pester)
+    $Step = Complete-GateManifestStep -Step $Step
+    [bool]($Step.Tool -or $null -ne $Step.NodeInstall -or $Step.PlaywrightInstall -or $Step.PublishCommand -or $Step.Mutation -or $Step.JsonSchema -or $Step.ScriptAnalyzer -or $Step.Pester)
 }
 
 function Get-ManifestScriptAnalyzerCommand([hashtable]$Tokens, [string]$LibraryRoot = $PSScriptRoot) {
@@ -376,12 +446,13 @@ function Get-ManifestScriptAnalyzerCommand([hashtable]$Tokens, [string]$LibraryR
 }
 
 function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     $name = [string]$Step.Name
     if ($Step.Tool) {
         if (Find-GateCommandPath -Name $Step.Tool) { Write-Row $name $script:gatePassVerdict $script:toolPresentDetail } else { Stop-GateRun $name $script:toolMissingDetail }
         return
     }
-    if ($Step.ContainsKey('NodeInstall')) { Invoke-ManifestNodeInstall -Step $Step -Tokens $Tokens; return }
+    if ($null -ne $Step.NodeInstall) { Invoke-ManifestNodeInstall -Step $Step -Tokens $Tokens; return }
     $folder = Get-ManifestWorkingFolder -Step $Step -Tokens $Tokens
     if ($Step.PlaywrightInstall) {
         $manifestDryRun, $manifestInstall = @($Step.PlaywrightInstall.DryRun), @($Step.PlaywrightInstall.Install)
@@ -412,15 +483,17 @@ function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
 }
 
 function Get-ManifestPesterCommand($Pester, [hashtable]$Tokens, [string]$Only, [string]$OnlyFile, [int]$Throttle) {
+    $Pester = Complete-GateTable -Table $Pester -Keys $script:gateManifestPesterKeys
     $command = @($script:childPowerShell) + $script:childPowerShellFileArguments + @((Join-Path $PSScriptRoot $script:pesterStepRunner), $script:repoPathOption, $Tokens.repo, $script:pathsOption, (@($Pester.Paths) -join $script:optionValueJoin))
     if ($Only) { return $command + @($script:onlyOption, $Only, $script:onlyFileOption, $OnlyFile) }
     $command += @($script:throttleOption, "$Throttle")
-    if ($Pester.ContainsKey('Parallel') -and -not $Pester.Parallel) { $command += $script:sequentialOption }
+    if ($null -ne $Pester.Parallel -and -not $Pester.Parallel) { $command += $script:sequentialOption }
     if ($Pester.Coverage) { $command += @($script:coverageOption, (@($Pester.Coverage) -join $script:optionValueJoin), $script:reportOption, (Resolve-ManifestPath -Path $Pester.Report -Tokens $Tokens)) }
     return $command
 }
 
 function Get-ManifestMutationCommand($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     $config = Resolve-ManifestPath -Path $Step.Mutation.Config -Tokens $Tokens
     $strykerConfig = (Read-GateFileText -Path $config | ConvertFrom-Json).$($script:strykerConfigKey)
     $command = @($script:strykerCommand) + @($script:strykerConfigOption, $config, $script:strykerOutputOption, (Resolve-ManifestPath -Path $Step.Mutation.Output -Tokens $Tokens))
@@ -429,6 +502,7 @@ function Get-ManifestMutationCommand($Step, [hashtable]$Tokens) {
 }
 
 function Invoke-ManifestMutation($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     $name = [string]$Step.Name
     if ($Step.Mutation.Dashboard -and [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:strykerKeyVariable))) { Stop-GateRun $name ($script:strykerKeyMissing -f $script:strykerKeyVariable); return }
     if ($Step.Mutation.Dashboard -and [string]::IsNullOrWhiteSpace($script:gateManifestStrykerUploader)) { Stop-GateRun $name $script:strykerNoUploader; return }
@@ -443,6 +517,7 @@ function Invoke-ManifestMutation($Step, [hashtable]$Tokens) {
 }
 
 function Complete-ManifestStep($Step, [hashtable]$Tokens) {
+    $Step = Complete-GateManifestStep -Step $Step
     $name = [string]$Step.Name
     if ($Step.Check.Trx) {
         $floor = if ($null -ne $Step.Check.Floor) { [int]$Step.Check.Floor } else { $script:defaultTestFloor }
@@ -459,13 +534,17 @@ function Invoke-ManifestCommand([string[]]$Command, [string]$Folder, [hashtable]
 }
 
 function Get-ManifestStepEnvironment($Step) {
+    $Step = Complete-GateManifestStep -Step $Step
     $environment = @{}
-    foreach ($name in @($Step.Environment.Keys | Where-Object { $_ })) { $environment[$name] = [string]$Step.Environment[$name] }
+    if ($null -ne $Step.Environment) {
+        foreach ($name in @($Step.Environment.Keys | Where-Object { $_ })) { $environment[$name] = [string]$Step.Environment[$name] }
+    }
     if ($Step.Sonar -cin $script:sonarBeginRole, $script:sonarBuildRole, $script:sonarScanRole, $script:sonarEndRole) { $environment[$script:javaHomeVariable] = Get-SonarScannerJavaHome ([string]$Step.Name) }
     return $environment
 }
 
 function Invoke-ManifestStepBody($Step, [hashtable]$Tokens, [hashtable]$State) {
+    $Step = Complete-GateManifestStep -Step $Step
     Use-GateModule 'GateManifest.ps1'
     $name = [string]$Step.Name
     if (Test-ManifestKindStep -Step $Step) {
@@ -486,6 +565,7 @@ function Invoke-ManifestStepBody($Step, [hashtable]$Tokens, [hashtable]$State) {
 }
 
 function Register-ManifestStep($Manifest) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $steps = @($Manifest.Steps | Where-Object { -not $_.Delivery })
     Register-GateStep @($steps | ForEach-Object { [string]$_.Name })
     foreach ($step in $steps) { Register-StepInput ([string]$step.Name) @(Get-ManifestStepInput -Step $step) }
@@ -494,12 +574,13 @@ function Register-ManifestStep($Manifest) {
 }
 
 function Invoke-ManifestGate($Manifest, [string]$RepoPath) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     Register-ManifestStep -Manifest $Manifest
     return Invoke-Gate {
         Initialize-GateState $Manifest.Repo $RepoPath
         Invoke-GateLibraryStep
         $tierTokens = Get-ManifestTokenTable -Manifest $Manifest -RepoPath $RepoPath
-        $tierState = @{}
+        $tierState = @{ SonarStartedAt = $null }
         $checks = @($Manifest.Steps | Where-Object { -not $_.Delivery })
         $fast = @($checks | Where-Object { (Get-ManifestStepTier -Step $_) -ceq $script:fastTier })
         Invoke-ManifestTier -Steps $fast -Tokens $tierTokens -State $tierState -Fast
@@ -521,7 +602,7 @@ function Invoke-ManifestTier([object[]]$Steps, [hashtable]$Tokens, [hashtable]$S
 }
 
 function Get-ManifestProbeRoot($Probe, [string]$File) {
-    $roots = if ($Probe.Roots -is [hashtable]) { $Probe.Roots } else { @{} }
+    $roots = $Probe.Roots
     $root = @($roots.Keys | Where-Object { $_ -and $File.StartsWith([string]$_, [StringComparison]::Ordinal) }) | Select-Object -First 1
     return [pscustomobject]@{ Root = [string]$root; Runner = $(if ($root) { [string]$roots[$root] }) }
 }
@@ -547,6 +628,7 @@ function Get-ManifestProbeRunnerFile($Probe, [string]$File, [string]$Root, [stri
 }
 
 function Get-ManifestProbeTarget($Manifest, [string]$RepoPath, [string]$Only) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $file, $test = $Only -split $script:probeTestSeparator, 2
     $file = "$file".Trim().Replace('\', '/')
     $test = "$test".Trim()
@@ -612,6 +694,7 @@ function Get-ManifestProbeReportName([string]$Runner) {
 }
 
 function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string]$Only) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $report = Join-Path (Get-GateOutputDirectory $Manifest.Repo) (Get-ManifestProbeReportName -Runner $Target.Runner)
     if (Test-GatePath -Path $report) { Remove-GateFile -Path $report }
     Publish-GateLine -Text ($script:probeRunningLine -f $Target.Test, $Target.File)
@@ -620,7 +703,7 @@ function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string
     $reportName = @{ $script:playwrightReportVariable = $report }
     $variables = @{} + $reportName
     $keyed = Get-ManifestProbeKeyed -Table $Manifest.Probe.Environment -Key $Target.Key
-    foreach ($name in @($keyed.Keys | Where-Object { $_ })) { $variables[$name] = [string]$keyed[$name] }
+    if ($null -ne $keyed) { foreach ($name in @($keyed.Keys | Where-Object { $_ })) { $variables[$name] = [string]$keyed[$name] } }
     [string[]]$before = @(Get-ManifestProbeKeyed -Table $Manifest.Probe.Before -Key $Target.Key | Where-Object { $_ })
     if ($before.Count) {
         Invoke-ManifestCommand -Folder $folder -Environment $reportName -Command $before | Publish-ManifestOutput
@@ -633,13 +716,15 @@ function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string
 }
 
 function Get-ManifestProbeLintFailure($Manifest, [string]$RepoPath, $Target) {
-    $analyzer = [string]@(Get-GateDependency | Where-Object name -EQ $script:analyzerModule)[0].version
+    $Manifest = Complete-GateManifest -Manifest $Manifest
+    $analyzer = [string](Get-GateDependency | Where-Object name -EQ $script:analyzerModule | Select-Object -First 1 | ForEach-Object version)
     $settings = Join-Path $RepoPath $script:gateManifestAnalyzerSettings
     $typeChecked = if (Test-ManifestTypeChecked -Manifest $Manifest) { $RepoPath }
     return Get-ProbeLintFailure -file (Join-Path $RepoPath $Target.File) -analyzerVersion $analyzer -analyzerSettings $(if (Test-GateFile -Path $settings) { $settings }) -typeCheckFolder $typeChecked
 }
 
 function Test-ManifestTypeChecked($Manifest) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     foreach ($step in @($Manifest.Steps | Where-Object { $_ })) {
         $run = [string[]]@($step.Run)
         $option = [array]::IndexOf($run, $script:pythonModuleOption)
@@ -664,8 +749,7 @@ function Publish-ManifestOutput {
     process { Publish-GateLine -Text "$Line" }
 }
 
-function Get-ManifestProbeKeyed($Table, [string]$Key) {
-    if ($Table -isnot [hashtable] -or -not $Table.ContainsKey($Key)) { return $null }
+function Get-ManifestProbeKeyed([Collections.IDictionary]$Table, [string]$Key) {
     return $Table[$Key]
 }
 
@@ -688,6 +772,7 @@ function Get-ManifestCatalogProbeScript([string]$Only, [string]$LibraryRoot = $P
 }
 
 function Invoke-ManifestCatalogProbe($Manifest, [string]$RepoPath, [string]$Script, [string]$Only) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $rule = ($Only -split $script:probeTestSeparator, 2)[1].Trim()
     $output = Get-GateOutputDirectory $Manifest.Repo
     Publish-GateLine -Text ($script:probeRunningRuleLine -f $rule, [IO.Path]::GetFileName($Script), $Manifest.Repo)
@@ -699,13 +784,15 @@ function Invoke-ManifestCatalogProbe($Manifest, [string]$RepoPath, [string]$Scri
 }
 
 function Invoke-ManifestProbe($Manifest, [string]$RepoPath, [string]$Only) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
     $behind = Assert-OriginCatchUp $RepoPath
     if ($behind) { Publish-GateLine -Text ($script:probeBehindLine -f $behind); return $script:commandFailed }
     $catalog = Get-ManifestCatalogProbeScript -Only $Only
     if ($catalog) { return Invoke-ManifestCatalogProbe -Manifest $Manifest -RepoPath $RepoPath -Script $catalog -Only $Only }
     $target = if ($Manifest.Probe) { Get-ManifestProbeTarget -Manifest $Manifest -RepoPath $RepoPath -Only $Only }
     if (-not $target) {
-        Publish-GateLine -Text ($script:probeNoTargetLine -f ((@($Manifest.Probe.Projects) + @($Manifest.Probe.Roots.Keys) | Where-Object { $_ }) -join $script:probeRootJoin))
+        $named = if ($Manifest.Probe) { @($Manifest.Probe.Projects) + @($Manifest.Probe.Roots.Keys) } else { @() }
+        Publish-GateLine -Text ($script:probeNoTargetLine -f ((@($named) | Where-Object { $_ }) -join $script:probeRootJoin))
         return $script:commandFailed
     }
     $lintFailure = Get-ManifestProbeLintFailure -Manifest $Manifest -RepoPath $RepoPath -Target $target

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:shellHeredoc = [regex]'(?<![<\w$(])<<(?<strip>-)?\s*([''"]?)(?<tag>[A-Za-z_]\w*)\1'
 $script:shellAssignment = [regex]'^(?<name>[A-Za-z_]\w*)\+?=(?<value>.*)$'
 $script:shellSeparatorVariables = @('IFS')

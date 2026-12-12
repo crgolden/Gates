@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gatePassVerdict = 'PASS'
 $script:gateFailVerdict = 'FAIL'
 $script:gateMomentFormat = 'o'

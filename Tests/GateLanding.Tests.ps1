@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -8,6 +9,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateManifest.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateLanding.ps1')
@@ -36,6 +38,9 @@ BeforeAll {
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
     Mock Remove-GatePath { throw [InvalidOperationException]::new() }
+    Mock Get-GateFileHash { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
+    Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
     Mock Find-GateCommandPath { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }

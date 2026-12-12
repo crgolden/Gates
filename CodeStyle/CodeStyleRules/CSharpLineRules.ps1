@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path $PSScriptRoot 'TypeScriptLineRules.ps1')
 

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\OnePlaceRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
@@ -15,7 +16,7 @@ BeforeAll {
         Owners    = @($script:pythonOwner, $script:powerShellOwner)
         Spellings = @([regex]::Escape($script:firstSpelling), [regex]::Escape($script:secondSpelling))
     }
-    function Get-SpellingFound([string[]]$Lines) { @(Get-OnePlaceSpellingLine -Lines $Lines -Value $script:value).Raw }
+    function Get-SpellingFound([string[]]$Lines) { @(Get-OnePlaceSpellingLine -Lines $Lines -Value $script:value | ForEach-Object Raw) }
     function Test-ValueFile([string]$Name) { Test-OnePlaceFile -File ([IO.FileInfo]::new((Join-Path (Get-LowercaseToken) $Name))) -Value $script:value }
 }
 

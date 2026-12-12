@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $XmlDocExcludedDirectories = @('bin', 'obj', '.git', '.vs')
 $script:xmlDocLineMarker = '///'
 $script:xmlDocLinePattern = '^' + [regex]::Escape($script:xmlDocLineMarker)

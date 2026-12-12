@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:hostOutputRule = 30
 $script:hostOutCommands = @('Out-Host', 'oh')
 $script:consoleTypes = @('Console', 'System.Console')

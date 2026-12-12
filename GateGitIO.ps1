@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gitRepoFileArguments = @('ls-files', '-co', '--exclude-standard')
 $script:gitIndexVariable = 'GIT_INDEX_FILE'
 $script:gitFolder = '.git'

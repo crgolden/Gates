@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
@@ -92,6 +93,13 @@ Describe 'Get-ScriptAnalyzerReport' {
         Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
         $script:files[$script:cache] = "{$(Get-LowercaseToken)"
         (Get-Report).Lines | Should -Be @(Get-CleanSummary)
+    }
+    It 'must-rerun: a cached entry of the current content that holds no findings is analyzed again' {
+        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        $runKey = $script:analyzerRunKey -f $script:version, $PSVersionTable.PSVersion, $script:files[$script:settings]
+        $script:files[$script:cache] = ConvertTo-FixtureJson @{ runKey = $runKey; files = @{ $script:name = @{ digest = $script:files[$script:file] } } }
+        $null = Get-Report
+        $script:analyzerRuns | Should -Be "$($script:file) $($script:settings)"
     }
     It 'control: a file of another extension is never analyzed' {
         Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }

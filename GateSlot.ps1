@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateStateVariable = 'GATE_STATE_ROOT'
 $script:gateStateFolder = 'gate-state'
 $script:errorSharingViolation = 32
@@ -20,7 +21,11 @@ $script:mutationSlotName = 'mutation-slot'
 $script:slotRecordSuffix = '.json'
 $script:slotLockSuffix = '.lock'
 $script:gateQueueFile = 'gate-queue.json'
+$script:gateSlotHolderKeys = @('owner', 'token', 'pid', 'processStartedAt', 'acquiredAt')
+$script:gateQueueEntryKeys = @('sessionId', 'repo', 'joinedAt', 'pid', 'processStartedAt', 'headSince')
 $script:gateHandoverFile = 'gate-handover.json'
+$script:gateHandoverKeys = @('from', 'to', 'since', 'delivered')
+$script:gateSlot = $null
 $script:probeLockPrefix = 'probe-'
 $script:gateUnnamedOwnerFormat = 'gate ({0}, owner {1})'
 $script:mutationOwnerFormat = 'mutation step of {0}'
@@ -122,10 +127,21 @@ function Write-GateSlotRecord([string]$json, [string]$Name = $script:gateSlotNam
     Write-GateFileInPlace -Path (Join-Path (Get-GateSlotDirectory) ($Name + $script:slotRecordSuffix)) -Bytes $bytes
 }
 
+function ConvertTo-GateRecordShape([Collections.IDictionary]$Record, [string[]]$Keys) {
+    if ($null -eq $Record) { return $null }
+    $shaped = [ordered]@{}
+    foreach ($key in $Keys) { $shaped[$key] = $Record[$key] }
+    return [pscustomobject]$shaped
+}
+
+function Read-GateSlotJson([string]$Path) {
+    return Read-GateFileText -Path $Path | ConvertFrom-Json -AsHashtable -DateKind String
+}
+
 function Get-GateSlotHolder([string]$Name = $script:gateSlotName) {
     $sidecar = Join-Path (Get-GateSlotDirectory) ($Name + $script:slotRecordSuffix)
     if (-not (Test-GatePath -Path $sidecar)) { return $null }
-    try { $holder = Read-GateFileText -Path $sidecar | ConvertFrom-Json -DateKind String }
+    try { $holder = ConvertTo-GateRecordShape -Record (Read-GateSlotJson -Path $sidecar) -Keys $script:gateSlotHolderKeys }
     catch { return $null }
     if ($null -eq $holder -or -not (Test-GateProcessLive -ProcessId $holder.pid -StartedAt ([string]$holder.processStartedAt))) { return $null }
     return $holder
@@ -245,8 +261,8 @@ function Copy-GateQueueEntry($Entry, [string]$HeadSince) {
 function Get-GateQueue([scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry }) {
     $path = Get-GateQueuePath
     if (-not (Test-GateFile -Path $path)) { return @() }
-    try { $entries = @(Read-GateFileText -Path $path | ConvertFrom-Json -DateKind String) } catch { return @() }
-    return @($entries | Where-Object { $_ -and $_.sessionId -and (& $IsLive $_) })
+    try { $entries = @(Read-GateSlotJson -Path $path) } catch { return @() }
+    return @($entries | Where-Object { $_ -is [Collections.IDictionary] } | ForEach-Object { ConvertTo-GateRecordShape -Record $_ -Keys $script:gateQueueEntryKeys } | Where-Object { $_.sessionId -and (& $IsLive $_) })
 }
 
 function Set-GateQueue {
@@ -289,13 +305,13 @@ function Get-GateQueueJoinRefusal($Holder, [object[]]$Queue, [string]$SessionId)
 }
 
 function Get-GateQueueHeadExpiry([string]$Path = (Get-GateSettingsPath)) {
-    return [TimeSpan]::FromSeconds([int](Read-GateFileText -Path $Path | ConvertFrom-Json).queueHeadExpirySeconds)
+    return [TimeSpan]::FromSeconds([int](Get-GateSetting -Path $Path)[$script:settingQueueHeadExpiryKey])
 }
 
 function Get-GateHandover {
     $path = Get-GateHandoverPath
     if (-not (Test-GateFile -Path $path)) { return $null }
-    try { return Read-GateFileText -Path $path | ConvertFrom-Json }
+    try { return ConvertTo-GateRecordShape -Record (Read-GateSlotJson -Path $path) -Keys $script:gateHandoverKeys }
     catch { return $null }
 }
 

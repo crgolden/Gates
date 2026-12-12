@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateModulePrefix = 'Gate'
 $script:gateModuleSuffix = '.ps1'
 $script:gateModulePattern = '^' + [regex]::Escape($script:gateModulePrefix) + '[A-Z]\w*' + [regex]::Escape($script:gateModuleSuffix) + '$'

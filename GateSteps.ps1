@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateDeclaredSteps = @()
 $script:gateStepInputs = @{}
 $script:gateVolatileSteps = @()
@@ -50,7 +51,7 @@ function Test-StepInputMatch([string]$file, [string[]]$patterns) {
 }
 
 function Get-LongestStepPrefix([string]$name, [string[]]$candidates) {
-    @($candidates | Where-Object { $name.StartsWith($_, [StringComparison]::Ordinal) } | Sort-Object Length -Descending)[0]
+    $candidates | Where-Object { $name.StartsWith($_, [StringComparison]::Ordinal) } | Sort-Object Length -Descending | Select-Object -First 1
 }
 
 function Get-StepInputPattern([string]$name) {

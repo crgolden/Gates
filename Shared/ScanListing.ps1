@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:scanItemListings = @{}
 
 function Get-ScanRepoRoot([string]$ScanRoot) {

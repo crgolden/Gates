@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:scriptRootVariable = '$PSScriptRoot'
 $script:joinPathCommand = 'Join-Path'
 $script:RE_SCRIPT_ROOT_PATH = [regex]::new([regex]::Escape($script:scriptRootVariable) + '[\\/](?<path>[^"''\s)]+)|' + [regex]::Escape($script:joinPathCommand) + '\s+' + [regex]::Escape($script:scriptRootVariable) + '\s+''(?<path>[^'']+)''')

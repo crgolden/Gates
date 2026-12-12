@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:pesterParallelRule = 25
 $script:pesterManifestFile = 'gate.steps.psd1'
 $script:pesterStepKey = 'Pester'

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
 $script:retiredWordExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.md', '.txt', '.mmd', '.json')
@@ -6,16 +7,20 @@ $script:retiredWordSettingsFile = 'code-style.psd1'
 $script:retiredWordRefusal = "Every Retired entry of $script:retiredWordSettingsFile names its Name, its Spellings and the word to Use."
 $script:retiredWordCategory = '{0}-retired'
 $script:retiredWordDisposition = 'use-{0}'
+$script:retiredWordKey = 'Retired'
+$script:retiredWordNameKey = 'Name'
+$script:retiredWordSpellingsKey = 'Spellings'
+$script:retiredWordUseKey = 'Use'
 
-function ConvertTo-RetiredWord($Settings) {
-    foreach ($word in @($Settings.Retired | Where-Object { $null -ne $_ })) {
-        if (-not $word.Name -or -not $word.Spellings -or -not $word.Use) {
+function ConvertTo-RetiredWord([Collections.IDictionary]$Settings) {
+    foreach ($word in @($Settings[$script:retiredWordKey] | Where-Object { $null -ne $_ })) {
+        if ($word -isnot [Collections.IDictionary] -or -not $word[$script:retiredWordNameKey] -or -not $word[$script:retiredWordSpellingsKey] -or -not $word[$script:retiredWordUseKey]) {
             throw $script:retiredWordRefusal
         }
         [pscustomobject]@{
-            Name      = [string]$word.Name
-            Spellings = [string[]]@($word.Spellings)
-            Use       = [string]$word.Use
+            Name      = [string]$word[$script:retiredWordNameKey]
+            Spellings = [string[]]@($word[$script:retiredWordSpellingsKey])
+            Use       = [string]$word[$script:retiredWordUseKey]
         }
     }
 }

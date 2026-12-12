@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateScratchFolder = 's'
 $script:fixtureTeardownLeft = 'fixture teardown left {0} path(s) under {1}: {2}'
 

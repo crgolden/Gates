@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$Repo)
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'LoadContract.ps1')
 $problems = [Collections.Generic.List[string]]::new()

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateJsonSchemaModule = Split-Path -Leaf $PSCommandPath
 $script:jsonSchemaKey = '$schema'
 $script:jsonSchemaUrl = '^[A-Za-z][A-Za-z0-9+.-]*://'

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'CSharpLineRules.ps1')
 . (Join-Path $PSScriptRoot 'UnitIsolationRules.ps1')
 

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:everyLanguagePhrase = 'every language'
 $script:testFilesPhrase = 'in test files'
 $script:bindingLanguageWords = [ordered]@{

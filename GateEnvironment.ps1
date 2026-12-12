@@ -1,6 +1,12 @@
+Set-StrictMode -Version Latest
 $script:gateEnvironmentVariable = 'GATE_ENVIRONMENT_DIRECTORY'
 $script:machineEnvironmentSuffix = '.environment.json'
 $script:everyRepoScope = '*'
+$script:environmentReposKey = 'repos'
+$script:environmentVaultKey = 'keyVault'
+$script:environmentFileKey = 'File'
+$script:environmentKeyKey = 'Key'
+$script:environmentKeyVaultKey = 'KeyVault'
 $script:azCommand = 'az'
 $script:keyVaultShowArguments = @('keyvault', 'secret', 'show')
 $script:vaultNameOption = '--vault-name'
@@ -27,12 +33,18 @@ function Get-GateMachineEnvironmentPath([string]$Directory = (Get-GateEnvironmen
     return $null
 }
 
-function Get-GateEnvironmentEntry($Document, [string]$Repo) {
+function Read-GateEnvironmentDocument([string]$Path) {
+    return Read-GateFileText -Path $Path | ConvertFrom-Json -AsHashtable
+}
+
+function Get-GateEnvironmentEntry([Collections.IDictionary]$Document, [string]$Repo) {
     $entries = [ordered]@{}
+    $repos = $Document[$script:environmentReposKey]
+    if ($null -eq $repos) { return $entries }
     foreach ($scope in @($script:everyRepoScope, $Repo)) {
-        $section = $Document.repos.PSObject.Properties[$scope]
-        if (-not $section) { continue }
-        foreach ($entry in @($section.Value.PSObject.Properties)) { $entries[$entry.Name] = $entry.Value }
+        $section = $repos[$scope]
+        if ($null -eq $section) { continue }
+        foreach ($name in $section.Keys) { $entries[$name] = $section[$name] }
     }
     return $entries
 }
@@ -61,19 +73,19 @@ function Read-GateKeyVaultSecret([string]$Vault, [string]$Name) {
 
 function Read-GateFileValue([string]$Path, [string]$Key) {
     if (-not (Test-GateFile -Path $Path)) { throw ($script:environmentFileAbsent -f $Path) }
-    $value = [string](Read-GateFileText -Path $Path | ConvertFrom-Json).$Key
+    $value = [string](Read-GateEnvironmentDocument -Path $Path)[$Key]
     if ([string]::IsNullOrWhiteSpace($value)) { throw ($script:environmentKeyAbsent -f $Key, $Path) }
     return $value
 }
 
 function Resolve-GateEnvironmentValue($Value, [string]$Vault, [scriptblock]$ReadSecret, [string]$BaseDirectory) {
     if ($Value -is [string]) { return Resolve-GatePlaceholder $Value }
-    $file = [string]$Value.File
+    $file = [string]$Value[$script:environmentFileKey]
     if (-not [string]::IsNullOrWhiteSpace($file)) {
         $path = if ([IO.Path]::IsPathRooted($file)) { $file } else { [IO.Path]::GetFullPath((Join-Path $BaseDirectory $file)) }
-        return Read-GateFileValue -Path $path -Key ([string]$Value.Key)
+        return Read-GateFileValue -Path $path -Key ([string]$Value[$script:environmentKeyKey])
     }
-    $secret = [string]$Value.KeyVault
+    $secret = [string]$Value[$script:environmentKeyVaultKey]
     if ([string]::IsNullOrWhiteSpace($secret)) { throw $script:environmentEntryShape }
     if ([string]::IsNullOrWhiteSpace($Vault)) { throw ($script:keyVaultUndeclared -f $secret) }
     return [string](& $ReadSecret $Vault $secret)
@@ -85,11 +97,11 @@ function Set-GateMachineEnvironment {
     if (-not [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))) { return }
     if (-not $PSBoundParameters.ContainsKey('Path')) { $Path = Get-GateMachineEnvironmentPath }
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
-    $document = Read-GateFileText -Path $Path | ConvertFrom-Json
+    $document = Read-GateEnvironmentDocument -Path $Path
     $entries = Get-GateEnvironmentEntry -Document $document -Repo $Repo
     foreach ($name in $entries.Keys) {
         if (-not $PSCmdlet.ShouldProcess("env:$name", 'Set gate environment variable')) { continue }
-        Set-GateVariable -Name $name -Value (Resolve-GateEnvironmentValue -Value $entries[$name] -Vault ([string]$document.keyVault) -ReadSecret $ReadSecret -BaseDirectory (Split-Path -Parent $Path))
+        Set-GateVariable -Name $name -Value (Resolve-GateEnvironmentValue -Value $entries[$name] -Vault ([string]$document[$script:environmentVaultKey]) -ReadSecret $ReadSecret -BaseDirectory (Split-Path -Parent $Path))
     }
     Publish-GateLine -Text ($script:machineEnvironmentLine -f $entries.Count, $Repo, $Path)
 }

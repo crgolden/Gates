@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:csharpSeparatorCallees = @('Replace', 'Join', 'Split', 'Trim', 'TrimStart', 'TrimEnd', 'AppendJoin')
 $script:csharpEmptyKeyCallees = @('AddModelError')
 $script:csharpComparisons = @('==', '!=')

@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$Repo)
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $problems = [Collections.Generic.List[string]]::new()
 

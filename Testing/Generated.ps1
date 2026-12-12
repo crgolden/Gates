@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:generatedTokenLength = 8
 $script:smallestGeneratedNumber = 2
 $script:largestGeneratedNumber = 100000

@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -8,9 +9,10 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSettings.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     $script:library = Split-Path -Parent $PSScriptRoot
-    $script:modules = @((Get-Command Exit-GateFailure, Publish-GateLine, Get-GateSettingsPath, Read-GateFileText, Invoke-GateCommand, Use-GateVariable, Enter-GateSlotForGate).ScriptBlock.File) -join [IO.Path]::PathSeparator
+    $script:modules = @((Get-Command Exit-GateFailure, Publish-GateLine, Get-GateSettingsPath, Read-GateFileText, Invoke-GateCommand, Use-GateVariable, Get-GateSetting, Enter-GateSlotForGate).ScriptBlock.File) -join [IO.Path]::PathSeparator
     $script:child = Join-Path $TestDrive ((Get-LowercaseToken) + [IO.Path]::GetExtension($PSCommandPath))
     Set-Content -LiteralPath $script:child -Encoding utf8 -Value @'
 param([string]$Modules, [string]$Repo)

@@ -1,10 +1,10 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 
 $script:constantAliasRule = 31
 $script:constantAliasCategory = 'constant-aliases-a-name'
 $script:constantAliasDisposition = 'use-the-owner'
 $script:constantAliasExtensions = $script:powerShellExtensions + @($script:pythonModuleExtension, $script:csharpSourceExtension, $script:shellExtension, $script:astroExtension) + $script:scriptExtensions
-$script:powerShellLiteralNames = @('null', 'true', 'false')
 $script:pythonLiteralNames = @('None', 'True', 'False')
 $script:typeScriptLiteralNames = @('undefined', 'NaN', 'Infinity')
 $script:csharpLiteralNames = @('null', 'true', 'false', 'default')
@@ -40,7 +40,7 @@ function Test-PowerShellScriptVariable($Node) {
 
 function Test-PowerShellNamedValue($Node) {
     if ($Node -is [Management.Automation.Language.VariableExpressionAst]) {
-        return (Test-PowerShellScriptVariable $Node) -and $script:powerShellLiteralNames -notcontains $Node.VariablePath.UnqualifiedPath
+        return Test-PowerShellScriptVariable $Node
     }
     if ($Node -is [Management.Automation.Language.TypeExpressionAst]) { return $true }
     if ($Node -is [Management.Automation.Language.MemberExpressionAst] -and -not ($Node -is [Management.Automation.Language.InvokeMemberExpressionAst])) {
@@ -116,7 +116,7 @@ function Get-PythonBlockKind([string]$Stripped) {
 }
 
 function Get-PythonListPart([string]$Text) {
-    @($Text -split $script:pythonListSeparator | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    , [string[]]@($Text -split $script:pythonListSeparator | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
 function Test-PythonTargetList([string]$Text) {

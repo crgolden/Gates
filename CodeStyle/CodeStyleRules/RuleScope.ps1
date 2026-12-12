@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'ScanExclusionRules.ps1')
 . (Join-Path $PSScriptRoot 'WhereItRunsRules.ps1')
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
@@ -13,6 +14,35 @@ $script:everyScanMode = 'Every'
 $script:directoriesScanMode = 'Directories'
 $script:defaultScanMode = 'Default'
 $script:hiddenFolderMark = '.'
+$script:catalogCrashCategory = 'rule-crashed'
+$script:catalogCrashDisposition = 'fix-the-rule'
+$script:catalogCrashArea = 'catalog'
+$script:catalogCrashSnippetFormat = '{0}: {1}'
+$script:catalogNoRule = 0
+$script:catalogNoLine = 0
+$script:catalogRulePhase = 'rule {0}'
+$script:catalogPhaseRulePattern = [regex]::new('^' + ([regex]::Escape($script:catalogRulePhase) -replace '\\\{0}', '(?<rule>\d+)') + '$')
+$script:catalogCrashFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]+?): line (?<line>\d+)\r?$')
+
+function Invoke-CatalogPhase([scriptblock]$Body, [scriptblock]$OnCrash) {
+    try { & $Body }
+    catch { & $OnCrash $_ }
+}
+
+function ConvertTo-CatalogCrashRow([string]$Repo, [string]$Phase, [string]$Message, [string]$Trace) {
+    $phaseRule = $script:catalogPhaseRulePattern.Match($Phase)
+    $frame = $script:catalogCrashFramePattern.Match($Trace)
+    [pscustomobject]@{
+        Repo        = $Repo
+        Path        = $(if ($frame.Success) { $frame.Groups['file'].Value } else { $Phase })
+        Line        = $(if ($frame.Success) { [int]$frame.Groups['line'].Value } else { $script:catalogNoLine })
+        Area        = $script:catalogCrashArea
+        Rule        = $(if ($phaseRule.Success) { [int]$phaseRule.Groups['rule'].Value } else { $script:catalogNoRule })
+        Category    = $script:catalogCrashCategory
+        Disposition = $script:catalogCrashDisposition
+        Snippet     = $script:catalogCrashSnippetFormat -f $Phase, $Message
+    }
+}
 
 function Test-RuleJudgesFile([int]$Rule, [string]$Area, [bool]$IsTest) {
     if ($script:testOnlyRules -contains $Rule) { return $IsTest }
@@ -59,5 +89,5 @@ function Get-RepoSettingsData([hashtable]$Cache, $Entry, [string]$FileName, [scr
 }
 
 function Select-RepoFileByName([object[]]$Entries, [string]$Name, [string]$Repo) {
-    @($Entries | Where-Object { $_.File.Name -eq $Name -and $_.Repo -eq $Repo })[0]
+    $Entries | Where-Object { $_.File.Name -eq $Name -and $_.Repo -eq $Repo } | Select-Object -First 1
 }

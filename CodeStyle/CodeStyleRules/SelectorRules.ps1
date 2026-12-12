@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 
 $script:thirdPartyDomMarks = @('leaflet-', 'mapboxgl-', 'ol-viewport', '.ng-', 'cdk-overlay', 'mat-')

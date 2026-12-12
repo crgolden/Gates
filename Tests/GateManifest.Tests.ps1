@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateManifest.ps1')
@@ -13,6 +14,7 @@ BeforeAll {
     . (Join-Path $script:library 'GateFileIO.ps1')
     . (Join-Path $script:library 'GateProcessIO.ps1')
     . (Join-Path $script:library 'GateCommand.ps1')
+    . (Join-Path $script:library 'GateNode.ps1')
     . (Join-Path $script:library 'GateManifest.ps1')
     . (Join-Path $script:library 'Testing\Generated.ps1')
     $script:files = @{}
@@ -30,6 +32,7 @@ BeforeAll {
     Mock Remove-GateFile { $script:files.Remove($Path.Replace('/', '\')) }
     Mock Find-GateCommandPath { if ($Name -cne $script:missingTool) { Join-Path $TestDrive $Name } }
     Mock Invoke-GateStreamedCommand { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildDirectory { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
     Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
@@ -115,6 +118,14 @@ BeforeAll {
         return $manifest
     }
     function Get-SonarManifest([object[]]$Steps) { Get-Manifest -Steps $Steps -With @{ Sonar = @{ ProjectKey = Get-Word } } }
+    function Get-BareKindStep([string]$Kind) {
+        $values = @{
+            Run = @(Get-Word); Tool = Get-Word; Delivery = $true; NodeInstall = @(); PlaywrightInstall = @{ DryRun = @(Get-Word); Install = @(Get-Word) }
+            PublishCommand = @{ App = Get-Word; Messages = Get-Word }; Mutation = @{ Folder = Get-Word; Config = Get-Word; Output = Get-Word }
+            Pester = @{ Paths = @(Get-Word) }; JsonSchema = @(Get-Word); ScriptAnalyzer = $true
+        }
+        @{ Name = Get-Name; Inputs = @($script:wholeRepoInput); $Kind = $values[$Kind] }
+    }
     function Get-TokenTable { @{ repo = "$TestDrive"; output = Get-Folder; sonarBranch = Get-Word; sonarProject = Get-Word; workflow = Get-Word } }
     function Initialize-NodeRepo([string[]]$Tool) {
         $repo = Get-Folder
@@ -164,6 +175,14 @@ Describe 'Get-GateManifestProblem' {
     BeforeEach { $script:step = Get-Word }
     It 'control: a manifest of one run step with inputs has no problem' {
         Get-GateManifestProblem -Manifest (Get-Manifest) | Should -BeNullOrEmpty
+    }
+    It 'control: a <_> step naming none of its optional keys has no problem' -ForEach $script:gateManifestStepKinds {
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-BareKindStep -Kind $_)) | Should -BeNullOrEmpty
+    }
+    It 'control: a <_> step naming none of its optional keys is planned, tiered and given its environment' -ForEach $script:gateManifestStepKinds {
+        $step = Get-BareKindStep -Kind $_
+
+        { Register-ManifestStep -Manifest (Get-Manifest -Steps @($step)); Get-ManifestStepTier -Step $step; Get-ManifestStepEnvironment -Step $step; Test-ManifestKindStep -Step $step } | Should -Not -Throw
     }
     It 'must-fail: no manifest is one problem, naming the file' {
         Get-GateManifestProblem -Manifest $null | Should -Be @($script:manifestAbsent -f $script:gateManifestFile)
@@ -290,6 +309,12 @@ Describe 'Get-GateManifestProblem' {
     }
     It 'control: a run step that names environment variables has no problem' {
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -With @{ Environment = @{ (Get-Name) = Get-Word } })) | Should -BeNullOrEmpty
+    }
+    It 'must-fail: a run step whose Environment is no table' {
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @(Get-RunStep -Name $script:step -With @{ Environment = Get-Word })) | Should -Contain ($script:manifestStepEnvironmentNoTable -f $script:step)
+    }
+    It 'must-fail: a manifest whose Environment is no table' {
+        Get-GateManifestProblem -Manifest (Get-Manifest -With @{ Environment = Get-Word }) | Should -Contain $script:manifestEnvironmentNoTable
     }
     It 'control: a node probe whose roots name known runners has no problem' {
         Get-GateManifestProblem -Manifest (Get-Manifest -With @{ Probe = @{ Kind = $script:nodeProbeKind; Roots = @{ (Get-Word) = $script:vitestRunner; (Get-Word) = $script:playwrightRunner } } }) |

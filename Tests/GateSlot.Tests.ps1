@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -7,6 +8,7 @@ BeforeAll {
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSettings.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     $script:variables = @{}
@@ -100,6 +102,12 @@ Describe 'Complete-GateHandover' {
     It 'control: a session taking the slot leaves a handover owed to another session untouched' {
         Complete-GateHandover -SessionId (Get-Word) -Handover $script:handover
         $script:written | Should -BeNullOrEmpty
+    }
+    It 'must-settle: a handover another library wrote with only its sender and head is read as undelivered' {
+        $script:variables = @{ $script:gateStateVariable = Get-Folder }
+        $script:files[(Get-GateHandoverPath)] = ConvertTo-FixtureJson ([ordered]@{ from = $script:handover.from; to = $script:head })
+        Complete-GateHandover -SessionId $script:head
+        $script:written.delivered | Should -BeTrue
     }
 }
 
@@ -308,6 +316,15 @@ Describe 'Get-GateQueue' {
     It 'control: a missing queue reads as empty, never asking who is alive' {
         @(Get-GateQueue -IsLive { throw [InvalidOperationException]::new() }) | Should -BeNullOrEmpty
     }
+    It 'must-keep: an entry a library wrote with only its session, repo and join time reads in the documented shape' {
+        $session = Get-Word
+        $script:files[$script:queueFile] = ConvertTo-FixtureJson -InputObject @(@{ sessionId = $session; repo = Get-Name; joinedAt = Get-Moment })
+
+        $read = @(Get-GateQueue)
+
+        $read.sessionId | Should -Be $session
+        @($read | ForEach-Object { $_.PSObject.Properties.Name }) | Should -Be $script:gateQueueEntryKeys
+    }
 }
 
 Describe 'Test-GateQueueEntryLive' {
@@ -361,7 +378,7 @@ Describe 'Taking the slot' {
         Mock Write-GateQueueNext { }
         $script:variables = @{}
         $script:owner, $script:repo = (Get-Word), (Get-Name)
-        $script:resolved = $null
+        $script:resolved = [pscustomobject]@{ Slot = $null }
     }
     AfterEach { Exit-GateSlot -Slot $script:resolved.Slot }
     It 'must-name: its holder while held, and is free again once released' {
@@ -571,7 +588,7 @@ Describe 'Get-GateQueueHeadExpiry and Set-GateQueue' {
     It 'must-read: the queue head''s expiry from the settings file' {
         $seconds = Get-GeneratedNumber
         $settings = Get-Folder
-        $script:files[$settings] = ConvertTo-FixtureJson @{ queueHeadExpirySeconds = $seconds }
+        $script:files[$settings] = ConvertTo-FixtureJson @{ $script:settingQueueHeadExpiryKey = $seconds }
         Get-GateQueueHeadExpiry -Path $settings | Should -Be ([TimeSpan]::FromSeconds($seconds))
     }
     It 'must-write: the queue''s entries in order, to the account''s queue file' {

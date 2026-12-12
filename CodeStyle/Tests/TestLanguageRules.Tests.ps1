@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestLanguageRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
@@ -7,7 +8,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestLanguageRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
-    function Get-LanguageRow([string]$Extension, [string[]]$Lines) { @(Get-TestLanguageRow -Extension $Extension -Lines $Lines) }
+    function Get-LanguageRow([string]$Extension, [string[]]$Lines) { @(Get-TestLanguageLaunchLine -Extension $Extension -Lines $Lines) }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-First([object[]]$Items) {
@@ -20,7 +21,7 @@ BeforeAll {
     function Get-NodeLaunch { Get-First $script:nodeLaunchFunctions }
 }
 
-Describe 'Get-TestLanguageRow in Python' {
+Describe 'Get-TestLanguageLaunchLine in Python' {
     It 'must-fire: an argv list starting pwsh launches another language' {
         $rows = Get-LanguageRow -Extension $script:pythonModuleExtension -Lines ($source = @"
     subprocess.run(["$(Get-PowerShell)", "-$(Get-Name)", $(Get-Word)])
@@ -63,7 +64,7 @@ Describe 'Get-TestLanguageRow in Python' {
     }
 }
 
-Describe 'Get-TestLanguageRow in PowerShell' {
+Describe 'Get-TestLanguageLaunchLine in PowerShell' {
     It 'must-fire: python in command position launches another language' {
         $through = @("`$$(Get-Word) = `$$(Get-Word)", (@"
 & $(Get-Python) `$$(Get-Word) --$(Get-Word)
@@ -117,7 +118,7 @@ foreach (`$$python in `$$python$(Get-Name)) { `$null = `$$python }
     }
 }
 
-Describe 'Get-TestLanguageRow in TypeScript and C#' {
+Describe 'Get-TestLanguageLaunchLine in TypeScript and C#' {
     It 'must-fire: a node launch of python in a TypeScript test (<_>)' -ForEach @($script:nodeLaunchFunctions) {
         (Get-LanguageRow -Extension (Get-NodeExtension) -Lines ($source = @"
 const $(Get-Word) = $($_)('$(Get-Python)', [$(Get-Word)]);

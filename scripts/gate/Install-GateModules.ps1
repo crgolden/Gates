@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $library = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $library 'GatePaths.ps1')

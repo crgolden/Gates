@@ -1,5 +1,6 @@
+Set-StrictMode -Version Latest
 function Use-GateVariable([hashtable]$Environment, [scriptblock]$Body) {
-    $names = @($Environment.Keys | Where-Object { $_ })
+    $names = if ($null -eq $Environment) { @() } else { @($Environment.Keys | Where-Object { $_ }) }
     $before = @{}
     foreach ($name in $names) { $before[$name] = Get-GateVariable -Name $name }
     try {

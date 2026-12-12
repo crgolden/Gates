@@ -4,6 +4,7 @@ param(
     [string]$Branch,
     [string]$Server
 )
+Set-StrictMode -Version Latest
 
 $library = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $library 'GateProcessIO.ps1')
@@ -23,9 +24,9 @@ if (-not $scope) {
 $headers = Get-SonarHeader
 $measures = $null
 if ([string]::IsNullOrWhiteSpace($PullRequest)) {
-    $measures = Read-GateWebText -Uri (Get-SonarMeasuresUri -Server $Server -ProjectKey $ProjectKey -Scope $scope) -Headers $headers | ConvertFrom-Json
+    $measures = Read-SonarResponse (Read-GateWebText -Uri (Get-SonarMeasuresUri -Server $Server -ProjectKey $ProjectKey -Scope $scope) -Headers $headers)
 }
-$report = Read-GateWebText -Uri (Get-SonarIssuesUri -Server $Server -ProjectKey $ProjectKey -Scope $scope) -Headers $headers | ConvertFrom-Json
+$report = Read-SonarResponse (Read-GateWebText -Uri (Get-SonarIssuesUri -Server $Server -ProjectKey $ProjectKey -Scope $scope) -Headers $headers)
 $verdict = Get-SonarAnalysisVerdict -measures $measures -report $report -Scope $scope
 $verdict.Lines | Write-Output
 if ($verdict.Failed) { exit 1 }

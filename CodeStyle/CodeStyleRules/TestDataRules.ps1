@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path $PSScriptRoot 'SelectorRules.ps1')
 $script:selectionRule = 10
@@ -875,7 +876,28 @@ function Test-InsideFrameworkAttribute([string]$statementPrefix) {
     return $false
 }
 
-function Initialize-TestDataFileState([string]$FullName, [string]$Extension, [string]$Rel, [string]$Area, [string]$Text,
+$script:TsGeneratorNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:GeneratedLocalNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:CurrentFileIsConstantsOnly = $false
+$script:RawStringInside = $null
+$script:TsPreviousCode = $null
+$script:TsFileUsesRuleTester = $false
+$script:TsFileText = $null
+$script:TsTestTitleAliases = @()
+$script:TsExpectDepth = 0
+$script:TsPreviousWasExpectMessage = $false
+$script:TsTemplateStack = [Collections.Generic.List[string]]::new()
+$script:CurrentFileIsTsConstantsOwner = $false
+$script:AttributeReferencedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:DefaultParameterNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:BrowserScriptConstNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:ConfigSchemaConstNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$script:PinnedLiteralLines = $null
+$script:ContractTextLines = $null
+$script:SqlHelperNames = $null
+$script:JsonPropertyHelperNames = $null
+
+function Initialize-TestDataFileState([string]$FullName,[string]$Extension, [string]$Rel, [string]$Area, [string]$Text,
                                       [string[]]$Lines, [bool]$SweepsTestData) {
     $script:TsGeneratorNames = Get-TsGeneratorImportNameSet -text $Text -Scopes @(Get-RoutedNpmScope -Npmrc (Get-NearestNpmrc -FullName $FullName -RepoRoot (Get-RepoRootFromRel -FullName $FullName -Rel $Rel)))
     $script:GeneratedLocalNames = Get-GeneratedLocalNameSet -text $Text -generatorNames $script:TsGeneratorNames

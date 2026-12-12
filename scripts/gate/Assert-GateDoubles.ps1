@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$Repo)
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DoubleContract.ps1')
 . (Join-Path $Repo 'GateSlot.ps1')

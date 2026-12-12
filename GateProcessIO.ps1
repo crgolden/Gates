@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:childPowerShell = 'pwsh'
 $script:childPowerShellFileArguments = @('-NoProfile', '-File')
 $script:gateRunKindVariable = 'GATE_RUN_KIND'
@@ -36,7 +37,7 @@ function Invoke-GateNative([string]$Command, [string[]]$Arguments) {
 }
 
 function Find-GateCommandPath([string]$Name) {
-    (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 }
 
 function Invoke-GateCommand([string]$Command, [string[]]$Arguments) {

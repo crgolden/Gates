@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -9,6 +10,7 @@ BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
 }
@@ -24,6 +26,8 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSettings.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -79,7 +83,7 @@ Describe 'Get-GateTreeId' {
         $script:spec = @"
 :(glob)$(Get-Word)/**
 "@
-        $script:settings = [pscustomobject]@{ treeExcludedPathspecs = @($script:spec) }
+        $script:settings = Complete-GateSetting -Parsed @{ $script:settingExcludedPathspecsKey = @($script:spec) }
         $script:addExit = $script:commandSucceeded
         $script:indexes = [Collections.Generic.List[string]]::new()
         $script:made = [Collections.Generic.List[string]]::new()
@@ -104,7 +108,7 @@ Describe 'Get-GateTreeId' {
     It 'must-refuse: settings naming no excluded pathspec, naming the settings file' {
         $script:settingsPath = Get-Folder
         $expected = $script:gateNoPathspecs -f $script:settingsPath
-        { Get-GateTreeId -RepoPath $script:repo -Settings ([pscustomobject]@{}) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
+        { Get-GateTreeId -RepoPath $script:repo -Settings (Complete-GateSetting -Parsed @{}) } | Should -Throw -ExpectedMessage (Get-Escaped $expected)
     }
     It 'must-force: the excluded paths leave the index copy even where its staged content differs from both the file and HEAD' {
         $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
@@ -349,7 +353,7 @@ Describe 'Import-GateVerdictState' {
         $script:inheritedStep = Get-Word
         $script:inheritedVerdict = Get-Name
         $script:files = @{ $script:gateVerdictsFile = ConvertTo-FixtureJson @{ $script:ownStep = @{ verdict = $script:ownVerdict } } }
-        Mock Get-MainWorktreeVerdictTable { @{ $script:inheritedStep = @{ verdict = $script:inheritedVerdict }; $script:ownStep = @{ verdict = Get-Name } } }
+        Mock Get-MainWorktreeVerdictTable { ConvertTo-StepVerdictTable -Parsed @{ $script:inheritedStep = @{ verdict = $script:inheritedVerdict }; $script:ownStep = @{ verdict = Get-Name } } }
     }
     It 'must-merge: the own verdicts first, then the main worktree''s for steps the checkout has none of' {
         Import-GateVerdictState -repo (Get-Word) -repoPath (Get-Folder) -directory (Get-Folder)

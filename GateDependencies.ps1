@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:dependencyPresent = 'present'
 $script:dependencyInstalled = 'installed'
 $script:dependencyFailed = 'failed'

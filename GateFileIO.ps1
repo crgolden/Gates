@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 function Test-GateFile([string]$Path) {
     Test-Path -LiteralPath $Path -PathType Leaf
 }

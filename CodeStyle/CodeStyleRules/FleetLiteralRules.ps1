@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:fleetLiteralRule = 29
 $script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
 $script:fleetManifestAbsent = 'rule 29 reads the fleet manifest {0}, which is absent'

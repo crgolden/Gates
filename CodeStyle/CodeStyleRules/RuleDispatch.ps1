@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 function ConvertTo-RuleFindingRow($Entry, [int]$RuleNumber, $Finding) {
     ConvertTo-CodeStyleRow -repo $Entry.Repo -relPath $Entry.Rel -lineNum $Finding.Line -area $Entry.Area -ruleNum $RuleNumber -category $Finding.Category -disposition $Finding.Disposition -snippet $Finding.Raw
 }

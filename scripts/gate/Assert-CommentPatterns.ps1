@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$Repo)
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $Repo 'GateFileIO.ps1')
 . (Join-Path $Repo 'CommentAudit\CommentCatalog.ps1')

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
 $script:pesterTitleCommands = @('Describe', 'Context', 'It')

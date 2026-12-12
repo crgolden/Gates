@@ -7,6 +7,7 @@ param(
     [switch] $Show,
     [switch] $Leave
 )
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')
@@ -14,6 +15,7 @@ $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
 . (Join-Path $PSScriptRoot 'GateProcessIO.ps1')
+. (Join-Path $PSScriptRoot 'GateSettings.ps1')
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 if ([string]::IsNullOrWhiteSpace($SessionId)) { $SessionId = Get-GateOwner }
 if ($OwnerProcessId -le 0) { $OwnerProcessId = [int](Get-GateOwnerProcessId) }

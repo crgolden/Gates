@@ -1,4 +1,8 @@
+Set-StrictMode -Version Latest
 $script:failures = 0
+$script:gateExitCode = $null
+$script:gateCompleted = $false
+$script:gateInsideInvoke = $false
 $script:gateReportedSteps = @()
 $script:leastConcurrency = 1
 $script:memoryRoundingGb = 1
@@ -26,6 +30,8 @@ $script:gateFailFastReason = 'fail-fast: an earlier step failed'
 $script:gatePrerequisiteReason = 'its prerequisite failed: {0}'
 $script:gateStepNameJoin = ', '
 $script:gateThrewLine = 'GATE: FAILED (the gate script threw: {0})'
+$script:gateThrewAtLine = 'the gate script threw at {0}:{1}'
+$script:gateStackFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]+?): line (?<line>\d+)\r?$')
 $script:gateNoCompleteLine = 'GATE: FAILED (the gate script ended without Complete-Gate)'
 $script:gateRunCompleted = 'the gate run completed'
 $script:gateExitOutsideLine = 'GATE: FAILED (Exit-GateRun {0} was called outside Invoke-Gate, which alone turns a run''s end into its exit code)'
@@ -110,11 +116,11 @@ function Use-CarriedVerdict([string]$name, $previous) {
     Publish-GateRow -Name $name -Verdict $script:gateCarriedVerdict -Detail $detail
 }
 
-function Get-StepConcurrency($Settings = (Get-GateSetting)) {
+function Get-StepConcurrency([Collections.IDictionary]$Settings = (Get-GateSetting)) {
     $override = 0
     if ([int]::TryParse([string]$(Get-GateVariable $script:gateStepConcurrencyVariable), [ref]$override) -and $override -ge $script:leastConcurrency) { return $override }
-    $reserved = [int]$Settings.stepConcurrencyReservedCores
-    $perWorker = [double]$Settings.stepConcurrencyGbPerWorker
+    $reserved = [int]$Settings[$script:settingReservedCoresKey]
+    $perWorker = [double]$Settings[$script:settingGbPerWorkerKey]
     $cores = 0
     $memoryGb = 0
     try { $cores = [int](@(Get-CimInstance $script:cimProcessorClass -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
@@ -241,6 +247,8 @@ function Invoke-Gate([scriptblock]$Body) {
     } catch {
         if ($script:gateCompleted) { return $script:gateExitCode }
         if ($_.Exception.GetType().Name -eq $script:gateFailureId -or $_.FullyQualifiedErrorId -eq $script:gateFailureId) { return $script:commandFailed }
+        $frame = $script:gateStackFramePattern.Match([string]$_.ScriptStackTrace)
+        if ($frame.Success) { Publish-GateLine -Text ($script:gateThrewAtLine -f $frame.Groups['file'].Value, $frame.Groups['line'].Value) }
         Publish-GateLine -Text ($script:gateThrewLine -f $_.Exception.Message)
         return $script:commandFailed
     } finally {

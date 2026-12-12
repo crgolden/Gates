@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:pesterModuleName = 'Pester'
 $script:pesterPassed = 'Passed'
 $script:pesterFailed = 'Failed'

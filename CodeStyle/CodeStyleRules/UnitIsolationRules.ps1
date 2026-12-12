@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'TestTierRules.ps1')
 . (Join-Path $PSScriptRoot 'LocalRunRules.ps1')
 
@@ -134,8 +135,8 @@ function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind) {
             ForEach-Object Name)
     $seen = @{}
     foreach ($mock in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Mock' }, $true)) {
-        $target = @($mock.CommandElements | Select-Object -Skip 1 | Where-Object {
-                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] })[0]
+        $target = $mock.CommandElements | Select-Object -Skip 1 | Where-Object {
+                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | Select-Object -First 1
         if ($target -and (Test-PowerShellIoCommandName -Name $target.Value)) {
             $seen[$mock.Extent.StartLineNumber] = $true
             [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - 1].Trim(); Category = $script:mockIoCheck.Category; Disposition = $script:mockIoCheck.Disposition }
@@ -163,8 +164,8 @@ function Get-PowerShellCommandAst([System.Management.Automation.Language.Ast]$As
 function Get-PowerShellDotSource([string[]]$Lines) {
     foreach ($command in @(Get-PowerShellCommandAst -Ast (ConvertTo-PowerShellAst -Lines $Lines))) {
         if ($command.InvocationOperator -ne 'Dot') { continue }
-        $leaf = @($command.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
-                Where-Object { $_.Value -match '\.ps1$' } | ForEach-Object { ($_.Value -split '[\\/]')[-1] })[-1]
+        $leaf = $command.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
+                Where-Object { $_.Value -match '\.ps1$' } | ForEach-Object { ($_.Value -split '[\\/]')[-1] } | Select-Object -Last 1
         if ($leaf) { [pscustomobject]@{ Name = $leaf; Line = $command.Extent.StartLineNumber } }
     }
 }
@@ -175,8 +176,8 @@ function Get-PowerShellFunctionName([System.Management.Automation.Language.Ast]$
 
 function Get-PowerShellMockTarget([System.Management.Automation.Language.Ast]$Ast) {
     foreach ($command in @(Get-PowerShellCommandAst -Ast $Ast | Where-Object { $_.GetCommandName() -eq 'Mock' })) {
-        $target = @($command.CommandElements | Select-Object -Skip 1 | Where-Object {
-                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] })[0]
+        $target = $command.CommandElements | Select-Object -Skip 1 | Where-Object {
+                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | Select-Object -First 1
         if ($target) { $target.Value }
     }
 }

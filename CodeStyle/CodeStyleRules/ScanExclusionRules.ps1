@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:excludedFolderNames = @(
     'bin', 'obj', 'node_modules', 'dist', 'dist-test', 'dist-integration', '.angular', 'venv', '.venv', '__pycache__',
     '.git', '.vs', '.idea', 'Migrations', 'coverage', '.astro', 'TestResults',

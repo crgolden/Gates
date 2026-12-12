@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)]
     [string]$Path
 )
+Set-StrictMode -Version Latest
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')

@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:gateVerdicts = @{}
 $script:gateFingerprint = $null
 $script:gateManifest = $null
@@ -12,8 +13,10 @@ $script:gatePreviousManifest = $null
 $script:gatePreviousToolHashes = $null
 $script:gateCarryChangedInputsShown = 20
 $script:gateCarriedDecision = 'carried'
+$script:verdictVerdictKey = 'verdict'
 $script:verdictModulesKey = 'modules'
 $script:verdictAtKey = 'at'
+$script:verdictFingerprintKey = 'fingerprint'
 $script:decisionChangedInputsKey = 'changedInputs'
 $script:gateOwedDecision = 'owed'
 $script:gateInputAdded = 'added'
@@ -30,9 +33,24 @@ $script:gateMoreInputsFormat = ' and {0} more'
 $script:gateChangedInputsJoin = ', '
 $script:gateReasonInputsFormat = '{0}: {1}{2}'
 
-function Test-VerdictCarry([string]$name, $verdict) {
+function ConvertTo-StepVerdict($Verdict, $Fingerprint, [AllowNull()][string[]]$Modules, $At) {
+    @{ $script:verdictVerdictKey = $Verdict; $script:verdictFingerprintKey = $Fingerprint; $script:verdictModulesKey = $Modules; $script:verdictAtKey = $At }
+}
+
+function ConvertTo-StepVerdictTable($Parsed) {
+    $table = @{}
+    if ($Parsed -isnot [Collections.IDictionary]) { return $table }
+    foreach ($name in @($Parsed.Keys)) {
+        $entry = $Parsed[$name]
+        if ($entry -isnot [Collections.IDictionary]) { continue }
+        $table[$name] = ConvertTo-StepVerdict -Verdict $entry[$script:verdictVerdictKey] -Fingerprint $entry[$script:verdictFingerprintKey] -Modules $entry[$script:verdictModulesKey] -At $entry[$script:verdictAtKey]
+    }
+    $table
+}
+
+function Test-VerdictCarry([string]$name, [AllowNull()][Collections.IDictionary]$verdict) {
     $modules = Get-RecordedModuleList -verdict $verdict
-    $verdict -and $null -ne $modules -and $verdict.verdict -eq 'PASS' -and $verdict.fingerprint -eq (Get-StepFingerprint -Name $name -modules $modules)
+    $null -ne $modules -and $verdict[$script:verdictVerdictKey] -eq $script:gatePassVerdict -and $verdict[$script:verdictFingerprintKey] -eq (Get-StepFingerprint -Name $name -modules $modules)
 }
 
 function Get-CarriedVerdict([string]$name) {
@@ -70,14 +88,14 @@ function Get-OwnRunBaseline {
 
 function Get-OwnStepPass([string]$name) {
     $own = $script:gateVerdicts[$name]
-    if ($own -is [Collections.IDictionary] -and $own['verdict'] -eq 'PASS' -and $null -ne (Get-RecordedModuleList -verdict $own)) { return $own }
+    if ($null -ne $own -and $own[$script:verdictVerdictKey] -eq $script:gatePassVerdict -and $null -ne $own[$script:verdictModulesKey]) { return $own }
     return $null
 }
 
 function Get-StepCarryDecision([string]$name) {
     if (Test-VolatileStep $name) { return [ordered]@{ decision = $script:gateOwedDecision; reason = $script:gateVolatileReason } }
     $carried = Get-CarriedVerdict $name
-    if ($carried) { return [ordered]@{ decision = $script:gateCarriedDecision; passedAt = $carried.at } }
+    if ($carried) { return [ordered]@{ decision = $script:gateCarriedDecision; passedAt = $carried[$script:verdictAtKey] } }
     $own = $script:gateVerdicts[$name]
     $pass = Get-OwnStepPass -Name $name
     $decision = [ordered]@{ decision = $script:gateOwedDecision; reason = (Get-OwedReason -own $own -pass $pass) }
@@ -87,9 +105,9 @@ function Get-StepCarryDecision([string]$name) {
     return $decision
 }
 
-function Get-OwedReason($own, $pass) {
-    if (-not $own) { return $script:gateNoPassReason }
-    if ($own.verdict -ne 'PASS') { return $script:gateOwnVerdictReasonFormat -f $own.verdict }
+function Get-OwedReason([AllowNull()][Collections.IDictionary]$own, [AllowNull()][Collections.IDictionary]$pass) {
+    if ($null -eq $own) { return $script:gateNoPassReason }
+    if ($own[$script:verdictVerdictKey] -ne $script:gatePassVerdict) { return $script:gateOwnVerdictReasonFormat -f $own[$script:verdictVerdictKey] }
     if ($null -eq $pass) { return $script:gateUnnamedModulesReason }
     return $script:gateInputsChangedReason
 }
@@ -107,9 +125,9 @@ function Use-GateModule([string]$module) {
     [void]$script:gateUsedModules.Add($module)
 }
 
-function Get-RecordedModuleList($verdict) {
-    if ($verdict -is [Collections.IDictionary] -and $verdict.Contains($script:verdictModulesKey)) { return , [string[]]@($verdict[$script:verdictModulesKey]) }
-    return $null
+function Get-RecordedModuleList([AllowNull()][Collections.IDictionary]$verdict) {
+    if ($null -eq $verdict -or $null -eq $verdict[$script:verdictModulesKey]) { return $null }
+    return , [string[]]@($verdict[$script:verdictModulesKey])
 }
 
 $script:gateAdapterSuffix = 'IO.ps1'
@@ -222,16 +240,23 @@ $script:gateStepNameParameter = 'Name'
 $script:gateDeadInputFormat = "'{0}' input '{1}' matches no file the gate fingerprints"
 $script:gateDeadInputJoin = "', '"
 
+function Test-AnyFileLike([string[]]$Files, [string]$Pattern) {
+    foreach ($file in $Files) { if ($file -like $Pattern) { return $true } }
+    $false
+}
+
+function Get-UnmatchedStepInput([string]$Name, [string[]]$Patterns, [string[]]$Files) {
+    if (-not (Get-LongestStepPrefix -Name $Name -candidates @($script:gateStepInputs.Keys))) { return , [string[]]@() }
+    , [string[]]@($Patterns | Where-Object {
+            $_ -ne $script:gateEveryInput -and -not (Test-AnyFileLike -Files $Files -Pattern $_.TrimStart($script:gateInputExcludeMark))
+        })
+}
+
 function Get-StepFingerprint([string]$name, $manifest = $script:gateManifest, $tools = $script:gateToolHashes, [AllowNull()][string[]]$modules = $null) {
     $patterns = @(Get-StepInputPattern -Name $name)
-    $declared = Get-LongestStepPrefix -Name $name -candidates @($script:gateStepInputs.Keys)
-    $unmatched = [Collections.Generic.List[string]]::new()
-    foreach ($pattern in $patterns) { if ($declared -and $pattern -ne $script:gateEveryInput) { $unmatched.Add($pattern) } }
+    $unmatched = Get-UnmatchedStepInput -Name $name -Patterns $patterns -Files @($manifest.Keys)
     $builder = [Text.StringBuilder]::new()
     foreach ($file in $manifest.Keys) {
-        for ($index = $unmatched.Count - 1; $index -ge 0; $index--) {
-            if ($file -like $unmatched[$index].TrimStart($script:gateInputExcludeMark)) { $unmatched.RemoveAt($index) }
-        }
         if (Test-StepInputMatch -file $file -patterns $patterns) {
             [void]$builder.Append($file).Append(':').Append((Get-ManifestEntryHash -Name $name -File $file -Hash $manifest[$file])).Append("`n")
         }
@@ -240,7 +265,7 @@ function Get-StepFingerprint([string]$name, $manifest = $script:gateManifest, $t
         Stop-GateRun $script:gateStepInputsStep ($script:gateDeadInputFormat -f $name, ($unmatched -join $script:gateDeadInputJoin))
     }
     foreach ($file in Get-StepToolFile -Name $name -modules $modules -tools $tools) {
-        [void]$builder.Append($script:gateLibraryPrefix).Append($file).Append(':').Append($tools[$file]).Append("`n")
+        [void]$builder.Append($script:gateLibraryPrefix).Append($file).Append(':').Append($(if ($tools) { $tools[$file] })).Append("`n")
     }
     $sha = [Security.Cryptography.SHA256]::Create()
     return [Convert]::ToHexString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($builder.ToString())))
@@ -284,7 +309,7 @@ function Get-GateFingerprint([string]$repoPath, $manifest = $null, $tools = $nul
 function Save-StepVerdict([string]$name, [string]$verdict) {
     if (-not $script:gateVerdictsFile) { return }
     $modules = [string[]]@($script:gateUsedModules)
-    $script:gateVerdicts[$name] = @{ verdict = $verdict; fingerprint = (Get-StepFingerprint -Name $name -modules $modules); $script:verdictModulesKey = $modules; $script:verdictAtKey = (Get-Date).ToString($script:gateMomentFormat) }
+    $script:gateVerdicts[$name] = ConvertTo-StepVerdict -Verdict $verdict -Fingerprint (Get-StepFingerprint -Name $name -modules $modules) -Modules $modules -At (Get-Date).ToString($script:gateMomentFormat)
     Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth 4)
 }
 
@@ -296,7 +321,7 @@ function Get-GateDrift {
     $moved = foreach ($name in @($script:gateVerdicts.Keys)) {
         $modules = Get-RecordedModuleList -verdict $script:gateVerdicts[$name]
         $atStart = Get-StepFingerprint -Name $name -modules $modules
-        if ($script:gateVerdicts[$name].fingerprint -eq $atStart -and (Get-StepFingerprint -Name $name -manifest $manifestNow -tools $toolsNow -modules $modules) -ne $atStart) { $name }
+        if ($null -ne $modules -and $script:gateVerdicts[$name][$script:verdictFingerprintKey] -eq $atStart -and (Get-StepFingerprint -Name $name -manifest $manifestNow -tools $toolsNow -modules $modules) -ne $atStart) { $name }
     }
     [pscustomobject]@{ Steps = @($moved) }
 }

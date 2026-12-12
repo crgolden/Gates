@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:AnalyzedExtensions = @('.ps1', '.psm1', '.psd1')
 $script:analyzerRunKey = '{0} {1} {2}'
 $script:analyzerFindingLine = '{0}:{1} {2} {3}'
@@ -17,8 +18,13 @@ function Read-AnalyzerCache([string]$CachePath, [string]$RunKey) {
     catch [System.ArgumentException] {
         return @{}
     }
-    if ($cache.runKey -ne $RunKey -or $cache.files -isnot [hashtable]) { return @{} }
-    return $cache.files
+    if ($cache -isnot [Collections.IDictionary] -or $cache['runKey'] -ne $RunKey -or $cache['files'] -isnot [Collections.IDictionary]) { return @{} }
+    $entries = @{}
+    foreach ($relative in $cache['files'].Keys) {
+        $entry = $cache['files'][$relative]
+        if ($entry -is [Collections.IDictionary] -and $entry['digest'] -is [string] -and $entry['findings'] -is [Collections.IEnumerable]) { $entries[$relative] = $entry }
+    }
+    return $entries
 }
 
 function Save-AnalyzerCache([string]$CachePath, [string]$RunKey, [hashtable]$Files) {
@@ -45,7 +51,7 @@ function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Ver
         $relative = $file.Substring($root.Length + 1).Replace('\', '/')
         $digest = Get-GateFileHash -Path $file
         $entry = $cached[$relative]
-        if ($null -eq $entry -or $entry.digest -ne $digest) {
+        if ($null -eq $entry -or $entry['digest'] -ne $digest) {
             $entry = @{ digest = $digest; findings = @(Get-FileFinding -File $file -Settings $Settings) }
             $analyzed++
         }
@@ -53,7 +59,7 @@ function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Ver
     }
     Save-AnalyzerCache -CachePath $CachePath -RunKey $runKey -Files $files
     $lines = @(foreach ($relative in $files.Keys | Sort-Object) {
-            foreach ($finding in $files[$relative].findings) { $script:analyzerFindingLine -f $relative, $finding.line, $finding.rule, $finding.message }
+            foreach ($finding in $files[$relative]['findings']) { $script:analyzerFindingLine -f $relative, $finding['line'], $finding['rule'], $finding['message'] }
         })
     $carried = $files.Count - $analyzed
     [pscustomobject]@{

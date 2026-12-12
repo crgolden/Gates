@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 $script:pesterSuiteSuffix = '.Tests.ps1'
 $script:powerShellScriptSuffix = '.ps1'
 

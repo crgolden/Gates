@@ -1,3 +1,4 @@
+Set-StrictMode -Version Latest
 function Get-TextDigest([string]$Text) {
     return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))
 }

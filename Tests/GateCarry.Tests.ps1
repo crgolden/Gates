@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -29,8 +30,8 @@ BeforeAll {
     }
     function Get-VerdictFixture {
         [OutputType([hashtable])]
-        param([string]$Verdict = $script:gatePassVerdict, [string]$Fingerprint = $script:now)
-        @{ verdict = $Verdict; fingerprint = $Fingerprint; modules = @(); at = (Get-Moment) }
+        param($Verdict = $script:gatePassVerdict, $Fingerprint = $script:now, [AllowNull()][string[]]$Modules = @())
+        ConvertTo-StepVerdict -Verdict $Verdict -Fingerprint $Fingerprint -Modules $Modules -At (Get-Moment)
     }
     $script:now = Get-Word
 }
@@ -55,25 +56,59 @@ Describe 'Get-CarriedVerdict' {
         Get-CarriedVerdict $script:step | Should -BeNullOrEmpty
     }
     It 'carries nothing from a verdict saved before steps recorded their modules' {
-        $verdict = Get-VerdictFixture
-        $verdict.Remove($script:verdictModulesKey)
-        $script:gateVerdicts[$script:step] = $verdict
+        $script:gateVerdicts[$script:step] = Get-VerdictFixture -Modules $null
         Get-CarriedVerdict $script:step | Should -BeNullOrEmpty
+    }
+    It 'carries nothing from a PASS another library saved with no fingerprint' {
+        $script:gateVerdicts[$script:step] = Get-VerdictFixture -Fingerprint $null
+        Get-CarriedVerdict $script:step | Should -BeNullOrEmpty
+    }
+    It 'carries nothing for a step with no verdict' {
+        Get-CarriedVerdict $script:step | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'ConvertTo-StepVerdictTable' {
+    It 'must-complete: an entry saved without a key reads that key as null' {
+        $step = Get-Name
+        $table = ConvertTo-StepVerdictTable -Parsed @{ $step = @{ $script:verdictVerdictKey = $script:gatePassVerdict } }
+        $table[$step][$script:verdictVerdictKey] | Should -BeExactly $script:gatePassVerdict
+        $table[$step][$script:verdictModulesKey] | Should -BeNullOrEmpty
+        $table[$step][$script:verdictFingerprintKey] | Should -BeNullOrEmpty
+        $table[$step][$script:verdictAtKey] | Should -BeNullOrEmpty
+    }
+    It 'must-keep: every recorded value of a full entry' {
+        $step = Get-Name
+        $saved = Get-VerdictFixture -Modules @(Get-Name)
+        $table = ConvertTo-StepVerdictTable -Parsed @{ $step = $saved }
+        $table[$step][$script:verdictVerdictKey] | Should -BeExactly $saved[$script:verdictVerdictKey]
+        $table[$step][$script:verdictFingerprintKey] | Should -BeExactly $saved[$script:verdictFingerprintKey]
+        $table[$step][$script:verdictModulesKey] | Should -BeExactly $saved[$script:verdictModulesKey]
+        $table[$step][$script:verdictAtKey] | Should -BeExactly $saved[$script:verdictAtKey]
+    }
+    It 'must-drop: an entry that is no table' {
+        ConvertTo-StepVerdictTable -Parsed @{ (Get-Name) = Get-Word } | Should -BeNullOrEmpty
+    }
+    It 'control: a document that is no table reads as no verdicts' {
+        ConvertTo-StepVerdictTable -Parsed (Get-Word) | Should -BeNullOrEmpty
     }
 }
 
 Describe 'Get-RecordedModuleList' {
     It 'returns the modules a verdict recorded' {
         $module = "$(Get-Name)$($script:gateAdapterSuffix)"
-        Get-RecordedModuleList -verdict @{ modules = @($module) } | Should -Be @($module)
+        Get-RecordedModuleList -verdict (Get-VerdictFixture -Modules @($module)) | Should -Be @($module)
     }
     It 'returns an empty list for a step that called none' {
-        $modules = Get-RecordedModuleList -verdict @{ modules = @() }
+        $modules = Get-RecordedModuleList -verdict (Get-VerdictFixture)
         $null -eq $modules | Should -BeFalse
         @($modules) | Should -BeNullOrEmpty
     }
     It 'returns null for a verdict saved before steps recorded them' {
-        Get-RecordedModuleList -verdict @{ verdict = $script:gatePassVerdict } | Should -BeNullOrEmpty
+        Get-RecordedModuleList -verdict (Get-VerdictFixture -Modules $null) | Should -BeNullOrEmpty
+    }
+    It 'returns null for a step with no verdict' {
+        Get-RecordedModuleList -verdict $null | Should -BeNullOrEmpty
     }
 }
 
@@ -109,11 +144,9 @@ Describe 'Carrying on the real step fingerprint' {
         function Get-PassFixture {
             [OutputType([hashtable])]
             param([AllowNull()][string[]]$Using = $script:modules)
-            $verdict = @{ verdict = $script:gatePassVerdict; fingerprint = (Get-StepFingerprint -Name $script:carryStep -modules $Using); at = (Get-Moment) }
-            if ($null -ne $Using) { $verdict[$script:verdictModulesKey] = $Using }
-            return $verdict
+            ConvertTo-StepVerdict -Verdict $script:gatePassVerdict -Fingerprint (Get-StepFingerprint -Name $script:carryStep -modules $Using) -Modules $Using -At (Get-Moment)
         }
-        function Get-StalePass { @{ verdict = $script:gatePassVerdict; fingerprint = (Get-Word); modules = $script:modules; at = (Get-Moment) } }
+        function Get-StalePass { ConvertTo-StepVerdict -Verdict $script:gatePassVerdict -Fingerprint (Get-Word) -Modules $script:modules -At (Get-Moment) }
         function Get-Changed([string]$Path, [string]$Kind = $script:gateInputChanged) { $script:gateChangedInputFormat -f $Path, $Kind }
     }
 
@@ -178,7 +211,7 @@ Describe 'Carrying on the real step fingerprint' {
         }
         It 'names its own last FAIL as the reason, not changed inputs' {
             Reset-Carry @{ $script:source = (Get-Word) }
-            $script:gateVerdicts[$script:carryStep] = @{ verdict = $script:gateFailVerdict; fingerprint = (Get-Word); modules = $script:modules; at = (Get-Moment) }
+            $script:gateVerdicts[$script:carryStep] = ConvertTo-StepVerdict -Verdict $script:gateFailVerdict -Fingerprint (Get-Word) -Modules $script:modules -At (Get-Moment)
             (Get-StepCarryDecision $script:carryStep).reason | Should -BeExactly ($script:gateOwnVerdictReasonFormat -f $script:gateFailVerdict)
         }
         It 'names every input changed since the previous run against an own PASS on other inputs' {
@@ -378,8 +411,8 @@ Describe 'Save-StepVerdict and Revoke-StepVerdict' {
         $script:gateVerdictsFile = Join-Path $TestDrive (Get-Word)
         $revoked = @([string[]]::new((Get-GeneratedCount)) | ForEach-Object { Get-Name })
         $kept = Get-Name
-        $script:gateVerdicts = @{ $kept = @{ verdict = $script:gatePassVerdict } }
-        $revoked | ForEach-Object { $script:gateVerdicts[$_] = @{ verdict = $script:gatePassVerdict } }
+        $script:gateVerdicts = @{ $kept = Get-VerdictFixture }
+        $revoked | ForEach-Object { $script:gateVerdicts[$_] = Get-VerdictFixture }
         $revoked | Revoke-StepVerdict
         @($script:gateVerdicts.Keys) | Should -Be @($kept)
         $script:writes | Should -Be $script:gateVerdictsFile

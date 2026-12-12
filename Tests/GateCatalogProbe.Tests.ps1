@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -7,8 +8,12 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
+    Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGitWithError { throw [InvalidOperationException]::new() }
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
     Mock Move-GateFileOver { throw [InvalidOperationException]::new() }

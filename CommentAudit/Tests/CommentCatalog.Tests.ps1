@@ -1,9 +1,21 @@
 ﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateConsoleIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateProcessIO.ps1')
+    Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
+    Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
+    Mock Find-GateCommandPath { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateCommand { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateScriptToLog { throw [InvalidOperationException]::new() }
     Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
     Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
     Mock Invoke-GateGitWithError { throw [InvalidOperationException]::new() }
@@ -725,5 +737,50 @@ Describe 'Get-CommentCatalog' {
 
     It 'gives every SQL row the Sql language' {
         @($script:rows | Where-Object { $_.Path -eq $script:migration } | ForEach-Object Language | Sort-Object -Unique) | Should -Be @($script:sqlLanguage)
+    }
+}
+
+Describe 'ConvertTo-ScanCrashRow' {
+    It 'must-name: the file, the message and the throw site from the innermost frame' {
+        $rel = Get-Leaf (Get-First @((Get-ScanExtensionMap).Keys))
+        $message = Get-Word
+        $throwFile = Join-Path $TestDrive (Get-Word)
+        $throwLine = Get-GeneratedNumber
+        $trace = @"
+at $(Get-Repo), $($throwFile): line $($throwLine)
+at $(Get-Repo), $(Join-Path $TestDrive (Get-Word)): line $(Get-GeneratedNumber)
+"@
+        $row = ConvertTo-ScanCrashRow -Repo (Get-Repo) -Rel $rel -Lang (Get-Word) -Message $message -Trace $trace
+        ($row.Path, $row.Category, $row.Disposition, $row.Snippet) |
+            Should -Be @($rel, $script:scanCrashedCategory, $script:fixTheScanDisposition, ($script:scanCrashSiteFormat -f $message, $throwFile, $throwLine))
+    }
+    It 'control: a trace with no frame keeps the message alone' {
+        $message = Get-Word
+        (ConvertTo-ScanCrashRow -Repo (Get-Repo) -Rel (Get-Word) -Lang (Get-Word) -Message $message -Trace (Get-Word)).Snippet | Should -Be $message
+    }
+}
+
+Describe 'Invoke-CommentCatalog when one file''s scan throws' {
+    BeforeAll {
+        $script:crashRoot = Join-Path $TestDrive (Get-Word)
+        $extension = Get-First @((Get-ScanExtensionMap).Keys)
+        $script:crashing = [IO.FileInfo](Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
+        $script:scanned = [IO.FileInfo](Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
+        $script:keptCategory = Get-Word
+        Mock Test-GateDirectory { $true }
+        Mock Get-GateItemPath { $Path }
+        Mock Get-CommentScanRoot { $script:crashRoot }
+        Mock Get-CommentScanFile { @($script:crashing, $script:scanned) }
+        Mock Search-CommentFile { throw (Get-Word) } -ParameterFilter { $File.FullName -eq $script:crashing.FullName }
+        Mock Search-CommentFile { [pscustomobject]@{ Repo = $Repo; Path = $Rel; Line = Get-GeneratedNumber; Language = $Lang; Category = $script:keptCategory; Disposition = Get-Word; Snippet = Get-Word } } -ParameterFilter { $File.FullName -eq $script:scanned.FullName }
+        Mock New-GateDirectory { }
+        Mock Write-GateCsv { $script:crashWritten = @($Rows) }
+        $null = Invoke-CommentCatalog -WorkspaceRoot $script:crashRoot -VendorSuppressionIds @() -OutputPath (Join-Path $script:crashRoot (Get-Word))
+    }
+    It 'must-continue: the file after the crash is still scanned and its row written' {
+        @($script:crashWritten | Where-Object Category -ceq $script:keptCategory).Path | Should -Be ([IO.Path]::GetRelativePath($script:crashRoot, $script:scanned.FullName))
+    }
+    It 'must-report: the crashing file is a scan-crashed row' {
+        @($script:crashWritten | Where-Object Category -ceq $script:scanCrashedCategory).Path | Should -Be ([IO.Path]::GetRelativePath($script:crashRoot, $script:crashing.FullName))
     }
 }

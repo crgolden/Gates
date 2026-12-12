@@ -1,4 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
+Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
@@ -70,7 +71,7 @@ Describe 'Get-SonarAnalysisScope' {
 
 Describe 'Get-SonarAnalysisVerdict' {
     BeforeAll {
-        function ConvertTo-Wire($Value) { $Value | ConvertTo-FixtureJson | ConvertFrom-Json }
+        function ConvertTo-Wire($Value) { Read-SonarResponse ($Value | ConvertTo-FixtureJson) }
     }
     BeforeEach { $script:scope = Get-Word }
 
@@ -100,6 +101,12 @@ Describe 'Get-SonarAnalysisVerdict' {
         $verdict = Get-SonarAnalysisVerdict -measures $null -report (ConvertTo-Wire (Get-Report @($issue))) -Scope $script:scope
         $verdict.Failed | Should -BeTrue
         $verdict.Lines | Should -Contain ($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $issue.line, $issue.rule, $issue.message)
+    }
+    It 'must-block: an issue Sonar files on no line is named at its file' {
+        $issue = @{ rule = (Get-Word); component = "$(Get-Name):$(Get-Word)"; message = (Get-Word) }
+        $verdict = Get-SonarAnalysisVerdict -measures $null -report (ConvertTo-Wire (Get-Report @($issue))) -Scope $script:scope
+        $verdict.Failed | Should -BeTrue
+        $verdict.Lines | Should -Contain ($script:sonarIssueAnnotation -f (Get-SonarComponentPath $issue.component), $null, $issue.rule, $issue.message)
     }
     It 'must-block: an issue search with no total fails' {
         $report = ConvertTo-Wire @{ issues = @() }
