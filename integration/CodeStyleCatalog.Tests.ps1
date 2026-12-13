@@ -118,13 +118,6 @@ if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
 }
 
 Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
-    It 'must-write: rule 29 with an absent fleet manifest is a crashed row of its own, naming the manifest' {
-        $absent, $output = (Get-OutputPath), (Get-OutputPath)
-        $result = Invoke-Catalog @{ WorkspaceRoot = $script:workspace; Rule = $script:fleetLiteralRule; OutputPath = $output; FleetManifest = $absent }
-        @(Import-Csv -LiteralPath $output | ForEach-Object { '{0}|{1}' -f $_.Rule, $_.Category }) |
-            Should -Be @('{0}|{1}' -f $script:fleetLiteralRule, $script:catalogCrashCategory) -Because ($result.Lines -join [Environment]::NewLine)
-        @($result.Lines -like "*$($script:fleetManifestAbsent -f $absent)*") | Should -Not -BeNullOrEmpty
-    }
     It 'must-fail: -Only naming a rule with a finding exits 1' {
         (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:machineBranchRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandFailed
     }

@@ -71,8 +71,11 @@ function Get-HostOutputLine($Tree, [string[]]$Lines, [scriptblock]$Judge, [strin
 
 function Get-HostOutputFinding([string[]]$Lines, [bool]$IsTest) {
     $tree = [Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
-    Get-HostOutputLine -Tree $tree -Lines $Lines -Judge { param($n) Test-UnsilencedWrite $n } -Category $script:unsilencedCategory -Disposition $script:unsilencedDisposition
+    Get-HostOutputLine -Tree $tree -Lines $Lines -Category $script:unsilencedCategory -Disposition $script:unsilencedDisposition -Judge { param($n)
+        ($n -is [Management.Automation.Language.CommandAst] -or $n -is [Management.Automation.Language.InvokeMemberExpressionAst]) -and (Test-UnsilencedWrite $n) }
     if ($IsTest) {
-        Get-HostOutputLine -Tree $tree -Lines $Lines -Judge { param($n) Test-WhatIfRun $n } -Category $script:whatIfCategory -Disposition $script:whatIfDisposition
+        Get-HostOutputLine -Tree $tree -Lines $Lines -Category $script:whatIfCategory -Disposition $script:whatIfDisposition -Judge { param($n)
+            ($n -is [Management.Automation.Language.CommandParameterAst] -or $n -is [Management.Automation.Language.HashtableAst] -or
+                $n -is [Management.Automation.Language.AssignmentStatementAst]) -and (Test-WhatIfRun $n) }
     }
 }

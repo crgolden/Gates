@@ -142,6 +142,7 @@ Describe 'Save-GateRun' {
         $script:written = $null
         $script:gateCurrentStep = $null
         $script:gateCurrentStepStartedAt = $null
+        $script:gateProcessStartedAt = $null
         Mock Test-GateRecordIsLanding { $false }
         $script:writes = [Collections.Generic.List[string]]::new()
         Mock Write-GateStateFile { $script:writes.Add($path); $script:written = $json | ConvertFrom-Json -AsHashtable }
@@ -170,6 +171,17 @@ Describe 'Save-GateRun' {
         $script:written.currentStep | Should -BeNullOrEmpty
         $script:written.currentStepStartedAt | Should -BeNullOrEmpty
         $script:written.completedAt | Should -Not -BeNullOrEmpty
+    }
+    It 'must-record: the record carries the start time of the process running it, beside its pid' {
+        $script:gateProcessStartedAt = Get-Word
+        Save-GateRun $script:gateRunningVerdict
+        $script:written.processStartedAt | Should -Be $script:gateProcessStartedAt
+        $script:written.pid | Should -Be $PID
+    }
+    It 'control: saving a record reads no process, since the start time is taken once when the run starts' {
+        $script:gateProcessStartedAt = Get-Word
+        Save-GateRun (Get-Name)
+        Should -Not -Invoke Get-GateProcess
     }
     It 'must-name: the record names the machine its machine-name variable holds' {
         $machine = Get-Name

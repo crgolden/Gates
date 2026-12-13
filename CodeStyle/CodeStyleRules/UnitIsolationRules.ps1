@@ -140,8 +140,8 @@ function Test-PowerShellExternalCommandName([string]$Name) {
     $Name -match '-' -and $script:powerShellPureCommands -notcontains $Name -and $script:pesterCommands -notcontains $Name
 }
 
-function Test-PowerShellIoCommandName([string]$Name, [string[]]$Names) {
-    if ($Names -contains $Name) { return $false }
+function Test-PowerShellIoCommandName([string]$Name, [Collections.Generic.HashSet[string]]$Names) {
+    if ($Names.Contains($Name)) { return $false }
     (Test-PowerShellNativeName -Name $Name) -or (Test-PowerShellExternalCommandName -Name $Name)
 }
 
@@ -177,8 +177,21 @@ function Get-PowerShellDefinedName([System.Management.Automation.Language.Ast]$A
             ForEach-Object Name)
 }
 
+$script:powerShellTextJoin = "`n"
+$script:powerShellRepoNameCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+$script:powerShellDotSourceCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+$script:powerShellSourceFactCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+
+function ConvertTo-PowerShellNameSet([string[]]$Names) {
+    , [Collections.Generic.HashSet[string]]::new([string[]]@($Names | Where-Object { $_ }), [StringComparer]::OrdinalIgnoreCase)
+}
+
 function Get-PowerShellRepoName([string[]]$Lines) {
-    Get-PowerShellDefinedName -Ast (ConvertTo-PowerShellAst -Lines $Lines)
+    $text = $Lines -join $script:powerShellTextJoin
+    if (-not $script:powerShellRepoNameCache.ContainsKey($text)) {
+        $script:powerShellRepoNameCache[$text] = @(Get-PowerShellDefinedName -Ast (ConvertTo-PowerShellAst -Lines $Lines))
+    }
+    $script:powerShellRepoNameCache[$text]
 }
 
 function ConvertTo-PowerShellTypeKey([Type]$Type) {
@@ -201,9 +214,9 @@ function Get-PowerShellTypeCandidate([string]$Key) {
     if (-not $Key.StartsWith($script:powerShellSystemNamespace, [StringComparison]::Ordinal)) { "$script:powerShellSystemNamespace$Key" }
 }
 
-function Test-PowerShellPureType([string]$Key, [string]$Member, [string[]]$Names, [bool]$ArgumentFreeConstructor) {
+function Test-PowerShellPureType([string]$Key, [string]$Member, [Collections.Generic.HashSet[string]]$Names, [bool]$ArgumentFreeConstructor) {
     foreach ($candidate in @(Get-PowerShellTypeCandidate -Key $Key)) {
-        if ($Names -contains $candidate -or $script:powerShellPureTypes -contains $candidate) { return $true }
+        if ($Names.Contains($candidate) -or $script:powerShellPureTypes -contains $candidate) { return $true }
         if ($Member -and $script:powerShellPureMembers -contains "$candidate$script:powerShellMemberSeparator$Member") { return $true }
         if ($ArgumentFreeConstructor -and $script:powerShellPureConstructors -contains $candidate) { return $true }
     }
@@ -230,7 +243,7 @@ function Get-PowerShellCallOperatorIoName([System.Management.Automation.Language
     return $(if ($computed) { $null } else { "& $($target.Extent.Text)" })
 }
 
-function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Names) {
+function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.CommandAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
     if (Test-PowerShellSplatted -Node $Node) { return $script:powerShellNewObjectCommand }
     $bound = Get-PowerShellBoundParameter -Node $Node
     if ($null -eq $bound -or -not $bound.ContainsKey($script:powerShellNewObjectTypeParameter)) { return $script:powerShellNewObjectCommand }
@@ -242,17 +255,17 @@ function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.Co
     return $(if (Test-PowerShellPureType -Key $key -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "$script:powerShellNewObjectCommand $written" })
 }
 
-function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Names) {
+function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
     if ($Node.InvocationOperator -eq 'Dot') { return $null }
     if ($Node.InvocationOperator -eq 'Ampersand') { return Get-PowerShellCallOperatorIoName -Node $Node }
     $name = $Node.GetCommandName()
-    if (-not $name -or $Names -contains $name) { return $null }
+    if (-not $name -or $Names.Contains($name)) { return $null }
     if (Test-PowerShellIoCommandName -Name $name -Names $Names) { return $name }
     if ($name -eq $script:powerShellNewObjectCommand) { return Get-PowerShellNewObjectIoName -Node $Node -Names $Names }
     return $(if (Test-PowerShellIoParameter -Node $Node -Name $name) { $name } else { $null })
 }
 
-function Get-PowerShellStaticIoName([System.Management.Automation.Language.MemberExpressionAst]$Node, [string[]]$Names) {
+function Get-PowerShellStaticIoName([System.Management.Automation.Language.MemberExpressionAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
     if (-not $Node.Static) { return $null }
     $member = if ($Node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Node.Member.Value } else { $null }
     if ($Node.Expression -isnot [System.Management.Automation.Language.TypeExpressionAst] -or -not $member) { return "$($Node.Expression.Extent.Text)$script:powerShellMemberSeparator" }
@@ -261,12 +274,12 @@ function Get-PowerShellStaticIoName([System.Management.Automation.Language.Membe
     return $(if (Test-PowerShellPureType -Key $key -Member $member -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "[$key]$script:powerShellMemberSeparator$member" })
 }
 
-function Get-PowerShellCastIoName([System.Management.Automation.Language.ConvertExpressionAst]$Node, [string[]]$Names) {
+function Get-PowerShellCastIoName([System.Management.Automation.Language.ConvertExpressionAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
     $key = Get-PowerShellTypeKey -TypeName $Node.Type.TypeName
     return $(if ((Test-PowerShellPureType -Key $key -Names $Names) -or (Test-PowerShellMixedType -Key $key)) { $null } else { "[$key]" })
 }
 
-function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, [string[]]$Names) {
+function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, [Collections.Generic.HashSet[string]]$Names) {
     if ($Node -is [System.Management.Automation.Language.CommandAst]) { return Get-PowerShellCommandIoName -Node $Node -Names $Names }
     if ($Node -is [System.Management.Automation.Language.MemberExpressionAst]) { return Get-PowerShellStaticIoName -Node $Node -Names $Names }
     if ($Node -is [System.Management.Automation.Language.ConvertExpressionAst]) { return Get-PowerShellCastIoName -Node $Node -Names $Names }
@@ -275,7 +288,7 @@ function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, 
 
 function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind, [string[]]$RepoNames = @()) {
     $ast = ConvertTo-PowerShellAst -Lines $Lines
-    $names = @(Get-PowerShellDefinedName -Ast $ast) + @($RepoNames)
+    $names = ConvertTo-PowerShellNameSet -Names (@(Get-PowerShellDefinedName -Ast $ast) + @($RepoNames))
     $seen = @{}
     foreach ($mock in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Mock' }, $true)) {
         $target = $mock.CommandElements | Select-Object -Skip 1 | Where-Object {
@@ -286,7 +299,9 @@ function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind, [string[]]$Rep
         }
     }
     $verdict = if ($Kind -eq $script:powerShellUnitTestKind) { $script:unitTestIoCheck } else { $script:logicIoCheck }
-    foreach ($node in $ast.FindAll({ $true }, $true)) {
+    foreach ($node in $ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -or $n -is [System.Management.Automation.Language.MemberExpressionAst] -or
+                $n -is [System.Management.Automation.Language.ConvertExpressionAst] }, $true)) {
         $name = Get-PowerShellIoName -Node $node -Names $names
         if (-not $name) { continue }
         $line = $node.Extent.StartLineNumber
@@ -305,6 +320,12 @@ function Get-PowerShellCommandAst([System.Management.Automation.Language.Ast]$As
 }
 
 function Get-PowerShellDotSource([string[]]$Lines) {
+    $text = $Lines -join $script:powerShellTextJoin
+    if (-not $script:powerShellDotSourceCache.ContainsKey($text)) { $script:powerShellDotSourceCache[$text] = @(Get-PowerShellParsedDotSource -Lines $Lines) }
+    $script:powerShellDotSourceCache[$text]
+}
+
+function Get-PowerShellParsedDotSource([string[]]$Lines) {
     foreach ($command in @(Get-PowerShellCommandAst -Ast (ConvertTo-PowerShellAst -Lines $Lines))) {
         if ($command.InvocationOperator -ne 'Dot') { continue }
         $leaf = $command.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
@@ -331,6 +352,17 @@ function Add-PowerShellCalledName($Called, [System.Management.Automation.Languag
     }
 }
 
+function Get-PowerShellSourceFact([string[]]$Lines) {
+    $text = $Lines -join $script:powerShellTextJoin
+    if (-not $script:powerShellSourceFactCache.ContainsKey($text)) {
+        $sourceAst = ConvertTo-PowerShellAst -Lines $Lines
+        $called = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Add-PowerShellCalledName -Called $called -Ast $sourceAst
+        $script:powerShellSourceFactCache[$text] = [pscustomobject]@{ Functions = @(Get-PowerShellFunctionName -Ast $sourceAst -Nested $false); Called = @($called) }
+    }
+    $script:powerShellSourceFactCache[$text]
+}
+
 function Get-PowerShellDotSourceWalk([string[]]$Lines, [scriptblock]$Lookup) {
     $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $queue = [Collections.Generic.Queue[object]]::new()
@@ -353,12 +385,12 @@ function Get-PowerShellAdapterReachFinding([string[]]$Lines, [hashtable]$Sources
     Add-PowerShellCalledName -Called $called -Ast $ast
     $adapters = [ordered]@{}
     foreach ($source in @(Get-PowerShellDotSourceWalk -Lines $Lines -Lookup { param($Name) $Sources[$Name] })) {
-        $sourceAst = ConvertTo-PowerShellAst -Lines $source.Lines
+        $fact = Get-PowerShellSourceFact -Lines $source.Lines
         if (-not (Test-PowerShellAdapterFile -Name $source.Name -RelPath $source.Name)) {
-            Add-PowerShellCalledName -Called $called -Ast $sourceAst
+            $called.UnionWith([string[]]$fact.Called)
             continue
         }
-        foreach ($definition in @(Get-PowerShellFunctionName -Ast $sourceAst -Nested $false)) {
+        foreach ($definition in $fact.Functions) {
             if (-not $adapters.Contains($definition)) { $adapters[$definition] = $source }
         }
     }

@@ -50,6 +50,7 @@ when it ends:
 |---|---|
 | `repo`, `repoPath`, `machine`, `session` | the manifest's `Repo`, the checkout, `COMPUTERNAME`, and the owner (`GATE_OWNER_VARIABLE`) or null |
 | `pid` | the process running the gate, so the caller that started it tells its own run from an earlier one |
+| `processStartedAt` | that process's start time, ISO 8601 UTC in .NET's round-trip (`o`) form, taken once when the run starts, or null when it could not be read; a `RUNNING` record whose pid now runs with another start time is a run killed in flight, its pid reused |
 | `verdict` | `RUNNING` while the run is in flight, and still after a run killed in flight; at its end `PASSED`, `FAILED`, `DRIFTED` (the checkout changed under the run, so no verdict holds for it) or `SUPERSEDED` (a landing holds the tree) |
 | `startedAt`, `completedAt` | ISO 8601 UTC; `completedAt` is null while `RUNNING` |
 | `currentStep`, `currentStepStartedAt` | the step in flight while `RUNNING`, else null |

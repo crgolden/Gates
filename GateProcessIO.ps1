@@ -110,6 +110,6 @@ function Invoke-GateCommandWithError([string]$Command, [string[]]$Arguments) {
 
 function Invoke-GateScriptToLog([string]$Script, [string[]]$Arguments, [string]$LogPath) {
     $global:LASTEXITCODE = $null
-    & pwsh -File $Script @Arguments *> $LogPath
+    & pwsh -File $Script @Arguments *>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $LogPath | ForEach-Object { Write-Information -MessageData $_ }
     $global:LASTEXITCODE
 }

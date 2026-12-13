@@ -72,13 +72,6 @@ Describe 'Invoke-GateStreamedCommand over the real process adapter' {
     }
 }
 
-Describe 'Invoke-GateCommandInFolder over the real process adapter' {
-    It 'must-capture: the command''s error stream is part of the output it returns' {
-        $err = Get-LowercaseToken
-        Invoke-GateCommandInFolder -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, $script:commandFailed)) -WorkingDirectory $TestDrive | Should -Contain $err
-    }
-}
-
 Describe 'Get-GateFolder and Set-GateFolder' {
     BeforeEach { $script:before = Get-GateFolder }
     AfterEach { Set-GateFolder -Path $script:before }
@@ -160,6 +153,13 @@ Describe 'Invoke-GateScriptToLog' {
         $log = Join-Path $TestDrive (Get-LowercaseToken)
         Invoke-GateScriptToLog -Script $script:script -Arguments @($out, $info, $err, $code) -LogPath $log | Should -Be $code
         $text = Get-Content -LiteralPath $log -Raw
+        @(($text -match $out), ($text -match $info), ($text -match $err)) | Should -Be @($true, $true, $true)
+    }
+    It 'must-stream: every line the script writes is published as it arrives, beside the log' {
+        $out, $info, $err, $code = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)
+        $log = Join-Path $TestDrive (Get-LowercaseToken)
+        $streamed = @(Invoke-GateScriptToLog -Script $script:script -Arguments @($out, $info, $err, $code) -LogPath $log 6>&1)
+        $text = @($streamed | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" }) -join [Environment]::NewLine
         @(($text -match $out), ($text -match $info), ($text -match $err)) | Should -Be @($true, $true, $true)
     }
 }

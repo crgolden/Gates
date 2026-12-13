@@ -5,6 +5,7 @@ $script:gateRepoPath = $null
 $script:gateRepoName = $null
 $script:gateStartedAt = $null
 $script:gateStartedAtMs = $null
+$script:gateProcessStartedAt = $null
 $script:gateRunRows = [Collections.Generic.List[object]]::new()
 $script:gateCurrentStep = $null
 $script:gateCurrentStepStartedAt = $null
@@ -14,7 +15,7 @@ $script:gateTree = $null
 $script:gateVerdictsLeaf = '{0}.{1}.json'
 $script:gateRecordLeaf = '{0}.{1}.last.json'
 $script:gateStagingFormat = '{0}.{1}.tmp'
-$script:gateWriteFailed = 'GATE: FAILED (could not write {0}: {1})'
+$script:gateWriteFailed = 'GATE: FAILED (could not write {0}: {1}; a process that opens a record without delete sharing makes its replace fail, so that reader breaks the record contract in SCHEMA.md)'
 $script:gateTreeScratchPrefix = 'gate-tree-'
 $script:gitIndexName = 'index'
 $script:gitIndexPathArguments = @('rev-parse', '--git-path', $script:gitIndexName)
@@ -55,6 +56,7 @@ function Save-GateRun([string]$verdict) {
         startedAt   = $script:gateStartedAt
         completedAt = if ($running) { $null } else { (Get-Date).ToUniversalTime().ToString($script:gateMomentFormat) }
         pid         = $PID
+        processStartedAt = $script:gateProcessStartedAt
         currentStep = if ($running) { $script:gateCurrentStep } else { $null }
         currentStepStartedAt = if ($running) { $script:gateCurrentStepStartedAt } else { $null }
         slotReleased = $running -and $script:gateSlotReleased
@@ -201,6 +203,7 @@ function Initialize-GateState([string]$repo, [string]$repoPath, [string]$directo
     $script:gateRepoPath = $repoPath
     $script:gateStartedAt = (Get-Date).ToUniversalTime().ToString($script:gateMomentFormat)
     $script:gateStartedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $script:gateProcessStartedAt = Get-GateProcessStart -ProcessId $PID
     $script:gateLandingFile = Get-GateLandingFile -repoPath $repoPath -directory $directory -leaf $recordLeaf
     Read-PreviousGateRun
     Invoke-OriginFastForward $repoPath
