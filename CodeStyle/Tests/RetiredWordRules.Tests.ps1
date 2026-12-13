@@ -12,7 +12,7 @@ BeforeAll {
     $script:use = "$script:retired$(Get-CapitalizedWord)"
     $script:widget = [pscustomobject]@{ Name = $script:name; Spellings = @("\b$script:retired\b(?!$script:use)"); Use = $script:use }
     function Get-RetiredFound([string[]]$Lines) { @(Get-RetiredWordLine -Lines $Lines -Word $script:widget | ForEach-Object Raw) }
-    function ConvertTo-FixtureFile([string]$Name) { [IO.FileInfo]::new((Join-Path $TestDrive $Name)) }
+    function ConvertTo-FixtureFile([string]$Name) { Join-Path $TestDrive $Name }
 }
 
 Describe 'ConvertTo-RetiredWord' {
@@ -53,9 +53,9 @@ Describe 'Get-RetiredWordLine' {
 
 Describe 'Test-RetiredWordFile' {
     It 'must-read: a file of any extension the rule reads (<_>)' -ForEach @($script:retiredWordExtensions) {
-        Test-RetiredWordFile -File (ConvertTo-FixtureFile "$(Get-LowercaseToken)$($_)") | Should -BeTrue
+        Test-RetiredWordFile -Path (ConvertTo-FixtureFile "$(Get-LowercaseToken)$($_)") | Should -BeTrue
     }
     It 'control: the repo''s own code-style.psd1, which spells every retired word to declare it' {
-        Test-RetiredWordFile -File (ConvertTo-FixtureFile $script:retiredWordSettingsFile) | Should -BeFalse
+        Test-RetiredWordFile -Path (ConvertTo-FixtureFile $script:retiredWordSettingsFile) | Should -BeFalse
     }
 }

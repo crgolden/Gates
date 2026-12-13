@@ -13,13 +13,12 @@ function Install-GateDependency {
     param([Parameter(Mandatory, ValueFromPipeline)]$Module)
     process {
         $version = [string]$Module.version
-        $have = @(Get-Module -ListAvailable -Name $Module.name | Where-Object { [string]$_.Version -eq $version })
+        $have = @(Get-GateAvailableModule -Name $Module.name | Where-Object { [string]$_.Version -eq $version })
         if ($have.Count) {
             return [pscustomobject]@{ Name = $Module.name; Version = $version; State = $script:dependencyPresent; Detail = $null }
         }
         try {
-            Install-Module -Name $Module.name -RequiredVersion $version -Scope $script:dependencyScope -Repository $script:dependencyRepository `
-                -Force -SkipPublisherCheck -AllowClobber -ErrorAction Stop
+            Install-GateModule -Name $Module.name -RequiredVersion $version -Scope $script:dependencyScope -Repository $script:dependencyRepository
             [pscustomobject]@{ Name = $Module.name; Version = $version; State = $script:dependencyInstalled; Detail = $null }
         } catch {
             [pscustomobject]@{ Name = $Module.name; Version = $version; State = $script:dependencyFailed; Detail = $_.Exception.Message }

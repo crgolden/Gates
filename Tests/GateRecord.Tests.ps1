@@ -66,6 +66,8 @@ BeforeAll {
     Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Copy-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
+    Mock Get-GateProcess { throw [InvalidOperationException]::new() }
+    Mock Get-GateTempFolder { throw [InvalidOperationException]::new() }
     Mock Test-GateFile { $script:files.ContainsKey($Path) }
     Mock Test-GatePath { $script:files.ContainsKey($Path) }
     Mock Read-GateFileText { $script:files[$Path] }

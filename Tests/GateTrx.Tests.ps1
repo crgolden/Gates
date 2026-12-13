@@ -55,7 +55,7 @@ Describe 'Test-Trx' {
     }
     It 'records the module that defines it, so an edit to that file reruns the steps that called it' {
         Test-Trx -Name $script:step -trx $script:trx -exit $script:commandSucceeded -floor $script:floor
-        $script:modules | Should -Be (Split-Path -Leaf (Get-Command Test-Trx).ScriptBlock.File)
+        $script:modules | Should -Be (Split-Path -Leaf ${function:Test-Trx}.File)
     }
     It 'passes a TRX whose counters carry no notExecuted and which lists no results' {
         $script:trxText = @"

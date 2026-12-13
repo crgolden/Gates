@@ -103,7 +103,7 @@ function Get-WhereItRunsRow([object[]]$Entries, [int[]]$Rules, [scriptblock]$Rea
 function Get-RetiredWordRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]$Read, [scriptblock]$ReadLines) {
     $cache = @{}
     foreach ($entry in $Entries) {
-        if (-not (Test-RetiredWordFile -File $entry.File)) { continue }
+        if (-not (Test-RetiredWordFile -Path $entry.File.FullName)) { continue }
         $words = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:retiredWordSettingsFile -Convert { ConvertTo-RetiredWord $args[0] } -Exists $Exists -Read $Read)
         if (-not $words.Count) { continue }
         $lines = @(& $ReadLines $entry)
@@ -169,26 +169,44 @@ function Get-PowerShellTestDataRow([object[]]$Entries, [scriptblock]$ReadLines, 
     }
 }
 
+function Get-RepoNameIndex([object[]]$Entries, $Repo, [scriptblock]$ReadLines) {
+    $production = @($Entries | Where-Object {
+            $script:powerShellExtensions -contains $_.File.Extension -and $_.Area -eq $script:scanProductionArea -and -not $_.IsTest -and [string]$_.Repo -eq [string]$Repo })
+    @($production | ForEach-Object { Get-PowerShellRepoName -Lines @(& $ReadLines $_) }) | Sort-Object -Unique
+}
+
+function Get-UnitTestSource([string[]]$Lines, [object[]]$Known, $Repo, [scriptblock]$ReadLines) {
+    $sources = @{}
+    $read = {
+        param($Name)
+        $match = Select-RepoFileByName -Entries $Known -Name $Name -Repo $Repo
+        if ($match) { & $ReadLines $match }
+    }
+    foreach ($source in @(Get-PowerShellDotSourceWalk -Lines $Lines -Lookup $read)) { $sources[$source.Name] = $source.Lines }
+    return $sources
+}
+
 function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines, [object[]]$Lookup = $Entries) {
     $judged = @($Entries | Where-Object { $script:unitIsolationExtensions -contains $_.File.Extension })
     $known = @($Lookup | Where-Object { $script:unitIsolationExtensions -contains $_.File.Extension })
+    $repoNames = @{}
     foreach ($entry in $judged) {
         $code = Get-JudgedCode -Extension $entry.File.Extension -Lines @(& $ReadLines $entry)
         $kind = Get-UnitIsolationKind -Extension $code.Extension -Name $entry.File.Name -Area $entry.Area -IsTest $entry.IsTest -RelPath $entry.Rel
         if (-not $kind) { continue }
         $lines = $code.Lines
-        $findings = @(Get-UnitIsolationLine -Kind $kind -Lines $lines)
-        if ($kind -eq $script:powerShellUnitTestKind) {
-            $sources = @{}
-            $repo = $entry.Repo
-            $read = {
-                param($Name)
-                $match = Select-RepoFileByName -Entries $known -Name $Name -Repo $repo
-                if ($match) { & $ReadLines $match }
-            }
-            foreach ($source in @(Get-PowerShellDotSourceWalk -Lines $lines -Lookup $read)) { $sources[$source.Name] = $source.Lines }
-            $findings += @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $sources)
+        $names = @()
+        $sources = @{}
+        if ($kind.StartsWith($script:powerShellKindPrefix)) {
+            if (-not $repoNames.ContainsKey([string]$entry.Repo)) { $repoNames[[string]$entry.Repo] = @(Get-RepoNameIndex -Entries $known -Repo $entry.Repo -ReadLines $ReadLines) }
+            $names = $repoNames[[string]$entry.Repo]
         }
+        if ($kind -eq $script:powerShellUnitTestKind) {
+            $sources = Get-UnitTestSource -Lines $lines -Known $known -Repo $entry.Repo -ReadLines $ReadLines
+            $names = @($names) + @($sources.Values | ForEach-Object { Get-PowerShellRepoName -Lines @($_) })
+        }
+        $findings = @(Get-UnitIsolationLine -Kind $kind -Lines $lines -RepoNames $names)
+        if ($kind -eq $script:powerShellUnitTestKind) { $findings += @(Get-PowerShellAdapterReachFinding -Lines $lines -Sources $sources) }
         foreach ($finding in $findings) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:unitIsolationRule -Finding $finding }
     }
 }
@@ -196,9 +214,9 @@ function Get-UnitIsolationRow([object[]]$Entries, [scriptblock]$ReadLines, [obje
 function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]$Read, [scriptblock]$ReadLines) {
     $cache = @{}
     foreach ($entry in $Entries) {
-        $file = $entry.File
+        $path = $entry.File.FullName
         $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:onePlaceSettingsFile -Convert { ConvertTo-OnePlaceValue $args[0] } -Exists $Exists -Read $Read |
-                Where-Object { Test-OnePlaceFile -File $file -Value $_ })
+                Where-Object { Test-OnePlaceFile -Path $path -Value $_ })
         if (-not $values.Count -or -not (Test-RuleJudgesFile -Rule $script:onePlaceRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         $lines = @(& $ReadLines $entry)
         foreach ($value in $values) {
@@ -209,7 +227,7 @@ function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]
 
 function Get-LocalRunRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if (-not (Test-LocalRunFile -File $entry.File)) { continue }
+        if (-not (Test-LocalRunFile -Path $entry.File.FullName)) { continue }
         foreach ($finding in @(Get-LocalRunFileFinding -RelPath $entry.Rel -Name $entry.File.Name -Lines @(& $ReadLines $entry))) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:localRunRule -Finding $finding }
     }
 }

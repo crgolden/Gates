@@ -17,7 +17,7 @@ BeforeAll {
         Spellings = @([regex]::Escape($script:firstSpelling), [regex]::Escape($script:secondSpelling))
     }
     function Get-SpellingFound([string[]]$Lines) { @(Get-OnePlaceSpellingLine -Lines $Lines -Value $script:value | ForEach-Object Raw) }
-    function Test-ValueFile([string]$Name) { Test-OnePlaceFile -File ([IO.FileInfo]::new((Join-Path (Get-LowercaseToken) $Name))) -Value $script:value }
+    function Test-ValueFile([string]$Name) { Test-OnePlaceFile -Path (Join-Path (Get-LowercaseToken) $Name) -Value $script:value }
 }
 
 Describe 'ConvertTo-OnePlaceValue' {

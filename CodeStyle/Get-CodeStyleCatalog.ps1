@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$WorkspaceRoot = (Get-Location).Path,
+    [string]$WorkspaceRoot,
     [Parameter(Mandatory)][string]$OutputPath,
     [int[]]$Rule = @(1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31),
     [string]$Repo,
@@ -106,6 +106,7 @@ trap {
 }
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) { $WorkspaceRoot = Get-GateFolder }
 
 if ($Only) {
     if ($Only -notmatch '^\d+$' -or [int]$Only -notin $Rule) {
@@ -119,6 +120,10 @@ if ($Only) {
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
 . "$PSScriptRoot\..\Shared\ScanListing.ps1"
+. "$PSScriptRoot\..\Shared\PureCommands.ps1"
+$sharedFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared'
+$scanScopeHelper = Join-Path $sharedFolder 'ScanScopeHelper.ps1'
+$pureCommandList = Join-Path $sharedFolder 'PureCommands.ps1'
 
 if ($RepoPath) {
     $RepoPath = Get-GateItemPath -Path $RepoPath
@@ -137,8 +142,8 @@ $script:catalogRepo = if ($Repo) { $Repo } else { Split-Path -Leaf $WorkspaceRoo
 
 $rows = New-Object System.Collections.Generic.List[object]
 
-function Test-Excluded([System.IO.FileInfo]$file) {
-    Test-ExcludedScanPath -Path $file.FullName
+function Test-Excluded([string]$Path) {
+    Test-ExcludedScanPath -Path $Path
 }
 
 function Get-RepoRootForFile([string]$repo, [string]$relPath) {
@@ -158,9 +163,9 @@ function Get-RepoStringTypeFact([string]$repo, [string]$relPath) {
     $repoRoot = Get-RepoRootForFile -repo $repo -relPath $relPath
     if (-not $script:StringTypeFactCache.ContainsKey($repoRoot)) {
         $projects = @(Get-ScanItem -ScanRoot $repoRoot -Filter (Get-ProjectFileFilter) |
-                Where-Object { -not (Test-Excluded -file $_) } | ForEach-Object { Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue })
+                Where-Object { -not (Test-Excluded -Path $_.FullName) } | ForEach-Object { Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue })
         $sources = @(Get-ScanItem -ScanRoot $repoRoot -Filter '*.cs' |
-                Where-Object { -not (Test-Excluded -file $_) } | ForEach-Object {
+                Where-Object { -not (Test-Excluded -Path $_.FullName) } | ForEach-Object {
                 [pscustomobject]@{ Rel = $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\'); Text = Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue }
             } | Where-Object Text)
         $script:StringTypeFactCache[$repoRoot] = Get-StringTypeRepoFact -ProjectTexts $projects -CSharpFiles $sources
@@ -228,7 +233,7 @@ $scanRoot = if ($RepoPath) { $RepoPath } elseif ($Repo) { Join-Path $WorkspaceRo
 if (-not (Test-GateDirectory -Path $scanRoot)) { throw "Repo '$Repo' is not a directory under $WorkspaceRoot." }
 $walked = @(Get-ScanItem -ScanRoot $scanRoot |
     Where-Object {
-        (Test-CatalogScanFile -File $_ -Catalog 'Code-style catalog') -and -not (Test-Excluded -file $_)
+        (Test-CatalogScanFile -Path $_.FullName -Catalog 'Code-style catalog') -and -not (Test-Excluded -Path $_.FullName)
     })
 $extMap = Get-ScanExtensionMap
 $inScope = @($walked | Where-Object { $extMap.ContainsKey($_.Extension) })
@@ -243,7 +248,7 @@ $files = @(Select-ScanPath -Items @($inScope | Where-Object { $script:lineScanEx
 if ($Rule -contains 11) {
     Invoke-TimedPhase -Phase 'copied production text' -Body {
         $copyFiles = @($inScope | Where-Object { $script:copyScanExtensions -contains $_.Extension } | ForEach-Object {
-                ConvertTo-CopyScanFile -File $_ -Repo (Get-RepoName -fullPath $_.FullName -root $WorkspaceRoot) -Rel $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\') -Text (Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue)
+                ConvertTo-CopyScanFile -Path $_.FullName -Repo (Get-RepoName -fullPath $_.FullName -root $WorkspaceRoot) -Rel $_.FullName.Substring($WorkspaceRoot.Length).TrimStart('\') -Text (Read-GateFileText -Path $_.FullName -ErrorAction SilentlyContinue)
             })
         Invoke-CopiedProductionTextScan -Files $copyFiles | Add-Row
     }
@@ -261,7 +266,7 @@ if ($Rule -contains 11 -or $Rule -contains 12) {
 
 . (Join-Path $PSScriptRoot 'CodeStyleRules\RowCache.ps1')
 $rowCachePath = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($OutputPath))) 'code-style-catalog-rows.json'
-$codeDigest = Get-CatalogCodeDigest -Path (@($PSCommandPath, "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1") +
+$codeDigest = Get-CatalogCodeDigest -Path (@($PSCommandPath, $scanScopeHelper, $pureCommandList) +
     @(Get-GateChildFile -Path (Join-Path $PSScriptRoot 'CodeStyleRules') -Filter '*.ps1'))
 $texts = @{}
 foreach ($f in $files) { $texts[$f.FullName] = Read-GateFileText -Path $f.FullName -ErrorAction SilentlyContinue }
@@ -312,12 +317,12 @@ function Get-RuleScanFile([scriptblock]$Include, [switch]$DirectoriesOnly, [swit
     return @(Select-ScanPath -Items $items -PathSet $scanPaths)
 }
 
-function Get-RuleFileEntry([System.IO.FileInfo]$File) {
-    ConvertTo-RuleFileEntry -File $File -WorkspaceRoot $WorkspaceRoot -RepoPath $RepoPath -Repo $Repo
+function Get-RuleFileEntry([string]$Path) {
+    ConvertTo-RuleFileEntry -Path $Path -WorkspaceRoot $WorkspaceRoot -RepoPath $RepoPath -Repo $Repo
 }
 
 function Get-RuleEntry([switch]$DirectoriesOnly, [switch]$EveryFile, [switch]$WholeRepo) {
-    @(Get-RuleScanFile -DirectoriesOnly:$DirectoriesOnly -EveryFile:$EveryFile -WholeRepo:$WholeRepo -Include { $true } | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
+    @(Get-RuleScanFile -DirectoriesOnly:$DirectoriesOnly -EveryFile:$EveryFile -WholeRepo:$WholeRepo -Include { $true } | ForEach-Object { Get-RuleFileEntry -Path $_.FullName } | Where-Object { $_ })
 }
 
 $script:entryLines = @{}
@@ -332,7 +337,7 @@ $readSetting = { Read-GateDataFile -Path $args[0] }
 
 if ($Rule -contains 14) {
     Invoke-TimedPhase -Phase ($script:catalogRulePhase -f 14) -Body {
-        $styleEntries = @($walked | ForEach-Object { Get-RuleFileEntry -File $_ } | Where-Object { $_ })
+        $styleEntries = @($walked | ForEach-Object { Get-RuleFileEntry -Path $_.FullName } | Where-Object { $_ })
         Get-StyleFileRow -Entries $styleEntries -ReadText { Read-GateFileText -Path $args[0].File.FullName -ErrorAction SilentlyContinue } | Add-Row
     }
 }

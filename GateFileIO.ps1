@@ -145,7 +145,7 @@ function Find-GateFileItem([string]$Root, [string]$Filter = '*') {
 }
 
 function Get-GateFileItem([string[]]$Path) {
-    @(Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+    @(Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
 }
 
 function Get-GateFileStamp([IO.FileInfo]$Item) {

@@ -745,11 +745,11 @@ function Test-PyConstantsOnlyFile([string]$fullPath) {
     return $verdict
 }
 
-function Test-OwnerConstantsFile([System.IO.FileInfo]$file, [string]$relPath) {
-    switch -Regex ($file.Extension) {
-        '^\.cs$' { return $relPath -match $constantsFilePattern -and (Test-ConstantsOnlyFile -fullPath $file.FullName) }
-        '^\.(?:tsx?|mts|cts)$' { return $relPath -match $tsConstantsFilePattern -and (Test-TsConstantsOnlyFile -fullPath $file.FullName) }
-        '^\.py$' { return $relPath -match $pyConstantsFilePattern -and (Test-PyConstantsOnlyFile -fullPath $file.FullName) }
+function Test-OwnerConstantsFile([string]$Path, [string]$relPath) {
+    switch -Regex ([IO.Path]::GetExtension($path)) {
+        '^\.cs$' { return $relPath -match $constantsFilePattern -and (Test-ConstantsOnlyFile -fullPath $path) }
+        '^\.(?:tsx?|mts|cts)$' { return $relPath -match $tsConstantsFilePattern -and (Test-TsConstantsOnlyFile -fullPath $path) }
+        '^\.py$' { return $relPath -match $pyConstantsFilePattern -and (Test-PyConstantsOnlyFile -fullPath $path) }
         default { return $false }
     }
 }
@@ -1369,8 +1369,8 @@ function Skip-PyFormatHole([string]$text, [int]$j) {
     return $j
 }
 
-function Get-CopyLiteral([System.IO.FileInfo]$file, [string]$text, $lines) {
-    switch ($file.Extension) {
+function Get-CopyLiteral([string]$Path, [string]$text, $lines) {
+    switch ([IO.Path]::GetExtension($path)) {
         '.cs' { return Get-CSharpCopyLiteral -lines $lines }
         '.py' { return Get-PyCopyLiteral -text $text }
         default { return Get-TsCopyLiteral -text $text }
@@ -1467,7 +1467,7 @@ function Read-CopyScanFile($entry) {
     $text = $entry.Text -replace "`r`n", "`n"
     $lines = $text -split "`n"
     [pscustomobject]@{ Repo = $entry.Repo; Rel = $entry.Rel; Area = $entry.Area; File = $entry.File; Lines = $lines
-        Literals = @(Get-CopyLiteral -file $entry.File -text $text -lines $lines) }
+        Literals = @(Get-CopyLiteral -Path $entry.File.FullName -text $text -lines $lines) }
 }
 
 function Get-ProductionTextIndex([object[]]$productionFiles) {
@@ -1486,7 +1486,7 @@ function Get-ProductionTextIndex([object[]]$productionFiles) {
 
 function Get-CopiedTextRow($testFile, $index) {
     if ($null -eq $index) { return }
-    if (Test-OwnerConstantsFile -file $testFile.File -relPath $testFile.Rel) { return }
+    if (Test-OwnerConstantsFile -Path $testFile.File.FullName -relPath $testFile.Rel) { return }
     $pinnedLines = if ($testFile.File.Extension -eq '.cs') { Get-PinnedLiteralLineSet -lines $testFile.Lines } else { $null }
     foreach ($literal in $testFile.Literals) {
         if (-not (Test-CopiedTestLiteral -literal $literal -pinnedLines $pinnedLines -Index $index)) { continue }
@@ -1687,8 +1687,8 @@ function Get-TestDataFileFinding($Repo, [string]$Rel, [string]$Area, [string]$Ex
     if ($Rules -contains $script:testDataRule) { Invoke-TestDataFileScan -Repo $Repo -Rel $Rel -Area $Area -Extension $Extension -Lines $Lines -RawMap $RawMap -Contexts $Contexts }
 }
 
-function ConvertTo-CopyScanFile([IO.FileInfo]$File, $Repo, [string]$Rel, [string]$Text) {
-    [pscustomobject]@{ Repo = $Repo; Rel = $Rel; Area = Get-CopyScanArea -relPath $Rel; File = $File; Text = $Text }
+function ConvertTo-CopyScanFile([string]$Path, $Repo, [string]$Rel, [string]$Text) {
+    [pscustomobject]@{ Repo = $Repo; Rel = $Rel; Area = Get-CopyScanArea -relPath $Rel; File = ConvertTo-ScanFile -Path $Path; Text = $Text }
 }
 
 function Get-RawBlockRow($Repo, [string]$Rel, [string]$Area, [string[]]$Lines, $RawMap) {

@@ -454,7 +454,7 @@ export const {1} = {2};
     Mock Get-GateFileItem { throw [InvalidOperationException]::new() }
     Mock Find-GateFileItem { throw [InvalidOperationException]::new() }
     Mock Get-ScanItem {
-        @($script:files.Keys | Where-Object { $_.StartsWith("$ScanRoot\", [StringComparison]::OrdinalIgnoreCase) } | Sort-Object | ForEach-Object { [IO.FileInfo]::new($_) })
+        @($script:files.Keys | Where-Object { $_.StartsWith("$ScanRoot\", [StringComparison]::OrdinalIgnoreCase) } | Sort-Object | ForEach-Object { ConvertTo-ScanFile -Path $_ })
     }
     Mock Read-GateFileText { $script:files[$Path] }
     Mock Read-GateFileLine { throw [InvalidOperationException]::new() }
@@ -764,8 +764,8 @@ Describe 'Invoke-CommentCatalog when one file''s scan throws' {
     BeforeAll {
         $script:crashRoot = Join-Path $TestDrive (Get-Word)
         $extension = Get-First @((Get-ScanExtensionMap).Keys)
-        $script:crashing = [IO.FileInfo](Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
-        $script:scanned = [IO.FileInfo](Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
+        $script:crashing = ConvertTo-ScanFile -Path (Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
+        $script:scanned = ConvertTo-ScanFile -Path (Join-Path (Join-Path $script:crashRoot (Get-Repo)) (Get-Leaf $extension))
         $script:keptCategory = Get-Word
         Mock Test-GateDirectory { $true }
         Mock Get-GateItemPath { $Path }

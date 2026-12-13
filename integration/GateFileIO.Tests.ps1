@@ -66,6 +66,16 @@ Describe 'Get-GateFileStamp' {
     }
 }
 
+Describe 'Get-GateFileItem' {
+    It 'must-list: the file at a path, leaving out a folder at another' {
+        $file = Get-Folder
+        Set-Content -LiteralPath $file -Value (Get-Word)
+        $folder = Get-Folder
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        @(Get-GateFileItem -Path @($file, $folder) | ForEach-Object FullName) | Should -Be @($file)
+    }
+}
+
 Describe 'Test-GatePath' {
     It 'must-find: a folder that exists' {
         Test-GatePath -Path $TestDrive | Should -BeTrue

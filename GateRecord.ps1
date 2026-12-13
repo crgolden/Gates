@@ -178,16 +178,11 @@ function Get-DefaultGateStateDirectory([string]$repoPath) {
     Get-GateRecordsDirectory $repoPath
 }
 
-function Write-GatePhaseDuration([string]$phase) {
-    if (Get-Command Write-StartupDuration -CommandType Function -ErrorAction SilentlyContinue) { Write-StartupDuration -phase $phase }
-}
-
 function Initialize-GateState([string]$repo, [string]$repoPath, [string]$directory, [string]$ProbeStep, [string]$Only) {
     if (-not [string]::IsNullOrWhiteSpace($ProbeStep)) { $script:gateProbeSteps = Get-ValidProbeStepList -ProbeStep $ProbeStep -Only $Only }
     $label = if ($null -ne $script:gateProbeSteps) { $script:probeLabel } else { $script:gateLabel }
     if ([string]::IsNullOrWhiteSpace($directory)) { $directory = Get-DefaultGateStateDirectory $repoPath }
     Assert-GateCanStart -label $label -repoPath $repoPath -directory $directory
-    Write-GatePhaseDuration -phase 'clean-repo check'
     if ($null -ne $script:gateProbeSteps) {
         Initialize-ProbeState -repo $repo -repoPath $repoPath -directory $directory -Only $Only
         return
@@ -209,19 +204,14 @@ function Initialize-GateState([string]$repo, [string]$repoPath, [string]$directo
     $script:gateLandingFile = Get-GateLandingFile -repoPath $repoPath -directory $directory -leaf $recordLeaf
     Read-PreviousGateRun
     Invoke-OriginFastForward $repoPath
-    Write-GatePhaseDuration -phase 'origin fast-forward'
     try { $script:gateTree = Get-GateTreeId -RepoPath $repoPath } catch { Exit-GateFailure -Text "GATE: FAILED (the tree id could not be taken: $($_.Exception.Message))" }
-    Write-GatePhaseDuration -phase 'tree id'
     $script:gateManifest = Get-GateManifest $repoPath
-    Write-GatePhaseDuration -phase 'manifest'
     $script:gateToolHashes = Get-GateToolManifest
-    Write-GatePhaseDuration -phase 'tool hashes'
     $script:gateFingerprint = Get-GateFingerprint -repoPath $repoPath -manifest $script:gateManifest -tools $script:gateToolHashes
     Import-GateVerdictState -repo $repo -repoPath $repoPath -directory $directory
     Save-GateRun $script:gateRunningVerdict
     Publish-GateLine -Text ("inputs fingerprint {0}" -f $script:gateFingerprint.Substring(0, 12))
     Assert-StepInputsDeclared
-    Write-GatePhaseDuration -phase 'step inputs declared'
 }
 
 function Get-GateLandingFile([string]$repoPath, [string]$directory, [string]$leaf) {
@@ -263,9 +253,7 @@ function Initialize-ProbeState([string]$repo, [string]$repoPath, [string]$direct
     $script:gateRepoPath = $repoPath
     Invoke-OriginFastForward $repoPath
     $script:gateManifest = Get-GateManifest $repoPath
-    Write-GatePhaseDuration -phase 'manifest'
     $script:gateToolHashes = Get-GateToolManifest
-    Write-GatePhaseDuration -phase 'tool hashes'
     New-GateDirectory -Path $directory
     Publish-GateLine -Text ($script:probeRunning -f $Only.Trim(), $script:gateProbeSteps[0])
 }

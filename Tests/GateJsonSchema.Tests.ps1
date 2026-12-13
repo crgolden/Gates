@@ -113,6 +113,6 @@ Describe 'Test-JsonSchemaStep' {
     }
     It 'records the module that defines it, so an edit to that file reruns the step' {
         Test-JsonSchemaStep -Name $script:step -RepoPath $TestDrive -Patterns @($script:pattern) -Files @()
-        $script:modules | Should -Be (Split-Path -Leaf (Get-Command Test-JsonSchemaStep).ScriptBlock.File)
+        $script:modules | Should -Be (Split-Path -Leaf ${function:Test-JsonSchemaStep}.File)
     }
 }

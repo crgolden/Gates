@@ -6,10 +6,8 @@ $script:standInSuffix = '.Tests.ps1'
 $script:doubleParameterJoin = ','
 $script:doubleContractProblem = '{0} {1}({2}) differs from {3} {1}({4})'
 
-function Get-DefinedFunctionTable([string]$Path) {
-    $tokens = $null
-    $errors = $null
-    $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+function Get-DefinedFunctionTable([string]$Text) {
+    $ast = [Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
     $found = [ordered]@{}
     foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
         $parameters = if ($function.Parameters) { $function.Parameters } elseif ($function.Body.ParamBlock) { $function.Body.ParamBlock.Parameters } else { @() }
@@ -18,16 +16,16 @@ function Get-DefinedFunctionTable([string]$Path) {
     return $found
 }
 
-function Get-ContractReport([string[]]$RealFiles, [string[]]$StandInFiles) {
+function Get-ContractReport([Collections.IDictionary]$RealSources, [Collections.IDictionary]$StandInSources) {
     $real = @{}
-    foreach ($file in $RealFiles) {
-        $defined = Get-DefinedFunctionTable $file
+    foreach ($file in $RealSources.Keys) {
+        $defined = Get-DefinedFunctionTable $RealSources[$file]
         foreach ($name in $defined.Keys) { $real[$name] = [pscustomobject]@{ File = Split-Path -Leaf $file; Parameters = $defined[$name] } }
     }
     $problems = [Collections.Generic.List[string]]::new()
     $checked = 0
-    foreach ($file in $StandInFiles) {
-        $defined = Get-DefinedFunctionTable $file
+    foreach ($file in $StandInSources.Keys) {
+        $defined = Get-DefinedFunctionTable $StandInSources[$file]
         foreach ($name in $defined.Keys) {
             if (-not $real.ContainsKey($name)) { continue }
             $checked++

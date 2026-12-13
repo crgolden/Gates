@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$WorkspaceRoot = (Get-Location).Path,
+    [string]$WorkspaceRoot,
     [string]$OutputPath,
     [string]$Repo,
     [string]$RepoPath,
@@ -30,6 +30,7 @@ trap {
 . "$PSScriptRoot\..\Shared\ScanListing.ps1"
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
+if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) { $WorkspaceRoot = Get-GateFolder }
 
 if ($Only -and $Only -cnotin $commentCatalogCategories) {
     Show-OnlyCategoryRefusal -Categories $commentCatalogCategories -Only $Only

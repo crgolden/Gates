@@ -85,16 +85,16 @@ $csharpOnlyExcludeDirNames = @('Migrations')
 
 $excludePathFragments = @('\build\lib\')
 
-function Test-Excluded([System.IO.FileInfo]$file) {
-    $parts = $file.FullName.Split([System.IO.Path]::DirectorySeparatorChar)
+function Test-Excluded([string]$Path) {
+    $parts = $Path.Split([System.IO.Path]::DirectorySeparatorChar)
     foreach ($p in $parts) {
         if ($excludeDirNames -contains $p) { return $true }
-        if ($file.Extension -eq '.cs' -and $csharpOnlyExcludeDirNames -contains $p) { return $true }
+        if ([IO.Path]::GetExtension($Path) -eq '.cs' -and $csharpOnlyExcludeDirNames -contains $p) { return $true }
         if ($p -match '^\.?venv') { return $true }
     }
-    if ($file.Name.EndsWith($script:minifiedStyleSuffix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    if ([IO.Path]::GetFileName($Path).EndsWith($script:minifiedStyleSuffix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     foreach ($frag in $excludePathFragments) {
-        if ($file.FullName -like "*$frag*") { return $true }
+        if ($Path -like "*$frag*") { return $true }
     }
     return $false
 }
@@ -399,7 +399,7 @@ function Get-CommentScanRoot([string]$WorkspaceRoot, [string]$Repo, [string]$Rep
 
 function Get-CommentScanFile([string]$ScanRoot, [string]$PathsFile) {
     $paths = if ($PathsFile) { @(Read-GateFileLine -Path $PathsFile) }
-    $items = @(Get-ScanItem -ScanRoot $ScanRoot | Where-Object { (Test-CatalogScanFile -File $_ -Catalog 'Comment catalog') -and -not (Test-Excluded -file $_) })
+    $items = @(Get-ScanItem -ScanRoot $ScanRoot | Where-Object { (Test-CatalogScanFile -Path $_.FullName -Catalog 'Comment catalog') -and -not (Test-Excluded -Path $_.FullName) })
     Select-ScanPath -PathSet (Get-ScanPathSet -Root $ScanRoot -Paths $paths) -Items $items
 }
 

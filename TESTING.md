@@ -43,7 +43,7 @@ environment.
   own suite is `integration/<Adapter>.Tests.ps1`, run by the `Pester integration tests` step, which a probe never
   runs.
 - Both Pester steps run their suites one at a time (`Parallel = $false`) at the pinned Pester version. With coverage
-  on, a parallel run makes Pester 6.2.0 collect each worker's coverage with breakpoints instead of its profiler tracer
+  on, a parallel run makes Pester collect each worker's coverage with breakpoints instead of its profiler tracer
   (`Run.Parallel` workers set `CodeCoverage.UseBreakpoints`, since the tracer's state is process-global), and
   breakpoint coverage is many times slower. No suite writes process state (an environment variable, the current folder) all the
   same: the library reads a variable through `Get-GateVariable` and hands a child process its variables as data

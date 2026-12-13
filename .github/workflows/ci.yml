@@ -51,7 +51,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/gate/Assert-CommentPatterns.ps1 -Repo $env:GITHUB_WORKSPACE
 
       - name: Pester unit tests
-        run: pwsh -NoProfile -File Invoke-PesterStep.ps1 -RepoPath $env:GITHUB_WORKSPACE -Paths '*,!integration/*' -Sequential -Coverage $env:COVERAGE -Report coverage-reports/pester-unit-coverage.xml
+        run: pwsh -NoProfile -File Invoke-PesterStep.ps1 -RepoPath $env:GITHUB_WORKSPACE -Paths '*,!integration/*' -Sequential -Isolated -Coverage $env:COVERAGE -Report coverage-reports/pester-unit-coverage.xml
         env:
           COVERAGE: '*.ps1,!Tests/*,!CodeStyle/Tests/*,!CommentAudit/Tests/*,!integration/*,!Gate*IO.ps1'
 

@@ -10,6 +10,7 @@ BeforeAll {
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
     Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
     Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
@@ -19,6 +20,8 @@ BeforeAll {
     Mock Move-GateFileOver { throw [InvalidOperationException]::new() }
     Mock Read-GateCsv { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
+    Mock Get-GateFileHash { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
     Mock Read-GateSharedText { throw [InvalidOperationException]::new() }
     Mock Remove-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
@@ -44,6 +47,7 @@ BeforeAll {
     function Get-GateCatalogScriptMap {
         [ordered]@{ (Get-LowercaseToken) = $TestDrive; (Get-LowercaseToken) = $TestDrive }
     }
+    $script:gateCatalogToolFiles = [ordered]@{}
 }
 
 Describe 'Initialize-GateState in a probe' {

@@ -22,6 +22,8 @@ $script:pesterNoRowLine = "{0} PESTER: FAILED ('{1}' ran no test)"
 $script:pesterFailedLine = '{0} PESTER: FAILED ({1} of {2} tests, {3} suite(s) that did not load or run)'
 $script:pesterSkippedLine = '{0} PESTER: FAILED ({1} of {2} tests skipped)'
 $script:pesterNoTestLine = '{0} PESTER: FAILED (the suites ran no test, so nothing was proven)'
+$script:pesterNoRunLine = '{0} PESTER: FAILED (Invoke-Pester returned no run, so the error it printed above is the failure)'
+$script:pesterContainersProperty = 'Containers'
 $script:pesterPassedLine = '{0} PESTER: PASSED ({1} tests in {2}s)'
 $script:pesterProbePassedLine = '{0} PESTER: PASSED (the test named by the probe, {1} run in {2}s)'
 $script:pesterProbeFailedLine = '{0} PESTER: FAILED (the test named by the probe {1})'
@@ -67,7 +69,7 @@ function Get-GatePesterPin([string]$Path = (Get-GateDependenciesPath)) {
 }
 
 function Import-GatePester {
-    Import-Module $script:pesterModuleName -RequiredVersion (Get-GatePesterPin).version -Force
+    Import-GateModule -Name $script:pesterModuleName -RequiredVersion (Get-GatePesterPin).version -Force
 }
 
 function Get-RanTest($Result) {
@@ -78,8 +80,21 @@ function ConvertTo-GatePesterSecond([TimeSpan]$Duration) {
     [Math]::Round($Duration.TotalSeconds, $script:pesterSecondsDigits).ToString([Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Test-GatePesterRun($Value) {
+    $null -ne $Value -and $null -ne $Value.PSObject.Properties[$script:pesterContainersProperty]
+}
+
+function Get-GatePesterNoRunResult($Run, [string]$Label) {
+    Add-GateIsolationVerdict -Result (ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoRunLine -f $Label)) -Refusals $Run.Refusals -Label $Label
+}
+
+function Invoke-GatePesterRun([hashtable]$Configuration, [string]$RepoRoot, [switch]$Isolated) {
+    if (-not $Isolated) { return [pscustomobject]@{ Value = Invoke-GatePester -Configuration $Configuration; Refusals = [string[]]@() } }
+    return Invoke-GateIsolated -RepoRoot $RepoRoot -Body { Invoke-GatePester -Configuration $Configuration }
+}
+
 function Invoke-GatePesterSuite {
-    param([string[]]$Suites, [string]$Label, [string]$Only, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential)
+    param([string[]]$Suites, [string]$Label, [string]$Only, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential, [switch]$Isolated)
     Import-GatePester
     $suites = @($Suites | Where-Object { $_ })
     if ($suites.Count -eq 0) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoSuiteLine -f $Label) }
@@ -88,19 +103,22 @@ function Invoke-GatePesterSuite {
         $line = Get-PesterDefinitionLine -Text (Read-GateFileText -Path $suite) -Title $Only
         if (-not $line) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoDefinitionLine -f $Label, $Only, $suite) }
         $config = ConvertTo-GatePesterConfiguration -Suites @($suite) -DefinitionLine ($script:pesterLineFilter -f $suite, $line) -RepoRoot $RepoRoot
-        $result = Invoke-Pester -Configuration $config
-        $ran = @(Get-RanTest -Result $result)
+        $run = Invoke-GatePesterRun -Configuration $config -RepoRoot $RepoRoot -Isolated:$Isolated
+        if (-not (Test-GatePesterRun -Value $run.Value)) { return Get-GatePesterNoRunResult -Run $run -Label $Label }
+        $ran = @(Get-RanTest -Result $run.Value)
         if (-not $ran.Count) { return ConvertTo-GatePesterResult -ExitCode $script:commandFailed -Lines @($script:pesterNoRowLine -f $Label, $Only) }
-        return Get-GatePesterProbeResult -Result $result -Tests $ran -Label $Label
+        return Add-GateIsolationVerdict -Result (Get-GatePesterProbeResult -Result $run.Value -Tests $ran -Label $Label) -Refusals $run.Refusals -Label $Label
     }
     $stepReport = if ($CoverageReport) { Get-CoberturaPath -Report $CoverageReport }
     $config = ConvertTo-GatePesterConfiguration -Suites $suites -CoveragePaths $CoveragePaths -CoverageReport $stepReport -Throttle $Throttle -RepoRoot $RepoRoot -Sequential:$Sequential
-    if ($config.CodeCoverage.Enabled.Value) { New-GateDirectory -Path (Split-Path -Parent $CoverageReport) }
+    if ($config.CodeCoverage.Enabled) { New-GateDirectory -Path (Split-Path -Parent $CoverageReport) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $result = Invoke-Pester -Configuration $config
-    if ($config.CodeCoverage.Enabled.Value) { $null = Write-SonarGenericCoverage -Report $CoverageReport -RepoRoot $RepoRoot }
+    $run = Invoke-GatePesterRun -Configuration $config -RepoRoot $RepoRoot -Isolated:$Isolated
+    if (-not (Test-GatePesterRun -Value $run.Value)) { return Get-GatePesterNoRunResult -Run $run -Label $Label }
+    if ($config.CodeCoverage.Enabled) { $null = Write-SonarGenericCoverage -Report $CoverageReport -RepoRoot $RepoRoot }
     $clock.Stop()
-    return Join-GatePesterSuiteRecord -Record (ConvertTo-GatePesterSuiteRecord -Result $result) -Wall $clock.Elapsed -Label $Label
+    $result = Join-GatePesterSuiteRecord -Record (ConvertTo-GatePesterSuiteRecord -Result $run.Value) -Wall $clock.Elapsed -Label $Label
+    return Add-GateIsolationVerdict -Result $result -Refusals $run.Refusals -Label $Label
 }
 
 function ConvertTo-GatePesterSuiteRecord($Result) {
@@ -169,10 +187,12 @@ function Get-GatePesterProbeResult($Result, [object[]]$Tests, [string]$Label) {
 
 function ConvertTo-GatePesterConfiguration {
     param([string[]]$Suites, [string]$DefinitionLine, [string[]]$CoveragePaths, [string]$CoverageReport, [int]$Throttle, [string]$RepoRoot, [switch]$Sequential)
-    $config = New-PesterConfiguration
-    $config.Run.Path = $Suites
-    $config.Run.PassThru = $true
-    $config.Output.Verbosity = $script:pesterVerbosity
+    $config = @{
+        Run          = @{ Path = $Suites; PassThru = $true; Parallel = $false }
+        Output       = @{ Verbosity = $script:pesterVerbosity }
+        Filter       = @{}
+        CodeCoverage = @{ Enabled = $false }
+    }
     if ($RepoRoot) { $config.Run.RepoRoot = $RepoRoot }
     if ($DefinitionLine) {
         $config.Filter.Line = @($DefinitionLine)
@@ -184,12 +204,14 @@ function ConvertTo-GatePesterConfiguration {
     }
     $paths = @($CoveragePaths | Where-Object { $_ })
     if ($paths.Count -and $CoverageReport) {
-        $config.CodeCoverage.Enabled = $true
-        $config.CodeCoverage.UseBreakpoints = $false
-        $config.CodeCoverage.Path = $paths
-        $config.CodeCoverage.OutputFormat = $script:pesterCoverageFormat
-        $config.CodeCoverage.OutputPath = $CoverageReport
-        $config.CodeCoverage.OutputEncoding = $script:pesterCoverageEncoding
+        $config.CodeCoverage = @{
+            Enabled        = $true
+            UseBreakpoints = $false
+            Path           = $paths
+            OutputFormat   = $script:pesterCoverageFormat
+            OutputPath     = $CoverageReport
+            OutputEncoding = $script:pesterCoverageEncoding
+        }
     }
     return $config
 }

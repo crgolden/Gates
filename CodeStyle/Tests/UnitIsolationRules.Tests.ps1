@@ -9,7 +9,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     function Split-Fixture([string]$Text) { $Text -split '\r?\n' }
-    function Get-FindingFound([string]$Kind, [string[]]$Lines) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines | ForEach-Object Raw) }
+    function Get-FindingFound([string]$Kind, [string[]]$Lines, [string[]]$RepoNames = @()) { @(Get-UnitIsolationLine -Kind $Kind -Lines $Lines -RepoNames $RepoNames | ForEach-Object Raw) }
     function Get-FunctionName { "$(Get-UppercaseToken)-$(Get-UppercaseToken)" }
     function Get-First([object[]]$Items) {
         $first, $null = $Items
@@ -22,7 +22,9 @@ BeforeAll {
         }
         @($through).Count
     }
-    function Get-IoCommand { Get-First $script:powerShellIoCommands }
+    function Get-IoCommand { "$(Get-UppercaseToken)-$(Get-UppercaseToken)" }
+    function Get-TypeName { "$(Get-UppercaseToken).$(Get-UppercaseToken)" }
+    function Split-Member([string]$Entry) { $Entry -split [regex]::Escape($script:powerShellMemberSeparator) }
     function Get-IoModule { Get-First $script:typeScriptIoModules }
     function Get-TemporaryFixture { Get-First $script:pythonTemporaryFixtures }
     function Get-FixtureByName { Get-First $script:pythonFixtureByNameCalls }
@@ -163,7 +165,7 @@ import {{ {0} }} from './{1}-{2}';
 '@ -f (Get-LowercaseToken), (Get-IoModule))
         Get-FindingFound -Kind $script:typeScriptLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
-    It 'must-fire: a PowerShell script running an I/O command by its cmdlet or alias' {
+    It 'must-fire: a PowerShell script running a command no allow-list names and the repo does not define' {
         $lines = Split-Fixture (@'
 ${0} = {1} ${2}
 '@ -f (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
@@ -181,22 +183,138 @@ ${0} = {1} -{2} ${3} {4}
 '@ -f (Join-Path $TestDrive "$(Get-UppercaseToken)$script:powerShellScriptExtension"), (Get-UppercaseToken), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a PowerShell script calling a file, process or web type (<_>)' -ForEach @($script:powerShellIoTypes) {
+    It 'must-fire: a PowerShell script calling a member of a type no allow-list names' {
         $lines = Split-Fixture (@'
 [{0}]::{1}(${2}, ${3})
-'@ -f ($_), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+'@ -f (Get-TypeName), (Get-UppercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'must-fire: a PowerShell script parsing a file from disk (<_>)' -ForEach @($script:powerShellParserTypes) {
+    It 'must-fire: a PowerShell script constructing a type no allow-list names' {
         $lines = Split-Fixture (@'
-${0} = [{1}]::{2}(${3}, [ref]$null, [ref]$null)
-'@ -f (Get-LowercaseToken), ($_), $script:powerShellParseFileMember, (Get-LowercaseToken))
+${0} = [{1}]::new(${2})
+'@ -f (Get-LowercaseToken), (Get-TypeName), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
     }
-    It 'control: a PowerShell script parsing text it was given' {
+    It 'must-fire: a PowerShell script casting to a type no allow-list names' {
         $lines = Split-Fixture (@'
-${0} = [{1}]::{2}(${3}, [ref]$null, [ref]$null)
-'@ -f (Get-LowercaseToken), (Get-First $script:powerShellParserTypes), (Get-UppercaseToken), (Get-LowercaseToken))
+${0} = [{1}]${2}
+'@ -f (Get-LowercaseToken), (Get-TypeName), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: a PowerShell script reaching a static member through a type it holds in a variable' {
+        $lines = Split-Fixture (@'
+${0}::{1}(${2})
+'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: a member of a type only some of whose members are pure, when that member is not one of them (<_>)' -ForEach @($script:powerShellMixedTypes) {
+        $lines = Split-Fixture (@'
+${0} = [{1}]::{2}(${3})
+'@ -f (Get-LowercaseToken), ($_), (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a member of a pure type (<_>)' -ForEach @($script:powerShellPureTypes) {
+        $lines = Split-Fixture (@'
+${0} = [{1}]::{2}
+'@ -f (Get-LowercaseToken), ($_), (Get-UppercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'control: a cast to a pure type (<_>)' -ForEach @($script:powerShellPureTypes) {
+        $lines = Split-Fixture (@'
+${0} = [{1}]${2}
+'@ -f (Get-LowercaseToken), ($_), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'control: a pure member of a type only some of whose members are pure (<_>)' -ForEach @($script:powerShellPureMembers) {
+        $type, $member = Split-Member $_
+        $lines = Split-Fixture (@'
+${0} = [{1}]::{2}
+'@ -f (Get-LowercaseToken), $type, $member)
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'control: the argument-free constructor of a type whose other constructors read the machine (<_>)' -ForEach @($script:powerShellPureConstructors) {
+        $lines = Split-Fixture (@'
+${0} = [{1}]::{2}()
+'@ -f (Get-LowercaseToken), ($_), $script:powerShellConstructorMember)
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a constructor given arguments, of a type only whose argument-free constructor is pure (<_>)' -ForEach @($script:powerShellPureConstructors) {
+        $lines = Split-Fixture (@'
+${0} = [{1}]::{2}(${3})
+'@ -f (Get-LowercaseToken), ($_), $script:powerShellConstructorMember, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: New-Object with no arguments, of a type only whose argument-free constructor is pure (<_>)' -ForEach @($script:powerShellPureConstructors) {
+        $lines = Split-Fixture (@'
+${0} = {1} -{2} '{3}'
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, $script:powerShellNewObjectTypeParameter, ($_))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'must-fire: New-Object with arguments, of a type only whose argument-free constructor is pure (<_>)' -ForEach @($script:powerShellPureConstructors) {
+        $lines = Split-Fixture (@'
+${0} = {1} -{2} '{3}' -{4} ${5}
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, $script:powerShellNewObjectTypeParameter, ($_), $script:powerShellNewObjectArgumentParameter, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a class the repo defines, constructed and cast to' {
+        $class = Get-UppercaseToken
+        $lines = Split-Fixture (@'
+${0} = [{1}][{1}]::new(${2})
+'@ -f (Get-LowercaseToken), $class, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines -RepoNames @($class) | Should -BeNullOrEmpty
+    }
+    It 'must-fire: New-Object of a type no allow-list names' {
+        $lines = Split-Fixture (@'
+${0} = {1} {2}
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, (Get-TypeName))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: New-Object of a type named by a variable' {
+        $lines = Split-Fixture (@'
+${0} = {1} -{2} ${3}
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, $script:powerShellNewObjectTypeParameter, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: New-Object of a COM object' {
+        $lines = Split-Fixture (@'
+${0} = {1} -ComObject {2}
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, (Get-TypeName))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: New-Object of a pure type (<_>)' -ForEach @($script:powerShellPureTypes) {
+        $lines = Split-Fixture (@'
+${0} = {1} -{2} '{3}'
+'@ -f (Get-LowercaseToken), $script:powerShellNewObjectCommand, $script:powerShellNewObjectTypeParameter, ($_))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a pure command given a parameter that leaves the process (<_>)' -ForEach @($script:powerShellIoParameterCommands) {
+        $lines = Split-Fixture (@'
+${0} = {1} ${2} -{3}
+'@ -f (Get-LowercaseToken), ($_), (Get-LowercaseToken), (Get-First $script:powerShellPureCommandIoParameters[$_]))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: a pure command given a parameter that leaves the process, with its value (<_>)' -ForEach @($script:powerShellIoParameterCommands) {
+        $lines = Split-Fixture (@'
+${0} = {1} ${2} -{3} ${4}
+'@ -f (Get-LowercaseToken), ($_), (Get-LowercaseToken), (Get-First $script:powerShellPureCommandIoParameters[$_]), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a pure command that can leave the process, given only a parameter no I/O parameter of it begins with' {
+        $lines = Split-Fixture (@'
+${0} = {1} ${2} -{3} ${4}
+'@ -f (Get-LowercaseToken), (Get-First $script:powerShellIoParameterCommands), (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a pure command with I/O parameters, splatted (<_>)' -ForEach @($script:powerShellIoParameterCommands) {
+        $lines = Split-Fixture (@'
+${0} = {1} @{2}
+'@ -f (Get-LowercaseToken), ($_), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a pure command (<_>)' -ForEach @($script:powerShellPlainPureCommands) {
+        $lines = Split-Fixture (@'
+${0} = {1}
+'@ -f (Get-LowercaseToken), ($_))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell path joined without reading it' {
@@ -265,16 +383,16 @@ function {0}([string]${1}) {{ ${1} }}; {0} {2}
 '@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
-    It 'control: a PowerShell path type member' {
-        $lines = Split-Fixture (@'
-${0} = [System.IO.Path]::{1}(${2})
-'@ -f (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken))
-        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
-    }
-    It 'control: an I/O command on a provider path' {
+    It 'must-fire: a command given a drive-qualified path, since no lookup at run time sees its argument' {
         $lines = Split-Fixture (@'
 {0} '{1}:{2}'
-'@ -f (Get-IoCommand), (Get-First $script:providerDrives), (Get-LowercaseToken))
+'@ -f (Get-IoCommand), (Get-LowercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a drive-qualified variable read, which runs no command' {
+        $lines = Split-Fixture (@'
+${0} = ${{{1}:{2}}}
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'control: a PowerShell dispatch table entry invoked' {
@@ -301,18 +419,45 @@ Mock {0} {{ $true }}
 '@ -f (Get-First $script:powerShellPureAliases))
         Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
-    It 'control: a PowerShell unit test mocking an adapter function and reading a file of its own' {
+    It 'control: a PowerShell unit test mocking an adapter function the repo defines' {
+        $function = Get-FunctionName
         $lines = Split-Fixture (@'
 Mock {0} {{ '{1}' }}
-${2} = {3} ${4}
-'@ -f (Get-FunctionName), (Get-LowercaseToken), (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
+'@ -f $function, (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines -RepoNames @($function) | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a PowerShell unit test running a command itself' {
+        $lines = Split-Fixture (@'
+${0} = {1} ${2}
+'@ -f (Get-LowercaseToken), (Get-IoCommand), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'must-fire: a PowerShell unit test constructing a type no allow-list names' {
+        $lines = Split-Fixture (@'
+${0} = [{1}]::new(${2})
+'@ -f (Get-LowercaseToken), (Get-TypeName), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a PowerShell unit test calling a stub it defines in place of a command' {
+        $function = Get-FunctionName
+        $lines = Split-Fixture (@'
+function {0} {{ '{1}' }}
+${2} = {0}
+'@ -f $function, (Get-LowercaseToken), (Get-LowercaseToken))
         Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
-    It 'control: a support script mocking an adapter function, since Mock is Pester''s and no native command' {
+    It 'control: a support script mocking an adapter function the repo defines, since Mock is Pester''s and no native command' {
+        $function = Get-FunctionName
         $lines = Split-Fixture (@'
 Mock {0} {{ ${1}.{2}[${3}] }}
-'@ -f (Get-FunctionName), (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken))
-        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines | Should -BeNullOrEmpty
+'@ -f $function, (Get-LowercaseToken), (Get-UppercaseToken), (Get-UppercaseToken))
+        Get-FindingFound -Kind $script:powerShellLogicKind -Lines $lines -RepoNames @($function) | Should -BeNullOrEmpty
+    }
+    It 'control: a Pester command in a unit test (<_>)' -ForEach @($script:pesterCommands) {
+        $lines = Split-Fixture (@'
+${0} = {1}
+'@ -f (Get-LowercaseToken), ($_))
+        Get-FindingFound -Kind $script:powerShellUnitTestKind -Lines $lines | Should -BeNullOrEmpty
     }
     It 'must-fire: a support script mocking an I/O command, once on its line' {
         $command = Get-IoCommand

@@ -17,10 +17,11 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GateScratch.ps1` | scratch paths under the state root (the tree id's index copy, a lint's plant), and a teardown that fails when the tree removal leaves anything |
   | `GateFileIO.ps1` | the filesystem adapter: each function one call that decides nothing ([CODE-STYLE.md](CODE-STYLE.md) rule 24), the tree removal (`Remove-GateTree`, which unlinks read-only and open files) included |
   | `GateGitIO.ps1` | the git adapter: the repo's file list (`Get-GateRepoFile`) and one git command's output and exit code, with its error stream dropped (`Invoke-GateGit`) or kept (`Invoke-GateGitWithError`) |
-  | `GateProcessIO.ps1` | the process adapter: one environment variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the current folder entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), and a script run in its own `pwsh` with every stream sent to a log (`Invoke-GateScriptToLog`) |
+  | `GateProcessIO.ps1` | the process adapter: one environment variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the current folder entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), the action the engine runs after each command lookup read (`Get-GateCommandLookupAction`) or set (`Set-GateCommandLookupAction`), and a script run in its own `pwsh` with every stream sent to a log (`Invoke-GateScriptToLog`) |
   | `GateCommand.ps1` | a body run under the variables a caller hands it, each restored once the body ends, a throw included (`Use-GateVariable`), or in a folder it leaves again (`Use-GateFolder`); a command run in a folder under handed variables with its lines returned (`Invoke-GateCommandInFolder`) or its output streamed (`Invoke-GateStreamedCommand`) |
   | `GateWebIO.ps1` | the web adapter: one HTTP response's body (`Read-GateWebText`) |
   | `GateExit.ps1`, `GateTrx.ps1`, `GateSarif.ps1`, `GateJsonSchema.ps1`, `GateSonar.ps1`, `GateNode.ps1`, `GateOrigin.ps1` | the verdict-bearing checks |
+  | `GateIsolation.ps1` | the unit run's command-lookup hook: which lookups it refuses, the hook installed around a body and restored after it, and the refusals turned into a failed verdict |
   | `GateSteps.ps1` | step registration and input patterns |
   | `GateCarry.ps1` | fingerprints, carry, drift |
   | `GateEnvironment.ps1` | a machine's environment file |
@@ -79,7 +80,7 @@ A step is a hashtable with a `Name` (the workflow step's own name) and exactly o
   (emptied first), outside the gate slot (`Invoke-SlotFreeStep`), one mutation run per account at a time. A
   `Dashboard` run needs `STRYKER_DASHBOARD_API_KEY`, versions the report by the Sonar branch, and uploads it
   (`upload-stryker-report.mjs`).
-- `Pester = @{ Paths; Coverage; Report; Parallel }`: every `*.Tests.ps1` under `Paths` in one `Invoke-Pester` run at
+- `Pester = @{ Paths; Coverage; Report; Parallel; Isolated }`: every `*.Tests.ps1` under `Paths` in one `Invoke-Pester` run at
   the pinned version (`Invoke-PesterStep.ps1`), its files in parallel with a throttle of `Get-StepConcurrency`, or one
   at a time when `Parallel = $false` (Pester's own `Run.Parallel`). A step with `Coverage` should say
   `Parallel = $false`: Pester's parallel workers collect coverage with breakpoints, never the profiler tracer. `Coverage` and `Report` go together: the run
@@ -87,7 +88,10 @@ A step is a hashtable with a `Name` (the workflow step's own name) and exactly o
   Sonar's generic coverage format (`GateCoverage.ps1`), since Sonar reads no Cobertura for PowerShell. Each Pester
   step names its own `Report`, and two naming one is a manifest problem; the scan lists every report in
   `sonar.coverageReportPaths`, and Sonar merges the coverage of a file several reports name, a line covered when any
-  of them covers it.
+  of them covers it. `Isolated = $true` marks a unit step: its run, and a probe of a file its `Paths` hold, goes
+  under the command-lookup hook (`GateIsolation.ps1`, CODE-STYLE.md rule 24) and fails naming each call the hook
+  refused, even when every test passed, since a refusal the code under test catches still counts. The hook lives in
+  the run's own runspace and reaches no parallel worker, so an `Isolated` step says `Parallel = $false`.
 - `JsonSchema = @('<pattern>', ...)`: every file the patterns match (a `!` pattern leaves files out) parses as JSON
   and is valid against the schema file its own `$schema` names, relative to the file (`Test-Json -SchemaFile`, which
   reads draft 2020-12). A file naming no schema or a schema URL fails, and so does each pattern that matches no

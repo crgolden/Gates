@@ -12,7 +12,7 @@ BeforeAll {
     function Get-RepoPath([string]$Repo) { Join-Path $script:root $Repo }
     function Get-SourcePath([string]$Repo, [string]$Name) { Join-Path (Join-Path (Get-RepoPath -Repo $Repo) (Get-LowercaseToken)) $Name }
     function Get-Entry([string]$Repo, [string]$Name) {
-        ConvertTo-RuleFileEntry -File ([IO.FileInfo](Get-SourcePath -Repo $Repo -Name $Name)) -WorkspaceRoot $script:root -RepoPath $null -Repo $null
+        ConvertTo-RuleFileEntry -Path (Get-SourcePath -Repo $Repo -Name $Name) -WorkspaceRoot $script:root -RepoPath $null -Repo $null
     }
     function Get-First([object[]]$Items) {
         $first, $null = $Items
@@ -92,8 +92,8 @@ Describe 'ConvertTo-RuleFileEntry' {
     }
     It 'must-name: the scanned checkout as the repo root' {
         $repoPath = Get-RepoPath -Repo (Get-LowercaseToken)
-        $file = [IO.FileInfo](Join-Path $repoPath (Get-ScriptName))
-        (ConvertTo-RuleFileEntry -File $file -WorkspaceRoot $script:root -RepoPath $repoPath -Repo $script:repo).RepoRoot | Should -Be $repoPath
+        $file = Join-Path $repoPath (Get-ScriptName)
+        (ConvertTo-RuleFileEntry -Path $file -WorkspaceRoot $script:root -RepoPath $repoPath -Repo $script:repo).RepoRoot | Should -Be $repoPath
     }
     It 'must-name: a Pester suite as a test' {
         (Get-Entry -Repo $script:repo -Name "$(Get-LowercaseToken)$($script:pesterSuiteMark)$($script:powerShellScriptExtension)").IsTest | Should -BeTrue

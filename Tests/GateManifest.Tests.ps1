@@ -15,6 +15,7 @@ BeforeAll {
     . (Join-Path $script:library 'GateProcessIO.ps1')
     . (Join-Path $script:library 'GateCommand.ps1')
     . (Join-Path $script:library 'GateNode.ps1')
+    . (Join-Path $script:library 'GateSteps.ps1')
     . (Join-Path $script:library 'GateManifest.ps1')
     . (Join-Path $script:library 'Testing\Generated.ps1')
     $script:files = @{}
@@ -230,6 +231,18 @@ Describe 'Get-GateManifestProblem' {
     It 'must-fail: a Pester step whose Parallel is no boolean' {
         $pester = @{ Name = $script:step; Pester = @{ Paths = @(Get-Word); Parallel = Get-Word }; Inputs = @($script:wholeRepoInput) }
         Get-GateManifestProblem -Manifest (Get-Manifest -Steps @($pester)) | Should -Contain ($script:manifestPesterParallel -f $script:step)
+    }
+    It 'must-pass: an Isolated Pester step whose files run one at a time has no problem' {
+        $pester = @{ Name = $script:step; Pester = @{ Paths = @(Get-Word); Parallel = $false; Isolated = $true }; Inputs = @($script:wholeRepoInput) }
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @($pester)) | Should -BeNullOrEmpty
+    }
+    It 'must-fail: a Pester step whose Isolated is no boolean' {
+        $pester = @{ Name = $script:step; Pester = @{ Paths = @(Get-Word); Parallel = $false; Isolated = Get-Word }; Inputs = @($script:wholeRepoInput) }
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @($pester)) | Should -Contain ($script:manifestPesterIsolated -f $script:step)
+    }
+    It 'must-fail: an Isolated Pester step that does not run its files one at a time' {
+        $pester = @{ Name = $script:step; Pester = @{ Paths = @(Get-Word); Isolated = $true }; Inputs = @($script:wholeRepoInput) }
+        Get-GateManifestProblem -Manifest (Get-Manifest -Steps @($pester)) | Should -Contain ($script:manifestPesterIsolatedParallel -f $script:step)
     }
     It 'must-fail: two Pester steps writing one coverage report' {
         $report = Get-Word
@@ -1238,7 +1251,7 @@ Describe 'Get-ManifestScriptAnalyzerCommand' {
     }
     It 'control: the default library folder is the one holding the gate library' {
         $repo = Get-Folder
-        $entry = Join-Path (Split-Path -Parent (Get-Command Get-ManifestScriptAnalyzerCommand).ScriptBlock.File) $script:gateManifestAnalyzerEntry
+        $entry = Join-Path (Split-Path -Parent ${function:Get-ManifestScriptAnalyzerCommand}.File) $script:gateManifestAnalyzerEntry
         Test-CommandPrefix -Command (Get-ManifestScriptAnalyzerCommand -Tokens @{ $script:repoToken = $repo }) -Opening @($entry) -Before (Get-ScriptOpening) | Should -BeTrue
     }
 }
@@ -1254,11 +1267,22 @@ Describe 'Get-ManifestPesterCommand' {
             Should -Be (@($script:childPowerShell) + $script:childPowerShellFileArguments + @((Join-Path $script:library $script:pesterStepRunner), $script:repoPathOption, $script:tokens.repo,
                     $script:pathsOption, ($script:paths -join $script:optionValueJoin), $script:throttleOption, "$($script:throttle)"))
     }
+    It 'must-name: the step runner comes from the library folder it is handed' {
+        $library = Get-Folder
+        Get-ManifestPesterCommand -Pester @{ Paths = $script:paths } -Tokens $script:tokens -Throttle $script:throttle -LibraryRoot $library |
+            Should -Contain (Join-Path $library $script:pesterStepRunner)
+    }
     It 'must-hold: a step whose Parallel is false tells the step runner to run its files one at a time' {
         Get-ManifestPesterCommand -Pester @{ Paths = $script:paths; Parallel = $false } -Tokens $script:tokens -Throttle $script:throttle | Should -Contain $script:sequentialOption
     }
     It 'control: a step whose Parallel is true runs its files in parallel' {
         Get-ManifestPesterCommand -Pester @{ Paths = $script:paths; Parallel = $true } -Tokens $script:tokens -Throttle $script:throttle | Should -Not -Contain $script:sequentialOption
+    }
+    It 'must-isolate: an Isolated step tells the step runner to run its files under the isolation hook' {
+        Get-ManifestPesterCommand -Pester @{ Paths = $script:paths; Parallel = $false; Isolated = $true } -Tokens $script:tokens -Throttle $script:throttle | Should -Contain $script:isolatedOption
+    }
+    It 'control: a step that does not say Isolated runs its files without the hook' {
+        Get-ManifestPesterCommand -Pester @{ Paths = $script:paths } -Tokens $script:tokens -Throttle $script:throttle | Should -Not -Contain $script:isolatedOption
     }
     It 'must-name: a step with coverage hands the step runner its sources and its own report, under the repo' {
         $coverage, $report = (Get-Word), (Get-Word)
@@ -1289,6 +1313,20 @@ Describe 'a Pester probe' {
             (Test-CommandPrefix -Command $_ -Opening @(Join-Path $script:library $script:pesterStepRunner) -Before (Get-ScriptOpening)) -and
             (Get-OptionValue -Command $_ -Option $script:onlyOption) -eq $script:test -and (Get-LastWord $_) -eq $script:file
         } | Should -Be $true
+    }
+    It 'must-isolate: a probe of a file an Isolated step runs runs it under the isolation hook' {
+        $isolated = @{ Name = Get-Word; Pester = @{ Paths = @("$($script:root)*"); Parallel = $false; Isolated = $true }; Inputs = @($script:wholeRepoInput) }
+        $manifest = Get-Manifest -Steps @($isolated) -With @{ Probe = @{ Kind = $script:pesterProbeKind; Roots = @{ $script:root = $script:pesterRunner } } }
+        $script:words = [Collections.Generic.List[string]]::new()
+        Mock Invoke-ManifestCommand { $script:words.AddRange([string[]]$Command); $global:LASTEXITCODE = $script:commandSucceeded }
+        $null = Invoke-ManifestProbe -Manifest $manifest -RepoPath $TestDrive -Only $script:only
+        $script:words | Should -Contain $script:isolatedOption
+    }
+    It 'control: a probe of a file no Isolated step runs runs it without the hook' {
+        $script:words = [Collections.Generic.List[string]]::new()
+        Mock Invoke-ManifestCommand { $script:words.AddRange([string[]]$Command); $global:LASTEXITCODE = $script:commandSucceeded }
+        $null = Invoke-ManifestProbe -Manifest $script:manifest -RepoPath $TestDrive -Only $script:only
+        $script:words | Should -Not -Contain $script:isolatedOption
     }
     It 'must-fail: a runner that exits non-zero fails the probe' {
         $script:exitCode = Get-GeneratedNumber

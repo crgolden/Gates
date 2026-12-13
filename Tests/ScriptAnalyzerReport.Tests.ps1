@@ -21,7 +21,7 @@ Describe 'Get-ScriptAnalyzerReport' {
         $script:imported = [Collections.Generic.List[string]]::new()
         $script:analyzerRuns = [Collections.Generic.List[string]]::new()
         $script:moves = [Collections.Generic.List[string]]::new()
-        Mock Import-Module { $script:imported.Add($RequiredVersion) }
+        Mock Import-GateModule { $script:imported.Add($RequiredVersion) }
         $script:root = Join-Path $TestDrive (Get-LowercaseToken)
         $extension, $null = $script:AnalyzedExtensions
         $script:name = "$(Get-LowercaseToken)$extension"
@@ -45,71 +45,71 @@ Describe 'Get-ScriptAnalyzerReport' {
         Mock Move-GateFile { $script:moves.Add("$Path $Destination"); $script:files[$Destination] = $script:files[$Path]; $script:files.Remove($Path) }
     }
     It 'must-fail: a finding is listed with its path, line and rule, and the exit code fails' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings"); $script:finding }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)"); $script:finding }
         $report = Get-Report
         $listed, $null = $report.Lines
         $report.ExitCode | Should -Be $script:commandFailed
         $listed | Should -Be $script:listing
     }
     It 'control: no finding gives a succeeding exit code and the count line only' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $report = Get-Report
         $report.ExitCode | Should -Be $script:commandSucceeded
         $report.Lines | Should -Be @(Get-CleanSummary)
     }
     It 'must-carry: a file whose content is unchanged is not analyzed again' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $null = Get-Report
         $null = Get-Report
         $script:analyzerRuns | Should -Be "$($script:file) $($script:settings)"
     }
     It 'must-carry: a carried file''s finding is still reported and still fails the step' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings"); $script:finding }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)"); $script:finding }
         $null = Get-Report
         $report = Get-Report
         $listed, $null = $report.Lines
         @($report.ExitCode, $listed) | Should -Be @($script:commandFailed, $script:listing)
     }
     It 'must-save: the cache lands at its path through a staging file beside it' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $null = Get-Report
         $staged, $more = $script:moves
         $more | Should -BeNullOrEmpty
         $staged | Should -BeLike "$($script:cache).* $($script:cache)"
     }
     It 'must-rerun: a file whose content changed is analyzed again' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $null = Get-Report
         $script:files[$script:file] = Get-LowercaseToken
         (Get-Report).Lines | Should -Be @(Get-CleanSummary)
     }
     It 'must-rerun: a changed settings file analyzes every file again' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $null = Get-Report
         $script:files[$script:settings] = Get-LowercaseToken
         (Get-Report).Lines | Should -Be @(Get-CleanSummary)
     }
     It 'control: a cache that is not JSON is read as empty, so every file is analyzed' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $script:files[$script:cache] = "{$(Get-LowercaseToken)"
         (Get-Report).Lines | Should -Be @(Get-CleanSummary)
     }
     It 'must-rerun: a cached entry of the current content that holds no findings is analyzed again' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $runKey = $script:analyzerRunKey -f $script:version, $PSVersionTable.PSVersion, $script:files[$script:settings]
         $script:files[$script:cache] = ConvertTo-FixtureJson @{ runKey = $runKey; files = @{ $script:name = @{ digest = $script:files[$script:file] } } }
         $null = Get-Report
         $script:analyzerRuns | Should -Be "$($script:file) $($script:settings)"
     }
     It 'control: a file of another extension is never analyzed' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $other = Join-Path $script:root "$(Get-LowercaseToken).$(Get-LowercaseToken)"
         $script:files[$other] = Get-LowercaseToken
         $null = Get-Report
         $script:analyzerRuns | Should -Be "$($script:file) $($script:settings)"
     }
     It 'must-pass: the pinned version is loaded and the settings are passed to each file''s analysis' {
-        Mock Invoke-ScriptAnalyzer { $script:analyzerRuns.Add("$Path $Settings") }
+        Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)") }
         $null = Get-Report
         $script:imported | Should -Be $script:version
         $script:analyzerRuns | Should -Be "$($script:file) $($script:settings)"

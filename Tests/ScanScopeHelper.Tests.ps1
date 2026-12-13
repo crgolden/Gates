@@ -18,6 +18,16 @@ BeforeAll {
     function Get-TypeScriptExtension { Get-First $script:typeScriptExtensions }
 }
 
+Describe 'ConvertTo-ScanFile' {
+    It 'must-name: the full path, file name, extension and folder a listed file carries' {
+        $parent = Join-Path $TestDrive $script:folder
+        $name = "$script:script$script:powerShellScriptExtension"
+        $path = Join-Path $parent $name
+        $file = ConvertTo-ScanFile -Path $path
+        @($file.FullName, $file.Name, $file.Extension, $file.DirectoryName) | Should -Be @($path, $name, $script:powerShellScriptExtension, $parent)
+    }
+}
+
 Describe 'Get-ScanArea' {
     It 'must-classify: a Python test under a tests folder is a unit test (<_>)' -ForEach @($script:pythonTestFolders) {
         Get-ScanArea -RelativePath ([IO.Path]::Combine($repo, ($_), $folder, $script:pythonTest)) | Should -Be $script:scanUnitArea

@@ -32,6 +32,62 @@ function Exit-GateFolder {
     Pop-Location
 }
 
+function Get-GateFolder {
+    (Get-Location).ProviderPath
+}
+
+function Set-GateFolder {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Path)
+    if ($PSCmdlet.ShouldProcess($Path, 'Set-Location')) { Set-Location -LiteralPath $Path }
+}
+
+function Get-GateProcess([int]$Id) {
+    Get-Process -Id $Id -ErrorAction SilentlyContinue
+}
+
+function Get-GateCimInstance([string]$ClassName) {
+    Get-CimInstance $ClassName -ErrorAction Stop
+}
+
+function Get-GateProcessorCount {
+    [Environment]::ProcessorCount
+}
+
+function Get-GateTempFolder {
+    [IO.Path]::GetTempPath()
+}
+
+function Get-GateCommandLookupAction {
+    $ExecutionContext.InvokeCommand.PostCommandLookupAction
+}
+
+function Set-GateCommandLookupAction {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([AllowNull()][scriptblock]$Action)
+    if ($PSCmdlet.ShouldProcess('PostCommandLookupAction', 'Set')) { $ExecutionContext.InvokeCommand.PostCommandLookupAction = $Action }
+}
+
+function Import-GateModule([string]$Name, [string]$RequiredVersion, [switch]$Force) {
+    Import-Module $Name -RequiredVersion $RequiredVersion -Force:$Force
+}
+
+function Get-GateAvailableModule([string]$Name) {
+    Get-Module -ListAvailable -Name $Name
+}
+
+function Install-GateModule([string]$Name, [string]$RequiredVersion, [string]$Scope, [string]$Repository) {
+    Install-Module -Name $Name -RequiredVersion $RequiredVersion -Scope $Scope -Repository $Repository -Force -SkipPublisherCheck -AllowClobber -ErrorAction Stop
+}
+
+function Invoke-GatePester([hashtable]$Configuration) {
+    Invoke-Pester -Configuration (New-PesterConfiguration -Hashtable $Configuration)
+}
+
+function Invoke-GateAnalyzer([string]$Path, [hashtable]$Options = @{}) {
+    Invoke-ScriptAnalyzer -Path $Path @Options
+}
+
 function Invoke-GateNative([string]$Command, [string[]]$Arguments) {
     & $Command @Arguments
 }

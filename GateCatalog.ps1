@@ -1,38 +1,6 @@
 Set-StrictMode -Version Latest
-$script:scriptRootVariable = '$PSScriptRoot'
-$script:joinPathCommand = 'Join-Path'
-$script:RE_SCRIPT_ROOT_PATH = [regex]::new([regex]::Escape($script:scriptRootVariable) + '[\\/](?<path>[^"''\s)]+)|' + [regex]::Escape($script:joinPathCommand) + '\s+' + [regex]::Escape($script:scriptRootVariable) + '\s+''(?<path>[^'']+)''')
-
-function Get-ScriptLibraryFile([string]$script, [string]$libraryRoot) {
-    $found = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $pending = [Collections.Generic.Queue[string]]::new()
-    $pending.Enqueue([IO.Path]::GetFullPath($script))
-    while ($pending.Count -gt 0) {
-        $current = $pending.Dequeue()
-        $relative = [IO.Path]::GetRelativePath($libraryRoot, $current).Replace('\', '/')
-        if (-not $found.Add($relative)) { continue }
-        if (-not $current.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { continue }
-        foreach ($match in $script:RE_SCRIPT_ROOT_PATH.Matches((Read-GateFileText -Path $current))) {
-            $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $current) $match.Groups['path'].Value))
-            if ((Test-GateFile -Path $target) -and $target.StartsWith($libraryRoot, [StringComparison]::OrdinalIgnoreCase)) { $pending.Enqueue($target) }
-        }
-    }
-    return [string[]]@($found)
-}
-
-$script:gateCatalogToolFiles = [ordered]@{}
-& {
-    if (Get-Command Get-GateCatalogScriptMap -ErrorAction Ignore) {
-        $catalogScripts = Get-GateCatalogScriptMap
-        $catalogLibraryRoot = [IO.Path]::GetFullPath($PSScriptRoot)
-        foreach ($catalogStep in $catalogScripts.Keys) {
-            $script:gateCatalogToolFiles[$catalogStep] = Get-ScriptLibraryFile -script $catalogScripts[$catalogStep] -libraryRoot $catalogLibraryRoot
-        }
-    }
-}
-
 $script:gateCatalogRuleCode = @{
-    'Code-style catalog' = @('CodeStyle/Get-CodeStyleCatalog.ps1', 'CodeStyle/CodeStyleRules/*', 'Shared/ScanScopeHelper.ps1', 'Shared/ScanListing.ps1')
+    'Code-style catalog' = @('CodeStyle/Get-CodeStyleCatalog.ps1', 'CodeStyle/CodeStyleRules/*', 'Shared/ScanScopeHelper.ps1', 'Shared/ScanListing.ps1', 'Shared/PureCommands.ps1')
 }
 $script:catalogCsvSuffix = '.csv'
 $script:catalogPathsSuffix = '.paths.txt'
@@ -76,7 +44,7 @@ function Get-CatalogScanScope([string]$step) {
     if (-not $decision -or -not ([string]$decision.reason).StartsWith($script:gateInputsChangedReason, [StringComparison]::Ordinal)) { return $whole }
     $changed = @($decision[$script:decisionChangedInputsKey] | Where-Object { $_ })
     if (-not $changed.Count) { return $whole }
-    $tools = [string[]]@($script:gateCatalogToolFiles[$step])
+    $tools = [string[]]@((Get-GateCatalogToolFileMap)[$step])
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($entry in $changed) {
         $scope = Get-CatalogEntryScope -Step $step -Entry ([string]$entry) -Tools $tools

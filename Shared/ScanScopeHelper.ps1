@@ -74,13 +74,17 @@ function Get-CatalogScanExtension {
     return [string[]]@($extensions | Sort-Object -Unique)
 }
 
+function ConvertTo-ScanFile([string]$Path) {
+    [pscustomobject]@{ FullName = $Path; Name = [IO.Path]::GetFileName($Path); Extension = [IO.Path]::GetExtension($Path); DirectoryName = [IO.Path]::GetDirectoryName($Path) }
+}
+
 function Test-CatalogScanFile {
     param(
-        [Parameter(Mandatory)][System.IO.FileInfo]$File,
+        [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][ValidateSet('Code-style catalog', 'Comment catalog')][string]$Catalog
     )
 
-    return (Get-CatalogScanExtension -Catalog $Catalog) -contains $File.Extension
+    return (Get-CatalogScanExtension -Catalog $Catalog) -contains [IO.Path]::GetExtension($Path)
 }
 
 function Get-ProjectFileFilter {

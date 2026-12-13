@@ -64,6 +64,7 @@ BeforeAll {
         Mock Write-GateFileLine { $script:pathFiles.Add($Path); $script:pathsWritten = $Lines }
     }
     $script:codeStyle = $script:gateCodeStyleCatalogStep
+    $script:gateCatalogToolFiles = [ordered]@{}
     function Get-Last([object[]]$Items) {
         $last = $null
         foreach ($item in $Items) { $last = $item }
@@ -78,6 +79,9 @@ Describe 'Loading GateCatalog.ps1' {
         Mock Test-GateFile { $false }
         function Get-GateCatalogScriptMap { [ordered]@{ (Get-Name) = $script:plantedCatalog } }
     }
+    AfterAll {
+        $script:gateCatalogToolFiles = [ordered]@{}
+    }
 
     It 'must not change a LibraryRoot the gate that loads it holds' {
         $LibraryRoot = Join-Path $TestDrive (Get-Word)
@@ -86,9 +90,38 @@ Describe 'Loading GateCatalog.ps1' {
         $LibraryRoot | Should -BeExactly $held
     }
 
-    It 'control: still records the files each catalog script reaches' {
+    It 'must-not: loading it, or GateCarry.ps1 whose map it reads, reads no file while a catalog script is mapped' {
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
         . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
-        @($script:gateCatalogToolFiles.Values | ForEach-Object { $_ }) | Should -Be ([IO.Path]::GetRelativePath((Split-Path -Parent $PSScriptRoot), $script:plantedCatalog).Replace([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar))
+        Should -Not -Invoke Read-GateFileText
+        Should -Not -Invoke Test-GateFile
+    }
+}
+
+Describe 'Get-GateCatalogToolFileMap' {
+    BeforeEach {
+        $script:plantedCatalog = Join-Path $script:library "$(Get-Name)$($script:powerShellScriptExtension)"
+        $script:gateCatalogToolFiles = $null
+        Mock Read-GateFileText { "`$$(Get-Word) = $(Get-GeneratedNumber)" }
+        Mock Test-GateFile { $false }
+        function Get-GateCatalogScriptMap { [ordered]@{ (Get-Name) = $script:plantedCatalog } }
+    }
+    AfterAll {
+        $script:gateCatalogToolFiles = [ordered]@{}
+    }
+    It 'must-record: the files each catalog script reaches, on first asking' {
+        @((Get-GateCatalogToolFileMap).Values | ForEach-Object { $_ }) | Should -Be ([IO.Path]::GetRelativePath((Split-Path -Parent $PSScriptRoot), $script:plantedCatalog).Replace([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar))
+    }
+    It 'must-keep: a second asking walks no file again' {
+        $first = Get-GateCatalogToolFileMap
+        Mock Read-GateFileText { throw [InvalidOperationException]::new() }
+        Get-GateCatalogToolFileMap | Should -Be $first
+    }
+    It 'control: a map already held is returned as it is, walking nothing' {
+        $held = [ordered]@{ (Get-Name) = @((Get-Word)) }
+        $script:gateCatalogToolFiles = $held
+        Get-GateCatalogToolFileMap | Should -Be $held
+        Should -Not -Invoke Read-GateFileText
     }
 }
 

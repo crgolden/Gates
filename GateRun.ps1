@@ -6,6 +6,7 @@ $script:gateInsideInvoke = $false
 $script:gateReportedSteps = @()
 $script:leastConcurrency = 1
 $script:memoryRoundingGb = 1
+$script:logicalProcessorsPerCore = 2
 $script:pythonSuffix = '.py'
 $script:powerShellLintSuffixes = @('.ps1', '.psd1')
 $script:pythonCommand = 'python'
@@ -123,9 +124,9 @@ function Get-StepConcurrency([Collections.IDictionary]$Settings = (Get-GateSetti
     $perWorker = [double]$Settings[$script:settingGbPerWorkerKey]
     $cores = 0
     $memoryGb = 0
-    try { $cores = [int](@(Get-CimInstance $script:cimProcessorClass -ErrorAction Stop) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
-    try { $memoryGb = [Math]::Floor((Get-CimInstance $script:cimComputerClass -ErrorAction Stop).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = 0 }
-    if ($cores -lt $script:leastConcurrency) { $cores = [Math]::Max($script:leastConcurrency, [Math]::Floor([Environment]::ProcessorCount / 2)) }
+    try { $cores = [int](@(Get-GateCimInstance -ClassName $script:cimProcessorClass) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
+    try { $memoryGb = [Math]::Floor((Get-GateCimInstance -ClassName $script:cimComputerClass).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = 0 }
+    if ($cores -lt $script:leastConcurrency) { $cores = [Math]::Max($script:leastConcurrency, [Math]::Floor((Get-GateProcessorCount) / $script:logicalProcessorsPerCore)) }
     $byMemory = [Math]::Max($script:leastConcurrency, [Math]::Floor(($memoryGb + $script:memoryRoundingGb) / $perWorker))
     return [int][Math]::Max($script:leastConcurrency, [Math]::Min($cores - $reserved, $byMemory))
 }
@@ -165,9 +166,9 @@ function Get-ProbeTypeFailure([string]$file, [string]$folder) {
 }
 
 function Get-ProbeScriptAnalyzerFinding([string]$file, [string]$version, [string]$settings) {
-    Import-Module PSScriptAnalyzer -RequiredVersion $version
+    Import-GateModule -Name PSScriptAnalyzer -RequiredVersion $version
     $named = if ($settings) { @{ Settings = $settings } } else { @{} }
-    @(Invoke-ScriptAnalyzer -Path $file @named | ForEach-Object { '{0}:{1} {2} {3}' -f $file, $_.Line, $_.RuleName, $_.Message })
+    @(Invoke-GateAnalyzer -Path $file -Options $named | ForEach-Object { '{0}:{1} {2} {3}' -f $file, $_.Line, $_.RuleName, $_.Message })
 }
 
 function Write-Row([string]$name, [string]$verdict, [string]$detail) {

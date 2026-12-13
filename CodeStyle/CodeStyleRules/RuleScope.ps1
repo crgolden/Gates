@@ -65,18 +65,19 @@ function Test-RuleScanItem([string]$FullName, [ValidateSet('Every', 'Directories
     }
 }
 
-function ConvertTo-RuleFileEntry([System.IO.FileInfo]$File, [string]$WorkspaceRoot, [string]$RepoPath, [string]$Repo) {
-    $name = Get-ScanRepoName -FullPath $File.FullName -Root $WorkspaceRoot -RepoPath $RepoPath -Repo $Repo
+function ConvertTo-RuleFileEntry([string]$Path, [string]$WorkspaceRoot, [string]$RepoPath, [string]$Repo) {
+    $file = ConvertTo-ScanFile -Path $Path
+    $name = Get-ScanRepoName -FullPath $Path -Root $WorkspaceRoot -RepoPath $RepoPath -Repo $Repo
     if ($name.StartsWith($script:hiddenFolderMark)) { return }
-    $rel = $File.FullName.Substring($WorkspaceRoot.Length).TrimStart('\')
+    $rel = $Path.Substring($WorkspaceRoot.Length).TrimStart('\')
     $area = Get-ScanArea -RelativePath $rel
     [pscustomobject]@{
-        File     = $File
+        File     = $file
         Repo     = $name
         Rel      = $rel
         Area     = $area
         RepoRoot = if ($RepoPath) { $RepoPath } else { Join-Path $WorkspaceRoot $name }
-        IsTest   = Test-TestFileName -Name $File.Name -Extension $File.Extension -Area $area
+        IsTest   = Test-TestFileName -Name $file.Name -Extension $file.Extension -Area $area
     }
 }
 

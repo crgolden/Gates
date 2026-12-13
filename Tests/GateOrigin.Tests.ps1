@@ -39,6 +39,8 @@ BeforeAll {
     Mock Read-GateSharedText { throw [InvalidOperationException]::new() }
     Mock Remove-GateFile { throw [InvalidOperationException]::new() }
     Mock Remove-GateTree { throw [InvalidOperationException]::new() }
+    Mock Get-GateProcess { throw [InvalidOperationException]::new() }
+    Mock Get-GateTempFolder { throw [InvalidOperationException]::new() }
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { $script:GateStubBoundParameters = $PSBoundParameters }
     function Stop-GateRun {
         [CmdletBinding(SupportsShouldProcess)]

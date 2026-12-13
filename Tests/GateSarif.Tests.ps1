@@ -79,7 +79,7 @@ Describe 'Test-Sarif' {
     }
     It 'records the module that defines it, so an edit to that file reruns the step' {
         Test-Sarif -Name $script:step -Sarif $script:sarif
-        $script:modules | Should -Be (Split-Path -Leaf (Get-Command Test-Sarif).ScriptBlock.File)
+        $script:modules | Should -Be (Split-Path -Leaf ${function:Test-Sarif}.File)
     }
     It 'stops when no report was written' {
         Mock Test-GateFile { $false }

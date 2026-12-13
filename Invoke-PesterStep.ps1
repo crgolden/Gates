@@ -6,7 +6,8 @@ param(
     [string]$Only,
     [string]$OnlyFile,
     [int]$Throttle,
-    [switch]$Sequential
+    [switch]$Sequential,
+    [switch]$Isolated
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -17,10 +18,12 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GateSteps.ps1')
 . (Join-Path $PSScriptRoot 'GateCoverage.ps1')
+. (Join-Path $PSScriptRoot 'Shared\PureCommands.ps1')
+. (Join-Path $PSScriptRoot 'GateIsolation.ps1')
 . (Join-Path $PSScriptRoot 'GatePester.ps1')
 . (Join-Path $PSScriptRoot 'GatePesterSuites.ps1')
 $suites = if ($OnlyFile) { @(Join-Path $RepoPath $OnlyFile) } else { @(Get-GatePesterSuiteFile -RepoPath $RepoPath -Paths ($Paths -split ',')) }
 $sources = if ($Only -or -not $Coverage) { @() } else { @(Get-GatePesterCoverageFile -RepoPath $RepoPath -Patterns ($Coverage -split ',')) }
-$result = Invoke-GatePesterSuite -Suites $suites -Label $(if ($Only) { 'PROBE' } else { 'UNITS' }) -Only $Only -CoveragePaths $sources -CoverageReport $Report -Throttle $Throttle -RepoRoot $RepoPath -Sequential:$Sequential
+$result = Invoke-GatePesterSuite -Suites $suites -Label $(if ($Only) { 'PROBE' } else { 'UNITS' }) -Only $Only -CoveragePaths $sources -CoverageReport $Report -Throttle $Throttle -RepoRoot $RepoPath -Sequential:$Sequential -Isolated:$Isolated
 Show-GatePesterResult -Result $result
 exit $result.ExitCode

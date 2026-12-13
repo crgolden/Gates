@@ -25,8 +25,8 @@ function ConvertTo-RetiredWord([Collections.IDictionary]$Settings) {
     }
 }
 
-function Test-RetiredWordFile([System.IO.FileInfo]$File) {
-    ($script:retiredWordExtensions -contains $File.Extension) -and ($File.Name -ne $script:retiredWordSettingsFile)
+function Test-RetiredWordFile([string]$Path) {
+    ($script:retiredWordExtensions -contains [IO.Path]::GetExtension($Path)) -and ([IO.Path]::GetFileName($Path) -ne $script:retiredWordSettingsFile)
 }
 
 function Get-RetiredWordPattern($Word) {

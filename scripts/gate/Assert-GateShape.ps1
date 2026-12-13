@@ -6,8 +6,8 @@ $problems = [Collections.Generic.List[string]]::new()
 $catalogFiles = & {
     . (Join-Path $Repo 'GatePaths.ps1')
     . (Join-Path $Repo 'GateFileIO.ps1')
-    . (Join-Path $Repo 'GateCatalog.ps1')
-    $script:gateCatalogToolFiles
+    . (Join-Path $Repo 'GateCarry.ps1')
+    Get-GateCatalogToolFileMap
 }
 foreach ($owed in @(@('Code-style catalog', 'CodeStyle/CodeStyleRules/TestDataRules.ps1'), @('Comment catalog', 'CommentAudit/vendor-suppressions.json'))) {
     if (@($catalogFiles[$owed[0]]) -notcontains $owed[1]) { $problems.Add("the $($owed[0]) does not count $($owed[1]) among its tool files") }

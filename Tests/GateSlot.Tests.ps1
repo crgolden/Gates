@@ -43,6 +43,8 @@ BeforeAll {
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
     $script:now = [DateTimeOffset]::UtcNow
+    $script:processes = @{ $PID = [pscustomobject]@{ StartTime = $script:now.UtcDateTime.AddSeconds(-(Get-GeneratedNumber)) } }
+    Mock Get-GateProcess { $script:processes[$Id] }
     $script:ownStart = Get-GateProcessStart -ProcessId $PID
     $script:expirySeconds = Get-GeneratedNumber
     $script:expiry = [TimeSpan]::FromSeconds($script:expirySeconds)
@@ -364,6 +366,12 @@ Describe 'Get-GateSlotDirectory' {
         $script:variables[$script:gateStateVariable] = Get-Folder
         $script:userVariables[$script:gateStateVariable] = Get-Folder
         Get-GateSlotDirectory | Should -Be $script:variables[$script:gateStateVariable]
+    }
+    It 'must-fall-back: the temp folder when neither a state root nor LOCALAPPDATA is named' {
+        $script:variables = @{}
+        $temp = Get-Folder
+        Mock Get-GateTempFolder { $temp }
+        Get-GateSlotDirectory | Should -Be (Join-Path $temp $script:gateStateFolder)
     }
 }
 

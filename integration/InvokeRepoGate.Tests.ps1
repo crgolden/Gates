@@ -13,6 +13,7 @@ BeforeAll {
     . (Join-Path $library 'GateRun.ps1')
     . (Join-Path $library 'GateCarry.ps1')
     . (Join-Path $library 'GatePesterSuites.ps1')
+    . (Join-Path $library 'GateSteps.ps1')
     . (Join-Path $library 'GateManifest.ps1')
     . (Join-Path $library 'Testing\Generated.ps1')
     function Get-Word { Get-LowercaseToken }

@@ -90,7 +90,7 @@ BeforeAll {
         $text = $Lines -join "`n"
         $fullName = Join-Path $TestDrive $Rel
         $script:files[$fullName] = $text
-        ConvertTo-CopyScanFile -File ([IO.FileInfo]$fullName) -Repo $Repo -Rel $Rel -Text $text
+        ConvertTo-CopyScanFile -Path $fullName -Repo $Repo -Rel $Rel -Text $text
     }
 
     function Get-PythonTestRel([string]$Repo = $script:repo) {
@@ -573,10 +573,12 @@ Describe 'Get-TestDataFileFinding' {
 
 Describe 'ConvertTo-CopyScanFile' {
     It 'names a Python file under tests\ a unit test' {
-        (ConvertTo-CopyScanFile -File $null -Repo $script:repo -Rel (Get-PythonTestRel) -Text (Get-Word)).Area | Should -Be $script:scanUnitArea
+        $rel = Get-PythonTestRel
+        (ConvertTo-CopyScanFile -Path (Join-Path $TestDrive $rel) -Repo $script:repo -Rel $rel -Text (Get-Word)).Area | Should -Be $script:scanUnitArea
     }
     It 'control: names any other Python file production' {
-        (ConvertTo-CopyScanFile -File $null -Repo $script:repo -Rel (Join-Path -Path $script:repo -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:pythonModuleExtension") -Text (Get-Word)).Area | Should -Be $script:scanProductionArea
+        $rel = Join-Path -Path $script:repo -ChildPath (Get-Word) -AdditionalChildPath "$(Get-Word)$script:pythonModuleExtension"
+        (ConvertTo-CopyScanFile -Path (Join-Path $TestDrive $rel) -Repo $script:repo -Rel $rel -Text (Get-Word)).Area | Should -Be $script:scanProductionArea
     }
 }
 

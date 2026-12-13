@@ -224,15 +224,15 @@ Describe 'Get-LocalRunFileFinding: a test runner config' {
         Get-RootRow -Name (Get-RunnerConfigName) -Lines @(Get-StrictnessLine (Get-EnvRead "$($script:ciVariable)$(Get-UppercaseToken)")) | Should -BeNullOrEmpty
     }
     It 'must-select: a runner config by name' {
-        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive (Get-RunnerConfigName))) | Should -BeTrue
+        Test-LocalRunFile -Path (Join-Path $TestDrive (Get-RunnerConfigName)) | Should -BeTrue
     }
 }
 
 Describe 'Test-LocalRunFile' {
     It 'must-select: the local-run file <_>' -ForEach @($script:localRunFileNames) {
-        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive $_)) | Should -BeTrue
+        Test-LocalRunFile -Path (Join-Path $TestDrive $_) | Should -BeTrue
     }
     It 'control: any other file name' {
-        Test-LocalRunFile -File ([IO.FileInfo](Join-Path $TestDrive (Get-Word))) | Should -BeFalse
+        Test-LocalRunFile -Path (Join-Path $TestDrive (Get-Word)) | Should -BeFalse
     }
 }

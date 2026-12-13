@@ -19,7 +19,7 @@ function Get-ScanRepoListing([string]$ScanRoot) {
 function Get-ScanItem([string]$ScanRoot, [string]$Filter = '*') {
     $listings = Get-ScanRepoListing -ScanRoot $ScanRoot
     $paths = [string[]]@($listings | ForEach-Object { $_.Paths })
-    $listed = @(if ($paths.Count) { Get-GateFileItem -Path $paths | Where-Object { $_ -is [IO.FileInfo] -and $_.Name -like $Filter } })
+    $listed = @(if ($paths.Count) { Get-GateFileItem -Path $paths | Where-Object { $_.Name -like $Filter } })
     $loose = @(if (-not (Test-UnderListedRoot -Path (Join-Path $ScanRoot $script:gitFolder) -Listings $listings)) {
             Find-GateFileItem -Root $ScanRoot -Filter $Filter | Where-Object { -not (Test-UnderListedRoot -Path $_.FullName -Listings $listings) }
         })

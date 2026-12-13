@@ -60,7 +60,7 @@ BeforeAll {
     $script:repo = Get-UppercaseToken
 
     function Get-Entry([string]$Rel, [string]$Repo = $script:repo) {
-        ConvertTo-RuleFileEntry -File ([IO.FileInfo](Join-Path -Path $script:root -ChildPath $Repo -AdditionalChildPath $Rel)) -WorkspaceRoot $script:root -RepoPath $null -Repo $null
+        ConvertTo-RuleFileEntry -Path (Join-Path -Path $script:root -ChildPath $Repo -AdditionalChildPath $Rel) -WorkspaceRoot $script:root -RepoPath $null -Repo $null
     }
 
     function Get-ProductionEntry([string]$Extension = $script:powerShellScriptExtension, [string]$Folder = (Get-LowercaseToken)) {
@@ -492,6 +492,13 @@ Describe 'Get-UnitIsolationRow' {
             elseif ($entry.File.Name -eq $script:source) { $script:sourceLines }
             else { $script:lines }
         }
+        $script:function = "$(Get-UppercaseToken)-$(Get-UppercaseToken)"
+        $script:defining = @(@'
+function {0} {{ }}
+'@ -f $script:function)
+        $script:readDefining = { $script:defining }
+        $script:readSupport = { param($entry) if ($entry.File.Name -eq $script:source) { $script:defining } else { $script:lines } }
+        $script:supportRel = Join-Path (Get-LastWord $script:pythonTestFolders) $script:source
     }
 
     It 'must-row: a file of a kind rule 24 judges' {
@@ -536,6 +543,29 @@ Describe 'Get-UnitIsolationRow' {
         Mock Get-UnitIsolationLine { $script:isolated.Add($script:mark) }
         $null = Get-UnitIsolationRow -Entries @($judged) -Lookup @($judged, (Get-ProductionEntry)) -ReadLines $script:readLines
         $script:isolated | Should -Be $script:mark
+    }
+    It 'must-hand: the names the repo''s production files define, to the line judge' {
+        Mock Get-UnitIsolationKind { $script:powerShellLogicKind }
+        $null = Get-UnitIsolationRow -Entries @(Get-ProductionEntry) -ReadLines $script:readDefining
+        Should -Invoke Get-UnitIsolationLine -ParameterFilter { $RepoNames -contains $script:function } -Scope It
+    }
+    It 'control: names another repo''s production files define are not handed' {
+        Mock Get-UnitIsolationKind { $script:powerShellLogicKind }
+        $judged = Get-ProductionEntry
+        $null = Get-UnitIsolationRow -Entries @($judged) -Lookup @($judged, (Get-Entry -Rel $script:sourceRel -Repo (Get-UppercaseToken))) -ReadLines $script:readSupport
+        Should -Not -Invoke Get-UnitIsolationLine -ParameterFilter { $RepoNames -contains $script:function } -Scope It
+    }
+    It 'must-hand: the names a support file a unit test dot-sources defines, though it is no production file' {
+        Mock Get-UnitIsolationKind { }
+        Mock Get-UnitIsolationKind { $script:powerShellUnitTestKind } -ParameterFilter { $Name.StartsWith($script:pythonTestPrefix) }
+        $null = Get-UnitIsolationRow -Entries @((Get-TestEntry -Extension $script:powerShellScriptExtension), (Get-Entry -Rel $script:supportRel)) -ReadLines $script:readSupport
+        Should -Invoke Get-UnitIsolationLine -ParameterFilter { $RepoNames -contains $script:function } -Scope It
+    }
+    It 'control: a support file no unit test dot-sources hands no names to a logic file' {
+        Mock Get-UnitIsolationKind { $script:powerShellLogicKind }
+        $judged = Get-ProductionEntry
+        $null = Get-UnitIsolationRow -Entries @($judged) -Lookup @($judged, (Get-Entry -Rel $script:supportRel)) -ReadLines $script:readSupport
+        Should -Not -Invoke Get-UnitIsolationLine -ParameterFilter { $RepoNames -contains $script:function } -Scope It
     }
 }
 

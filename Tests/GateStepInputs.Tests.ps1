@@ -35,7 +35,7 @@ BeforeAll {
         foreach ($catalog in $script:gateCatalogSteps) {
             foreach ($extension in @($Extensions | Sort-Object -Unique)) {
                 $name = "$(Get-Word)$extension"
-                $scanned = Test-CatalogScanFile -File ([IO.FileInfo]::new((Join-Path $TestDrive $name))) -Catalog $catalog
+                $scanned = Test-CatalogScanFile -Path (Join-Path $TestDrive $name) -Catalog $catalog
                 $owed = Test-StepInputMatch -file "$Folder/$name" -patterns (Get-StepInputPattern -Name $catalog)
                 if ($owed -ne $scanned) { "$catalog $name" }
             }

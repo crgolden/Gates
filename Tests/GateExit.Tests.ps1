@@ -46,7 +46,7 @@ Describe 'Assert-StepExit' {
     It 'records the module that defines it, so an edit to that file reruns the steps that called it' {
         $global:LASTEXITCODE = $script:commandSucceeded
         Assert-StepExit $script:step
-        $script:modules | Should -Be (Split-Path -Leaf (Get-Command Assert-StepExit).ScriptBlock.File)
+        $script:modules | Should -Be (Split-Path -Leaf ${function:Assert-StepExit}.File)
     }
     It 'stops on a command that never ran' {
         $global:LASTEXITCODE = $null

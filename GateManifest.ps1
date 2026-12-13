@@ -17,7 +17,7 @@ $script:gateManifestFastKinds = @('Tool', 'NodeInstall')
 $script:gateManifestCheckKeys = @('Trx', 'Floor', 'Sarif')
 $script:gateManifestMutationKeys = @('Folder', 'Config', 'Output', 'Dashboard')
 $script:gateManifestMutationRequired = @('Folder', 'Config', 'Output')
-$script:gateManifestPesterKeys = @('Paths', 'Coverage', 'Report', 'Parallel')
+$script:gateManifestPesterKeys = @('Paths', 'Coverage', 'Report', 'Parallel', 'Isolated')
 $script:sonarBeginRole = 'begin'
 $script:sonarBuildRole = 'build'
 $script:sonarScanRole = 'scan'
@@ -57,6 +57,8 @@ $script:manifestUnreadPesterKey = "'{0}' holds the Pester key '{1}', which this 
 $script:manifestPesterNoPaths = "'{0}' is a Pester step that names no Paths"
 $script:manifestPesterHalfCoverage = "'{0}' is a Pester step that names Coverage or Report without the other"
 $script:manifestPesterParallel = "'{0}' is a Pester step whose Parallel is neither `$true nor `$false"
+$script:manifestPesterIsolated = "'{0}' is a Pester step whose Isolated is neither `$true nor `$false"
+$script:manifestPesterIsolatedParallel = "'{0}' is an Isolated Pester step that does not say Parallel = `$false, and the isolation hook reaches no parallel worker"
 $script:manifestUnreadMutationKey = "'{0}' holds the Mutation key '{1}', which this library does not read"
 $script:manifestMutationMissing = "'{0}' is a Mutation step that names no {1}"
 $script:manifestUnknownSonarRole = "'{0}' has the Sonar role '{1}', which is none of {2}"
@@ -105,6 +107,7 @@ $script:onlyOption = '-Only'
 $script:onlyFileOption = '-OnlyFile'
 $script:throttleOption = '-Throttle'
 $script:sequentialOption = '-Sequential'
+$script:isolatedOption = '-Isolated'
 $script:coverageOption = '-Coverage'
 $script:reportOption = '-Report'
 $script:repoOption = '-Repo'
@@ -261,20 +264,29 @@ function Get-ManifestStepEnvironmentProblem($Step) {
     if ($Step.Environment -isnot [Collections.IDictionary]) { $script:manifestStepEnvironmentNoTable -f $name }
 }
 
+function Get-ManifestPesterTableProblem($Pester, [string]$Name) {
+    if ($null -eq $Pester) { return @() }
+    @($Pester.Keys | Where-Object { $_ -notin $script:gateManifestPesterKeys }) | ForEach-Object { $script:manifestUnreadPesterKey -f $Name, $_ }
+    if (-not @($Pester.Paths | Where-Object { $_ }).Count) { $script:manifestPesterNoPaths -f $Name }
+    if ([bool]$Pester.Coverage -ne [bool]$Pester.Report) { $script:manifestPesterHalfCoverage -f $Name }
+    if ($null -ne $Pester.Parallel -and $Pester.Parallel -isnot [bool]) { $script:manifestPesterParallel -f $Name }
+    if ($null -ne $Pester.Isolated -and $Pester.Isolated -isnot [bool]) { $script:manifestPesterIsolated -f $Name }
+    if ($Pester.Isolated -eq $true -and $Pester.Parallel -ne $false) { $script:manifestPesterIsolatedParallel -f $Name }
+}
+
+function Get-ManifestMutationTableProblem($Mutation, [string]$Name) {
+    if ($null -eq $Mutation) { return @() }
+    @($Mutation.Keys | Where-Object { $_ -notin $script:gateManifestMutationKeys }) | ForEach-Object { $script:manifestUnreadMutationKey -f $Name, $_ }
+    @($script:gateManifestMutationRequired | Where-Object { [string]::IsNullOrWhiteSpace([string]$Mutation[$_]) }) | ForEach-Object { $script:manifestMutationMissing -f $Name, $_ }
+}
+
 function Get-ManifestStepTableProblem($Step) {
     $Step = Complete-GateManifestStep -Step $Step
     $name = [string]$Step.Name
     $checkKeys = if ($Step.Check -is [Collections.IDictionary]) { @($Step.Check.Keys) } else { @() }
     $problems = @(@($checkKeys | Where-Object { $_ -and $_ -notin $script:gateManifestCheckKeys }) | ForEach-Object { $script:manifestUnreadCheck -f $name, $_ })
-    if ($null -ne $Step.Pester) {
-        $problems += @(@($Step.Pester.Keys | Where-Object { $_ -notin $script:gateManifestPesterKeys }) | ForEach-Object { $script:manifestUnreadPesterKey -f $name, $_ })
-        if (-not @($Step.Pester.Paths | Where-Object { $_ }).Count) { $problems += $script:manifestPesterNoPaths -f $name }
-        if ([bool]$Step.Pester.Coverage -ne [bool]$Step.Pester.Report) { $problems += $script:manifestPesterHalfCoverage -f $name }
-        if ($null -ne $Step.Pester.Parallel -and $Step.Pester.Parallel -isnot [bool]) { $problems += $script:manifestPesterParallel -f $name }
-    }
-    if ($null -eq $Step.Mutation) { return $problems }
-    $problems += @(@($Step.Mutation.Keys | Where-Object { $_ -notin $script:gateManifestMutationKeys }) | ForEach-Object { $script:manifestUnreadMutationKey -f $name, $_ })
-    $problems += @(@($script:gateManifestMutationRequired | Where-Object { [string]::IsNullOrWhiteSpace([string]$Step.Mutation[$_]) }) | ForEach-Object { $script:manifestMutationMissing -f $name, $_ })
+    $problems += @(Get-ManifestPesterTableProblem -Pester $Step.Pester -Name $name)
+    $problems += @(Get-ManifestMutationTableProblem -Mutation $Step.Mutation -Name $name)
     return @($problems)
 }
 
@@ -482,9 +494,10 @@ function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
     Assert-StepExit $name
 }
 
-function Get-ManifestPesterCommand($Pester, [hashtable]$Tokens, [string]$Only, [string]$OnlyFile, [int]$Throttle) {
+function Get-ManifestPesterCommand($Pester, [hashtable]$Tokens, [string]$Only, [string]$OnlyFile, [int]$Throttle, [string]$LibraryRoot = $PSScriptRoot) {
     $Pester = Complete-GateTable -Table $Pester -Keys $script:gateManifestPesterKeys
-    $command = @($script:childPowerShell) + $script:childPowerShellFileArguments + @((Join-Path $PSScriptRoot $script:pesterStepRunner), $script:repoPathOption, $Tokens.repo, $script:pathsOption, (@($Pester.Paths) -join $script:optionValueJoin))
+    $command = @($script:childPowerShell) + $script:childPowerShellFileArguments + @((Join-Path $LibraryRoot $script:pesterStepRunner), $script:repoPathOption, $Tokens.repo, $script:pathsOption, (@($Pester.Paths) -join $script:optionValueJoin))
+    if ($Pester.Isolated -eq $true) { $command += $script:isolatedOption }
     if ($Only) { return $command + @($script:onlyOption, $Only, $script:onlyFileOption, $OnlyFile) }
     $command += @($script:throttleOption, "$Throttle")
     if ($null -ne $Pester.Parallel -and -not $Pester.Parallel) { $command += $script:sequentialOption }
@@ -733,9 +746,18 @@ function Test-ManifestTypeChecked($Manifest) {
     return $false
 }
 
-function Invoke-ManifestPesterProbe([string]$RepoPath, $Target) {
+function Test-ManifestIsolatedFile($Manifest, [string]$File) {
+    $Manifest = Complete-GateManifest -Manifest $Manifest
+    foreach ($step in @($Manifest.Steps | Where-Object { $_ })) {
+        $pester = (Complete-GateManifestStep -Step $step).Pester
+        if ($null -ne $pester -and $pester.Isolated -eq $true -and (Test-StepInputMatch -file $File -patterns @($pester.Paths))) { return $true }
+    }
+    return $false
+}
+
+function Invoke-ManifestPesterProbe([string]$RepoPath, $Target, [bool]$Isolated) {
     Publish-GateLine -Text ($script:probeRunningLine -f $Target.Test, $Target.File)
-    $command = Get-ManifestPesterCommand -Pester @{ Paths = @($Target.File) } -Tokens @{ $script:repoToken = $RepoPath } -Only $Target.Test -OnlyFile $Target.File
+    $command = Get-ManifestPesterCommand -Pester @{ Paths = @($Target.File); Isolated = $Isolated } -Tokens @{ $script:repoToken = $RepoPath } -Only $Target.Test -OnlyFile $Target.File
     $lock = Enter-SessionProbeLock
     try { Invoke-ManifestCommand -Command $command -Folder $RepoPath | Publish-ManifestOutput }
     finally { Exit-GateSlot -Slot $lock }
@@ -797,7 +819,7 @@ function Invoke-ManifestProbe($Manifest, [string]$RepoPath, [string]$Only) {
     }
     $lintFailure = Get-ManifestProbeLintFailure -Manifest $Manifest -RepoPath $RepoPath -Target $target
     if ($lintFailure) { Publish-GateLine -Text $lintFailure; return $script:commandFailed }
-    if ([string]::Equals($target.Runner, $script:pesterRunner, [StringComparison]::Ordinal)) { return Invoke-ManifestPesterProbe -RepoPath $RepoPath -Target $target }
+    if ([string]::Equals($target.Runner, $script:pesterRunner, [StringComparison]::Ordinal)) { return Invoke-ManifestPesterProbe -RepoPath $RepoPath -Target $target -Isolated (Test-ManifestIsolatedFile -Manifest $Manifest -File $target.File) }
     if ($target.Runner) { return Invoke-ManifestNodeProbe -Manifest $Manifest -RepoPath $RepoPath -Target $target -Only $Only }
     $results = Join-Path (Get-GateOutputDirectory $Manifest.Repo) $script:probeResultsFolder
     $trx = Join-Path $results $script:probeTrxFile

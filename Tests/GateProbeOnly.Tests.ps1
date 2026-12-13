@@ -26,6 +26,10 @@ BeforeAll {
     Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
     Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
+    Mock Get-GateCimInstance { throw [InvalidOperationException]::new() }
+    Mock Get-GateProcessorCount { throw [InvalidOperationException]::new() }
+    Mock Import-GateModule { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateAnalyzer { throw [InvalidOperationException]::new() }
     function Get-ProbedPath([string]$Suffix) { "$(Get-LowercaseToken)/$(Get-LowercaseToken)$Suffix" }
     function Get-First([object[]]$Items) {
         $first, $null = $Items

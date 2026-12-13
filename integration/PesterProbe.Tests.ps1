@@ -5,6 +5,8 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommon.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateManifest.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\PureCommands.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateIsolation.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePester.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePesterSuites.ps1')
     $script:suiteName = (Get-LowercaseToken) + $script:pesterSuiteSuffix

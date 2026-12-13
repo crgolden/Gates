@@ -14,6 +14,7 @@ $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 . (Join-Path $PSScriptRoot 'GateScratch.ps1')
 . (Join-Path $PSScriptRoot 'GateSettings.ps1')
+. (Join-Path $PSScriptRoot 'GateSteps.ps1')
 . (Join-Path $PSScriptRoot 'GateCarry.ps1')
 . (Join-Path $PSScriptRoot 'GateRecord.ps1')
 . (Join-Path $PSScriptRoot 'GateManifest.ps1')

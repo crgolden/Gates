@@ -24,10 +24,11 @@ function ConvertTo-OnePlaceValue([Collections.IDictionary]$Settings) {
     }
 }
 
-function Test-OnePlaceFile([System.IO.FileInfo]$File, $Value) {
-    ($script:onePlaceExtensions -contains $File.Extension) -and
-    ($File.Name -ne $script:onePlaceSettingsFile) -and
-    (@($Value.Owners) -notcontains $File.Name)
+function Test-OnePlaceFile([string]$Path, $Value) {
+    $name = [IO.Path]::GetFileName($Path)
+    ($script:onePlaceExtensions -contains [IO.Path]::GetExtension($Path)) -and
+    ($name -ne $script:onePlaceSettingsFile) -and
+    (@($Value.Owners) -notcontains $name)
 }
 
 function Get-OnePlaceSpellingLine([string[]]$Lines, $Value) {

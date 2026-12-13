@@ -35,13 +35,13 @@ function Save-AnalyzerCache([string]$CachePath, [string]$RunKey, [hashtable]$Fil
 }
 
 function Get-FileFinding([string]$File, [string]$Settings) {
-    return @(Invoke-ScriptAnalyzer -Path $File -Settings $Settings | ForEach-Object {
+    return @(Invoke-GateAnalyzer -Path $File -Options @{ Settings = $Settings } | ForEach-Object {
             @{ line = $_.Line; rule = $_.RuleName; message = $_.Message }
         })
 }
 
 function Get-ScriptAnalyzerReport([string]$Path, [string]$Settings, [string]$Version, [string]$CachePath) {
-    Import-Module PSScriptAnalyzer -RequiredVersion $Version
+    Import-GateModule -Name PSScriptAnalyzer -RequiredVersion $Version
     $root = Get-GateItemPath -Path $Path
     $runKey = $script:analyzerRunKey -f $Version, $PSVersionTable.PSVersion, (Get-GateFileHash -Path $Settings)
     $cached = Read-AnalyzerCache -CachePath $CachePath -RunKey $runKey

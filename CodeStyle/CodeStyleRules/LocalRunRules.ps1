@@ -44,8 +44,9 @@ $script:ciScriptNamePattern = [regex]::Escape($script:ciScriptSuffix) + '$'
 $script:ciConfigurationPattern = [regex]::Escape($script:configurationOption) + '(?:=|\s+)' + [regex]::Escape($script:ciConfiguration) + '(?![\w-])'
 $script:angularCiPattern = '^\s*"' + [regex]::Escape($script:ciConfiguration) + '"\s*:\s*\{'
 
-function Test-LocalRunFile([System.IO.FileInfo]$File) {
-    $script:localRunFileNames -contains $File.Name -or $File.Name -match $script:runnerConfigPattern
+function Test-LocalRunFile([string]$Path) {
+    $name = [IO.Path]::GetFileName($Path)
+    $script:localRunFileNames -contains $name -or $name -match $script:runnerConfigPattern
 }
 
 function Get-RunnerStrictnessCiLine([string[]]$Lines) {

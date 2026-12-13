@@ -32,9 +32,9 @@ $script:fleetNoUrlsRefusal = 'The fleet manifest names no privateUrls: rule 29 r
 $script:fleetNoRowRefusal = 'The fleet manifest has no repos row for {0}: rule 29 judges a repo by its row''s visibility.'
 
 function Get-FleetManifestPath {
-    $path = [Environment]::GetEnvironmentVariable($script:fleetManifestVariable)
+    $path = Get-GateVariable -Name $script:fleetManifestVariable
     if (-not [string]::IsNullOrWhiteSpace($path)) { return $path }
-    return [Environment]::GetEnvironmentVariable($script:fleetManifestVariable, 'User')
+    return Get-GateScopedVariable -Name $script:fleetManifestVariable -Scope User
 }
 
 function ConvertTo-FleetTerm($Manifest) {

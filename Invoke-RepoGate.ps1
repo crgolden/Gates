@@ -21,10 +21,10 @@ if (Test-ManifestUsesPowerShellModule -Manifest $manifest) {
         exit 1
     }
 }
-$env:TZ = 'UTC'
+Set-GateVariable -Name 'TZ' -Value 'UTC'
 foreach ($name in @($manifest.Environment.Keys | Where-Object { $_ })) {
-    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { [Environment]::SetEnvironmentVariable($name, [string]$manifest.Environment[$name]) }
+    if ([string]::IsNullOrWhiteSpace((Get-GateVariable -Name $name))) { Set-GateVariable -Name $name -Value $manifest.Environment[$name] }
 }
-Set-Location -LiteralPath $RepoPath
+Set-GateFolder -Path $RepoPath
 if ($Only) { exit (Invoke-ManifestProbe -Manifest $manifest -RepoPath $RepoPath -Only $Only) }
 exit (Invoke-ManifestGate -Manifest $manifest -RepoPath $RepoPath)

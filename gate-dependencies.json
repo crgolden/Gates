@@ -1,6 +1,6 @@
 {
   "powershellModules": [
-    { "name": "Pester", "version": "6.2.0" },
+    { "name": "Pester", "version": "6.3.0" },
     { "name": "PSScriptAnalyzer", "version": "1.25.0" }
   ]
 }

@@ -11,7 +11,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
 
     function Get-Leaf { "$(Get-LowercaseToken)$script:pythonModuleExtension" }
-    function ConvertTo-FileItem([string]$Path) { [IO.FileInfo]::new($Path) }
+    function ConvertTo-FileItem([string]$Path) { ConvertTo-ScanFile -Path $Path }
 }
 
 Describe 'Get-ScanItem' {

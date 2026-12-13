@@ -15,6 +15,8 @@ BeforeAll {
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
     Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Import-GateModule { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateAnalyzer { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
@@ -51,7 +53,7 @@ Describe 'Invoke-Gate' {
     }
     It 'must-print: a throw inside a function the body calls is named at the function''s own line, not the call' {
         function Invoke-ThrowingStep { throw (Get-Word) }
-        $script:throwingLine = (Get-Command Invoke-ThrowingStep).ScriptBlock.Ast.Extent.StartLineNumber
+        $script:throwingLine = ${function:Invoke-ThrowingStep}.Ast.Extent.StartLineNumber
         $script:throwingFile = $PSCommandPath
         Invoke-Gate -Body { Invoke-ThrowingStep } | Should -Be $script:commandFailed
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq ($script:gateThrewAtLine -f $script:throwingFile, $script:throwingLine) }
@@ -425,8 +427,17 @@ Describe 'Get-StepConcurrency' {
         $script:settings = Complete-GateSetting -Parsed @{ $script:settingReservedCoresKey = $script:reserved; $script:settingGbPerWorkerKey = $script:perWorker }
         $script:cores = $null
         $script:memoryGb = $null
-        Mock Get-CimInstance { [pscustomobject]@{ NumberOfCores = $script:cores } } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }
-        Mock Get-CimInstance { [pscustomobject]@{ TotalPhysicalMemory = [long]$script:memoryGb * $script:bytesPerGigabyte } } -ParameterFilter { $ClassName -eq $script:cimComputerClass }
+        Mock Get-GateCimInstance { [pscustomobject]@{ NumberOfCores = $script:cores } } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }
+        Mock Get-GateCimInstance { [pscustomobject]@{ TotalPhysicalMemory = [long]$script:memoryGb * $script:bytesPerGigabyte } } -ParameterFilter { $ClassName -eq $script:cimComputerClass }
+        $script:processors = $null
+        Mock Get-GateProcessorCount { $script:processors }
+    }
+    It 'must-use: half the logical processors when the processor class cannot be read' {
+        $workers = Get-GeneratedNumber
+        $script:processors = ($script:reserved + $workers) * $script:logicalProcessorsPerCore
+        $script:memoryGb = $script:perWorker * $script:processors
+        Mock Get-GateCimInstance { throw [InvalidOperationException]::new() } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }
+        Get-StepConcurrency -Settings $script:settings | Should -Be $workers
     }
     It 'must-use: physical cores less the reserved ones on a machine with memory to spare' {
         $workers = Get-GeneratedNumber

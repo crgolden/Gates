@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $library = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $library 'GatePaths.ps1')
 . (Join-Path $library 'GateFileIO.ps1')
+. (Join-Path $library 'GateProcessIO.ps1')
 . (Join-Path $library 'GateDependencies.ps1')
 $results = @(Get-GateDependency | Install-GateDependency)
 foreach ($result in $results) {

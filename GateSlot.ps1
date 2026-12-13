@@ -69,7 +69,7 @@ function Get-GateOwnerProcessId {
 }
 
 function Get-GateProcessStart([int]$ProcessId) {
-    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    $process = Get-GateProcess -Id $ProcessId
     if (-not $process -or $null -eq $process.StartTime) { return $null }
     return $process.StartTime.ToUniversalTime().ToString('o')
 }
@@ -77,7 +77,7 @@ function Get-GateProcessStart([int]$ProcessId) {
 function Test-GateProcessLive($ProcessId, [string]$StartedAt) {
     $parsed = 0
     if ($null -eq $ProcessId -or -not [int]::TryParse([string]$ProcessId, [ref]$parsed) -or $parsed -le 0) { return $false }
-    $process = Get-Process -Id $parsed -ErrorAction SilentlyContinue
+    $process = Get-GateProcess -Id $parsed
     if (-not $process) { return $false }
     if ($null -eq $process.StartTime) { return $true }
     return [string]::Equals($process.StartTime.ToUniversalTime().ToString('o'), $StartedAt, [StringComparison]::Ordinal)
@@ -104,7 +104,7 @@ function Get-GateStateRoot {
     if ([string]::IsNullOrWhiteSpace($named)) { $named = Get-GateScopedVariable -Name $script:gateStateVariable -Scope User }
     if (-not [string]::IsNullOrWhiteSpace($named)) { return ConvertTo-GateLongPath -Path $named }
     $base = $(Get-GateVariable $script:localAppDataVariable)
-    if ([string]::IsNullOrWhiteSpace($base)) { return Join-Path (ConvertTo-GateLongPath -Path ([IO.Path]::GetTempPath())) $script:gateStateFolder }
+    if ([string]::IsNullOrWhiteSpace($base)) { return Join-Path (ConvertTo-GateLongPath -Path (Get-GateTempFolder)) $script:gateStateFolder }
     return Join-Path (ConvertTo-GateLongPath -Path (Join-Path $base $script:accountTempFolder)) $script:gateStateFolder
 }
 
@@ -179,7 +179,7 @@ function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [s
         owner            = $Owner
         token            = [Guid]::NewGuid().ToString('N')
         pid              = $PID
-        processStartedAt = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString($script:gateMomentFormat)
+        processStartedAt = (Get-GateProcess -Id $PID).StartTime.ToUniversalTime().ToString($script:gateMomentFormat)
         acquiredAt       = [DateTimeOffset]::UtcNow.ToString($script:gateMomentFormat)
     }
     try { Write-GateSlotRecord -json ($slot | ConvertTo-Json) -Name $Name }

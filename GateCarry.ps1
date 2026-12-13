@@ -12,6 +12,40 @@ $script:gateCarryDecisions = [ordered]@{}
 $script:gatePreviousManifest = $null
 $script:gatePreviousToolHashes = $null
 $script:gateCarryChangedInputsShown = 20
+$script:scriptRootVariable = '$PSScriptRoot'
+$script:joinPathCommand = 'Join-Path'
+$script:RE_SCRIPT_ROOT_PATH = [regex]::new([regex]::Escape($script:scriptRootVariable) + '[\\/](?<path>[^"''\s)]+)|' + [regex]::Escape($script:joinPathCommand) + '\s+' + [regex]::Escape($script:scriptRootVariable) + '\s+''(?<path>[^'']+)''')
+$script:gateCatalogToolFiles = $null
+
+function Get-ScriptLibraryFile([string]$script, [string]$libraryRoot) {
+    $found = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $pending.Enqueue([IO.Path]::GetFullPath($script))
+    while ($pending.Count -gt 0) {
+        $current = $pending.Dequeue()
+        $relative = [IO.Path]::GetRelativePath($libraryRoot, $current).Replace('\', '/')
+        if (-not $found.Add($relative)) { continue }
+        if (-not $current.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        foreach ($match in $script:RE_SCRIPT_ROOT_PATH.Matches((Read-GateFileText -Path $current))) {
+            $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $current) $match.Groups['path'].Value))
+            if ((Test-GateFile -Path $target) -and $target.StartsWith($libraryRoot, [StringComparison]::OrdinalIgnoreCase)) { $pending.Enqueue($target) }
+        }
+    }
+    return [string[]]@($found)
+}
+
+function Get-GateCatalogToolFileMap {
+    if ($null -ne $script:gateCatalogToolFiles) { return $script:gateCatalogToolFiles }
+    $map = [ordered]@{}
+    if ($null -eq ${function:Get-GateCatalogScriptMap}) { return $map }
+    $catalogScripts = Get-GateCatalogScriptMap
+    $catalogLibraryRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+    foreach ($catalogStep in $catalogScripts.Keys) {
+        $map[$catalogStep] = Get-ScriptLibraryFile -script $catalogScripts[$catalogStep] -libraryRoot $catalogLibraryRoot
+    }
+    $script:gateCatalogToolFiles = $map
+    return $map
+}
 $script:gateCarriedDecision = 'carried'
 $script:verdictVerdictKey = 'verdict'
 $script:verdictModulesKey = 'modules'
@@ -139,8 +173,9 @@ $script:gateRevokedFormat = 'INPUTS CHANGED DURING THE GATE: {0} step verdict(s)
 
 function Get-StepToolFile([string]$name, [AllowNull()][string[]]$modules, [AllowNull()][Collections.IDictionary]$tools = $script:gateToolHashes) {
     $files = @()
-    foreach ($catalog in @($script:gateCatalogToolFiles.Keys)) {
-        if ($name.StartsWith($catalog, [StringComparison]::Ordinal)) { $files += $script:gateCatalogToolFiles[$catalog] }
+    $catalogFiles = Get-GateCatalogToolFileMap
+    foreach ($catalog in @($catalogFiles.Keys)) {
+        if ($name.StartsWith($catalog, [StringComparison]::Ordinal)) { $files += $catalogFiles[$catalog] }
     }
     $files += @($modules)
     if ($tools) { $files += @($tools.Keys | Where-Object { $_ -cmatch $script:gateAdapterPattern }) }
@@ -286,7 +321,7 @@ function Get-GateManifest([string]$repoPath) {
 function Get-GateToolManifest {
     $names = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in Get-GateChildFile -Path $script:gateLibraryRoot -Filter $script:gateModuleFilter) { [void]$names.Add([IO.Path]::GetFileName($file)) }
-    foreach ($files in @($script:gateCatalogToolFiles.Values)) { foreach ($file in $files) { [void]$names.Add($file) } }
+    foreach ($files in @((Get-GateCatalogToolFileMap).Values)) { foreach ($file in $files) { [void]$names.Add($file) } }
     foreach ($file in @($script:gateManifestAnalyzerToolFiles | Where-Object { $_ })) { [void]$names.Add($file) }
     $hashes = [ordered]@{}
     foreach ($file in $names) {

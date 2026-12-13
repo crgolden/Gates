@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'TestTierRules.ps1')
 . (Join-Path $PSScriptRoot 'LocalRunRules.ps1')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\PureCommands.ps1')
 
 $script:unitIsolationRule = 24
 $script:powerShellKindPrefix = 'powershell-'
@@ -38,31 +39,86 @@ $script:realDependencyAreas = @($script:scanIntegrationArea, $script:scanE2EArea
 $script:mockIoCheck = @{ Category = 'unit-test-mocks-io'; Disposition = 'fake-the-adapter' }
 $script:adapterReachCheck = @{ Category = 'unit-test-reaches-adapter'; Disposition = 'mock-the-adapter' }
 $script:adapterReachFormat = '{0} ({1})'
-$script:powerShellIoCommands = @(
-    'Get-Content', 'Set-Content', 'Add-Content', 'Clear-Content', 'Out-File', 'Test-Path', 'Get-ChildItem', 'Get-Item',
-    'New-Item', 'Remove-Item', 'Copy-Item', 'Move-Item', 'Rename-Item', 'Resolve-Path', 'Import-Csv', 'Export-Csv',
-    'Import-Clixml', 'Export-Clixml', 'Start-Process', 'Invoke-Expression', 'Invoke-RestMethod', 'Invoke-WebRequest',
-    'gc', 'cat', 'type', 'ac', 'clc', 'gci', 'ls', 'dir', 'gi', 'ni', 'rm', 'del', 'ri', 'rmdir', 'rd', 'erase', 'cp',
-    'copy', 'cpi', 'mv', 'move', 'mi', 'ren', 'rni', 'rvpa', 'ipcsv', 'epcsv', 'saps', 'start', 'iex', 'irm', 'iwr'
-)
-$script:powerShellPureAliases = @(
-    '%', '?', 'foreach', 'where', 'select', 'sort', 'group', 'measure', 'echo', 'write', 'tee', 'sleep', 'compare',
-    'diff', 'fl', 'ft', 'fw', 'gm', 'gv', 'sv', 'iwmi', 'gcm', 'ghy', 'h', 'r', 'cls', 'clear', 'oh', 'gu', 'gl', 'pwd'
-)
+$script:powerShellPureCommandIoParameters = @{
+    'Split-Path'    = @('Resolve')
+    'Join-Path'     = @('Resolve')
+    'Test-Json'     = @('Path', 'LiteralPath', 'SchemaFile', 'FetchExternalReference')
+    'Select-String' = @('Path', 'LiteralPath')
+}
+$script:powerShellSystemNamespace = 'System.'
+$script:powerShellNewObjectCommand = 'New-Object'
+$script:powerShellNewObjectTypeParameter = 'TypeName'
 $script:pesterKeywords = @(
     'Describe', 'Context', 'It', 'Should', 'Mock', 'BeforeAll', 'BeforeEach', 'AfterAll', 'AfterEach', 'BeforeDiscovery',
     'InModuleScope'
 )
-$script:powerShellIoTypes = @(
-    'IO.File', 'System.IO.File', 'IO.Directory', 'System.IO.Directory', 'Diagnostics.Process',
-    'System.Diagnostics.Process', 'Net.WebClient', 'System.Net.WebClient', 'Net.Http.HttpClient',
-    'System.Net.Http.HttpClient'
+$script:powerShellPureTypes = @(
+    'System.Boolean', 'System.Byte', 'System.Char', 'System.Int16', 'System.Int32', 'System.Int64', 'System.UInt16',
+    'System.UInt32', 'System.UInt64', 'System.Double', 'System.Single', 'System.Decimal', 'System.IntPtr', 'System.Object',
+    'System.String', 'System.Void', 'System.Version', 'System.Management.Automation.SwitchParameter', 'System.Collections.ArrayList', 'System.Guid', 'System.TimeSpan', 'System.DateTime',
+    'System.DateTimeOffset', 'System.DateTimeKind', 'System.Uri', 'System.UriBuilder', 'System.UriKind', 'System.UriPartial',
+    'System.Math', 'System.Convert', 'System.BitConverter', 'System.Array', 'System.Enum', 'System.StringComparer',
+    'System.StringComparison', 'System.StringSplitOptions', 'System.Base64FormattingOptions', 'System.Random',
+    'System.EnvironmentVariableTarget', 'System.Func`2', 'System.Predicate`1', 'System.Exception',
+    'System.InvalidOperationException', 'System.UnauthorizedAccessException', 'System.OperationCanceledException',
+    'System.IO.IOException', 'System.IO.FileNotFoundException', 'System.IO.DirectoryNotFoundException',
+    'System.IO.FileAttributes', 'System.IO.MemoryStream', 'System.IO.BinaryReader', 'System.IO.BinaryWriter',
+    'System.Net.WebException', 'System.ComponentModel.Win32Exception', 'System.Collections.Generic.List`1',
+    'System.Collections.Generic.HashSet`1', 'System.Collections.Generic.Dictionary`2', 'System.Collections.Generic.Queue`1',
+    'System.Collections.Generic.Stack`1', 'System.Collections.Generic.SortedSet`1', 'System.Collections.Generic.SortedDictionary`2',
+    'System.Collections.Generic.ReferenceEqualityComparer', 'System.Collections.Hashtable', 'System.Collections.IDictionary',
+    'System.Collections.Specialized.OrderedDictionary', 'System.Linq.Enumerable', 'System.Text.StringBuilder',
+    'System.Text.Encoding', 'System.Text.UTF8Encoding', 'System.Text.UnicodeEncoding', 'System.Text.RegularExpressions.Regex',
+    'System.Text.RegularExpressions.RegexOptions', 'System.Text.RegularExpressions.Group', 'System.Globalization.CultureInfo',
+    'System.Globalization.DateTimeStyles', 'System.Numerics.BitOperations', 'System.Management.Automation.PSObject',
+    'System.Management.Automation.PSReference', 'System.Management.Automation.PSCredential',
+    'System.Management.Automation.ActionPreference', 'System.Management.Automation.ErrorCategory',
+    'System.Management.Automation.ErrorRecord', 'System.Management.Automation.ItemNotFoundException',
+    'System.Management.Automation.SemanticVersion', 'System.Management.Automation.SignatureStatus',
+    'System.Management.Automation.WildcardPattern', 'System.Management.Automation.Language.StringConstantType',
+    'System.Management.Automation.Language.TokenKind', 'System.Management.Automation.Language.StaticParameterBinder',
+    'Microsoft.PowerShell.Commands.HttpResponseException', 'Microsoft.PowerShell.Commands.TestPathType',
+    'Microsoft.PowerShell.Commands.WebRequestMethod', 'Microsoft.Management.Infrastructure.CimException',
+    'Microsoft.Win32.RegistryValueKind', 'Microsoft.Win32.RegistryValueOptions', 'System.Security.SecureString',
+    'System.Security.SecurityElement', 'System.Security.Cryptography.SHA256', 'System.Security.Cryptography.Aes',
+    'System.Security.Cryptography.RSA', 'System.Security.Cryptography.RandomNumberGenerator',
+    'System.Security.Cryptography.RNGCryptoServiceProvider', 'System.Security.Cryptography.HashAlgorithmName',
+    'System.Security.Cryptography.RSASignaturePadding', 'System.Security.Cryptography.X509Certificates.CertificateRequest',
+    'System.Security.Cryptography.X509Certificates.X500DistinguishedNameBuilder',
+    'System.Security.Cryptography.X509Certificates.X509NameType',
+    'System.Security.Cryptography.X509Certificates.RSACertificateExtensions', 'System.Security.AccessControl.AccessControlType',
+    'System.Security.AccessControl.FileSystemRights', 'System.Security.AccessControl.InheritanceFlags',
+    'System.Security.AccessControl.PropagationFlags', 'System.Security.AccessControl.ControlFlags',
+    'System.Security.AccessControl.CommonAce', 'System.Security.AccessControl.RawAcl',
+    'System.Security.AccessControl.RawSecurityDescriptor', 'System.Security.AccessControl.GenericAcl',
+    'System.Security.AccessControl.FileSystemAccessRule', 'System.Security.Principal.NTAccount',
+    'System.Security.Principal.SecurityIdentifier', 'System.Security.Principal.WellKnownSidType',
+    'System.Security.Principal.WindowsBuiltInRole', 'System.Security.Principal.WindowsPrincipal', 'System.Net.IPAddress',
+    'System.Net.NetworkCredential', 'System.Net.HttpStatusCode', 'System.Net.WebExceptionStatus', 'System.Net.WebUtility',
+    'System.Net.Http.HttpResponseMessage', 'System.Net.Sockets.AddressFamily', 'System.Net.SecurityProtocolType',
+    'System.Diagnostics.Stopwatch', 'System.Diagnostics.ProcessStartInfo', 'System.Diagnostics.EventLogEntryType',
+    'System.Xml.XmlDocument', 'System.Xml.XmlConvert', 'System.Xml.XmlNamespaceManager', 'System.Xml.XmlNodeType',
+    'System.Xml.XmlWriterSettings', 'System.Threading.Timeout'
 )
-$script:powerShellParserTypes = @('Management.Automation.Language.Parser', 'System.Management.Automation.Language.Parser')
-$script:powerShellParseFileMember = 'ParseFile'
-$script:powerShellIoMembers = @($script:powerShellParserTypes | ForEach-Object { "${_}::$script:powerShellParseFileMember" })
-$script:providerDrives = @('env', 'function', 'variable', 'alias')
-$script:providerPathPattern = '^(?:' + ($script:providerDrives -join '|') + '):'
+$script:powerShellPureMembers = @(
+    'System.IO.Path::AltDirectorySeparatorChar', 'System.IO.Path::ChangeExtension', 'System.IO.Path::Combine',
+    'System.IO.Path::DirectorySeparatorChar', 'System.IO.Path::EndsInDirectorySeparator', 'System.IO.Path::GetDirectoryName',
+    'System.IO.Path::GetExtension', 'System.IO.Path::GetFileName', 'System.IO.Path::GetFileNameWithoutExtension',
+    'System.IO.Path::GetFullPath', 'System.IO.Path::GetInvalidFileNameChars', 'System.IO.Path::GetInvalidPathChars',
+    'System.IO.Path::GetPathRoot', 'System.IO.Path::GetRandomFileName', 'System.IO.Path::GetRelativePath',
+    'System.IO.Path::HasExtension', 'System.IO.Path::IsPathFullyQualified',
+    'System.IO.Path::IsPathRooted', 'System.IO.Path::Join', 'System.IO.Path::PathSeparator',
+    'System.IO.Path::TrimEndingDirectorySeparator', 'System.IO.Path::VolumeSeparatorChar', 'System.Environment::NewLine',
+    'System.Threading.Tasks.Task::FromResult', 'System.Management.Automation.Language.Parser::ParseInput',
+    'System.Security.Cryptography.X509Certificates.X509Certificate2::CreateFromPem'
+)
+$script:powerShellPureConstructors = @('System.Security.AccessControl.DirectorySecurity', 'System.Security.AccessControl.FileSecurity')
+$script:powerShellConstructorMember = 'new'
+$script:powerShellNewObjectArgumentParameter = 'ArgumentList'
+$script:powerShellMemberSeparator = '::'
+$script:powerShellMixedTypes = @(@($script:powerShellPureMembers | ForEach-Object { ($_ -split [regex]::Escape($script:powerShellMemberSeparator))[0] }) + $script:powerShellPureConstructors | Sort-Object -Unique)
+$script:powerShellIoParameterCommands = @($script:powerShellPureCommandIoParameters.Keys | Sort-Object)
+$script:powerShellPlainPureCommands = @($script:powerShellPureCommands | Where-Object { $script:powerShellIoParameterCommands -notcontains $_ -and $_ -ne $script:powerShellNewObjectCommand })
 
 function Test-PythonAdapterFile([string]$Name) {
     $Name -like "*$script:pythonAdapterSuffix$script:pythonModuleExtension" -or $Name -like "$script:pythonLauncherPrefix*$script:pythonModuleExtension"
@@ -80,8 +136,82 @@ function Test-PowerShellNativeName([string]$Name) {
     $Name -notmatch '-' -and $script:powerShellPureAliases -notcontains $Name -and $script:pesterKeywords -notcontains $Name
 }
 
-function Test-PowerShellIoCommandName([string]$Name) {
-    ($script:powerShellIoCommands -contains $Name) -or (Test-PowerShellNativeName -Name $Name)
+function Test-PowerShellExternalCommandName([string]$Name) {
+    $Name -match '-' -and $script:powerShellPureCommands -notcontains $Name -and $script:pesterCommands -notcontains $Name
+}
+
+function Test-PowerShellIoCommandName([string]$Name, [string[]]$Names) {
+    if ($Names -contains $Name) { return $false }
+    (Test-PowerShellNativeName -Name $Name) -or (Test-PowerShellExternalCommandName -Name $Name)
+}
+
+function Get-PowerShellBoundParameter([System.Management.Automation.Language.CommandAst]$Node) {
+    try { return [System.Management.Automation.Language.StaticParameterBinder]::BindCommand($Node, $true).BoundParameters }
+    catch { return $null }
+}
+
+function Test-PowerShellSplatted([System.Management.Automation.Language.CommandAst]$Node) {
+    @($Node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted }).Count -gt 0
+}
+
+function Test-PowerShellIoParameterNamed([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Parameters, [string[]]$Bound) {
+    foreach ($element in @($Node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $Bound -notcontains $_.ParameterName })) {
+        if (@($Parameters | Where-Object { $_.StartsWith($element.ParameterName, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Test-PowerShellIoParameter([System.Management.Automation.Language.CommandAst]$Node, [string]$Name) {
+    if (-not $script:powerShellPureCommandIoParameters.ContainsKey($Name)) { return $false }
+    if (Test-PowerShellSplatted -Node $Node) { return $true }
+    $bound = Get-PowerShellBoundParameter -Node $Node
+    if ($null -eq $bound) { return $true }
+    $parameters = $script:powerShellPureCommandIoParameters[$Name]
+    if (@($parameters | Where-Object { $bound.ContainsKey($_) }).Count -gt 0) { return $true }
+    Test-PowerShellIoParameterNamed -Node $Node -Parameters $parameters -Bound @($bound.Keys)
+}
+
+function Get-PowerShellDefinedName([System.Management.Automation.Language.Ast]$Ast) {
+    @($Ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -or $n -is [System.Management.Automation.Language.TypeDefinitionAst] }, $true) |
+            ForEach-Object Name)
+}
+
+function Get-PowerShellRepoName([string[]]$Lines) {
+    Get-PowerShellDefinedName -Ast (ConvertTo-PowerShellAst -Lines $Lines)
+}
+
+function ConvertTo-PowerShellTypeKey([Type]$Type) {
+    if ($Type.IsArray) { return ConvertTo-PowerShellTypeKey -Type $Type.GetElementType() }
+    if ($Type.IsGenericType) { return $Type.GetGenericTypeDefinition().FullName }
+    return $Type.FullName
+}
+
+function Get-PowerShellTypeKey([System.Management.Automation.Language.ITypeName]$TypeName) {
+    $resolved = $null
+    try { $resolved = $TypeName.GetReflectionType() } catch { $resolved = $null }
+    if ($resolved) { return ConvertTo-PowerShellTypeKey -Type $resolved }
+    if ($TypeName -is [System.Management.Automation.Language.ArrayTypeName]) { return Get-PowerShellTypeKey -TypeName $TypeName.ElementType }
+    if ($TypeName -is [System.Management.Automation.Language.GenericTypeName]) { return Get-PowerShellTypeKey -TypeName $TypeName.TypeName }
+    return $TypeName.FullName
+}
+
+function Get-PowerShellTypeCandidate([string]$Key) {
+    $Key
+    if (-not $Key.StartsWith($script:powerShellSystemNamespace, [StringComparison]::Ordinal)) { "$script:powerShellSystemNamespace$Key" }
+}
+
+function Test-PowerShellPureType([string]$Key, [string]$Member, [string[]]$Names, [bool]$ArgumentFreeConstructor) {
+    foreach ($candidate in @(Get-PowerShellTypeCandidate -Key $Key)) {
+        if ($Names -contains $candidate -or $script:powerShellPureTypes -contains $candidate) { return $true }
+        if ($Member -and $script:powerShellPureMembers -contains "$candidate$script:powerShellMemberSeparator$Member") { return $true }
+        if ($ArgumentFreeConstructor -and $script:powerShellPureConstructors -contains $candidate) { return $true }
+    }
+    return $false
+}
+
+function Test-PowerShellMixedType([string]$Key) {
+    @(Get-PowerShellTypeCandidate -Key $Key | Where-Object { $script:powerShellMixedTypes -contains $_ }).Count -gt 0
 }
 
 function Get-PowerShellMemberRoot([System.Management.Automation.Language.Ast]$Node) {
@@ -100,56 +230,69 @@ function Get-PowerShellCallOperatorIoName([System.Management.Automation.Language
     return $(if ($computed) { $null } else { "& $($target.Extent.Text)" })
 }
 
-function Test-PowerShellProviderPathCommand([System.Management.Automation.Language.CommandAst]$Node) {
-    $strings = @($Node.CommandElements | Select-Object -Skip 1 | Where-Object {
-            $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
-            $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst] })
-    return @($strings | Where-Object { $_.Value -match $script:providerPathPattern }).Count -gt 0
+function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Names) {
+    if (Test-PowerShellSplatted -Node $Node) { return $script:powerShellNewObjectCommand }
+    $bound = Get-PowerShellBoundParameter -Node $Node
+    if ($null -eq $bound -or -not $bound.ContainsKey($script:powerShellNewObjectTypeParameter)) { return $script:powerShellNewObjectCommand }
+    $written = $bound[$script:powerShellNewObjectTypeParameter].ConstantValue
+    if ($written -isnot [string]) { return $script:powerShellNewObjectCommand }
+    $resolved = $written -as [type]
+    $key = if ($resolved) { ConvertTo-PowerShellTypeKey -Type $resolved } else { $written }
+    $argumentFree = -not $bound.ContainsKey($script:powerShellNewObjectArgumentParameter)
+    return $(if (Test-PowerShellPureType -Key $key -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "$script:powerShellNewObjectCommand $written" })
 }
 
-function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Functions) {
+function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Names) {
     if ($Node.InvocationOperator -eq 'Dot') { return $null }
     if ($Node.InvocationOperator -eq 'Ampersand') { return Get-PowerShellCallOperatorIoName -Node $Node }
     $name = $Node.GetCommandName()
-    if (-not $name -or $Functions -contains $name) { return $null }
-    if ($script:powerShellIoCommands -contains $name) { return $(if (Test-PowerShellProviderPathCommand -Node $Node) { $null } else { $name }) }
-    return $(if (Test-PowerShellNativeName -Name $name) { $name } else { $null })
+    if (-not $name -or $Names -contains $name) { return $null }
+    if (Test-PowerShellIoCommandName -Name $name -Names $Names) { return $name }
+    if ($name -eq $script:powerShellNewObjectCommand) { return Get-PowerShellNewObjectIoName -Node $Node -Names $Names }
+    return $(if (Test-PowerShellIoParameter -Node $Node -Name $name) { $name } else { $null })
 }
 
-function Get-PowerShellStaticIoName([System.Management.Automation.Language.InvokeMemberExpressionAst]$Node) {
-    if (-not ($Node.Static -and $Node.Expression -is [System.Management.Automation.Language.TypeExpressionAst])) { return $null }
-    $type = $Node.Expression.TypeName.FullName
-    $member = $Node.Member.Extent.Text
-    return $(if ($script:powerShellIoTypes -contains $type -or $script:powerShellIoMembers -contains "${type}::$member") { "[$type]::$member" } else { $null })
+function Get-PowerShellStaticIoName([System.Management.Automation.Language.MemberExpressionAst]$Node, [string[]]$Names) {
+    if (-not $Node.Static) { return $null }
+    $member = if ($Node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Node.Member.Value } else { $null }
+    if ($Node.Expression -isnot [System.Management.Automation.Language.TypeExpressionAst] -or -not $member) { return "$($Node.Expression.Extent.Text)$script:powerShellMemberSeparator" }
+    $key = Get-PowerShellTypeKey -TypeName $Node.Expression.TypeName
+    $argumentFree = $member -eq $script:powerShellConstructorMember -and $Node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and -not $Node.Arguments
+    return $(if (Test-PowerShellPureType -Key $key -Member $member -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "[$key]$script:powerShellMemberSeparator$member" })
 }
 
-function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, [string[]]$Functions) {
-    if ($Node -is [System.Management.Automation.Language.CommandAst]) { return Get-PowerShellCommandIoName -Node $Node -Functions $Functions }
-    if ($Node -is [System.Management.Automation.Language.InvokeMemberExpressionAst]) { return Get-PowerShellStaticIoName -Node $Node }
+function Get-PowerShellCastIoName([System.Management.Automation.Language.ConvertExpressionAst]$Node, [string[]]$Names) {
+    $key = Get-PowerShellTypeKey -TypeName $Node.Type.TypeName
+    return $(if ((Test-PowerShellPureType -Key $key -Names $Names) -or (Test-PowerShellMixedType -Key $key)) { $null } else { "[$key]" })
+}
+
+function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, [string[]]$Names) {
+    if ($Node -is [System.Management.Automation.Language.CommandAst]) { return Get-PowerShellCommandIoName -Node $Node -Names $Names }
+    if ($Node -is [System.Management.Automation.Language.MemberExpressionAst]) { return Get-PowerShellStaticIoName -Node $Node -Names $Names }
+    if ($Node -is [System.Management.Automation.Language.ConvertExpressionAst]) { return Get-PowerShellCastIoName -Node $Node -Names $Names }
     return $null
 }
 
-function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind) {
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
-    $functions = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) |
-            ForEach-Object Name)
+function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind, [string[]]$RepoNames = @()) {
+    $ast = ConvertTo-PowerShellAst -Lines $Lines
+    $names = @(Get-PowerShellDefinedName -Ast $ast) + @($RepoNames)
     $seen = @{}
     foreach ($mock in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Mock' }, $true)) {
         $target = $mock.CommandElements | Select-Object -Skip 1 | Where-Object {
                 $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | Select-Object -First 1
-        if ($target -and (Test-PowerShellIoCommandName -Name $target.Value)) {
+        if ($target -and (Test-PowerShellIoCommandName -Name $target.Value -Names $names)) {
             $seen[$mock.Extent.StartLineNumber] = $true
             [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - 1].Trim(); Category = $script:mockIoCheck.Category; Disposition = $script:mockIoCheck.Disposition }
         }
     }
-    if ($Kind -eq $script:powerShellUnitTestKind) { return }
+    $verdict = if ($Kind -eq $script:powerShellUnitTestKind) { $script:unitTestIoCheck } else { $script:logicIoCheck }
     foreach ($node in $ast.FindAll({ $true }, $true)) {
-        $name = Get-PowerShellIoName -Node $node -Functions $functions
+        $name = Get-PowerShellIoName -Node $node -Names $names
         if (-not $name) { continue }
         $line = $node.Extent.StartLineNumber
         if ($seen.ContainsKey($line)) { continue }
         $seen[$line] = $true
-        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $script:logicIoCheck.Category; Disposition = $script:logicIoCheck.Disposition }
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $verdict.Category; Disposition = $verdict.Disposition }
     }
 }
 
@@ -287,8 +430,8 @@ function Get-UnitIsolationCode([string]$Kind, [string]$Line) {
     $code
 }
 
-function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines) {
-    if ($Kind.StartsWith($script:powerShellKindPrefix)) { return Get-PowerShellIoFinding -Lines $Lines -Kind $Kind }
+function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines, [string[]]$RepoNames = @()) {
+    if ($Kind.StartsWith($script:powerShellKindPrefix)) { return Get-PowerShellIoFinding -Lines $Lines -Kind $Kind -RepoNames $RepoNames }
     $checks = @(Get-UnitIsolationCheck -Kind $Kind)
     if (-not $checks.Count) { return }
     if (-not (Test-TextHoldsKeyword -Lines $Lines -Keywords @($checks | ForEach-Object Keywords))) { return }

@@ -5,6 +5,10 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRun.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\PureCommands.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateIsolation.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePester.ps1')
     $extension = [IO.Path]::GetExtension($PSCommandPath)
     $script:script = Join-Path $TestDrive ((Get-LowercaseToken) + $extension)
     Set-Content -LiteralPath $script:script -Value @'
@@ -72,6 +76,81 @@ Describe 'Invoke-GateCommandInFolder over the real process adapter' {
     It 'must-capture: the command''s error stream is part of the output it returns' {
         $err = Get-LowercaseToken
         Invoke-GateCommandInFolder -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, $script:commandFailed)) -WorkingDirectory $TestDrive | Should -Contain $err
+    }
+}
+
+Describe 'Get-GateFolder and Set-GateFolder' {
+    BeforeEach { $script:before = Get-GateFolder }
+    AfterEach { Set-GateFolder -Path $script:before }
+    It 'must-move: the folder set is the folder read back' {
+        $folder = Join-Path $TestDrive (Get-LowercaseToken)
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        Set-GateFolder -Path $folder
+        Get-GateFolder | Should -Be $folder
+    }
+}
+
+Describe 'Get-GateProcess' {
+    It 'must-read: this process, with its start time' {
+        $process = Get-GateProcess -Id $PID
+        @($process.Id, ($null -ne $process.StartTime)) | Should -Be @($PID, $true)
+    }
+    It 'control: an id no process holds returns nothing' {
+        Get-GateProcess -Id ([int]::MaxValue) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-GateCimInstance' {
+    It 'must-read: every processor of this machine' {
+        Get-GateCimInstance -ClassName $script:cimProcessorClass | Should -Not -BeNullOrEmpty
+    }
+    It 'control: a class that does not exist throws' {
+        { Get-GateCimInstance -ClassName (Get-LowercaseToken) } | Should -Throw
+    }
+}
+
+Describe 'Get-GateProcessorCount' {
+    It 'must-count: every logical processor the processor class reports' {
+        Get-GateProcessorCount | Should -Be (@(Get-GateCimInstance -ClassName $script:cimProcessorClass) | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+    }
+}
+
+Describe 'Get-GateTempFolder' {
+    It 'must-name: a folder that exists on this machine' {
+        Test-Path -LiteralPath (Get-GateTempFolder) -PathType Container | Should -BeTrue
+    }
+}
+
+Describe 'Get-GateCommandLookupAction and Set-GateCommandLookupAction' {
+    It 'must-run: the action set runs after each command lookup, and the action found before is put back' {
+        $runsBare = @(Get-Command -Name $script:powerShellPureCommands -CommandType Cmdlet -ErrorAction Ignore | Where-Object { -not @($_.Parameters.Values.Attributes | Where-Object { $_ -is [Parameter] -and $_.Mandatory }) })
+        $command = [Linq.Enumerable]::First([object[]]$runsBare).Name
+        $previous = Get-GateCommandLookupAction
+        $script:looked = [Collections.Generic.List[string]]::new()
+        try {
+            Set-GateCommandLookupAction -Action { param([string]$Name) $script:looked.Add($Name) }
+            $null = & $command
+            $installed = Get-GateCommandLookupAction
+        }
+        finally { Set-GateCommandLookupAction -Action $previous }
+        $installed | Should -Not -BeNullOrEmpty
+        $script:looked | Should -Contain $command
+        Get-GateCommandLookupAction | Should -Be $previous
+    }
+}
+
+Describe 'Get-GateAvailableModule and Import-GateModule' {
+    It 'must-list: the module this run already loaded, at its version' {
+        $loaded = Get-Module -Name $script:pesterModuleName
+        @(Get-GateAvailableModule -Name $script:pesterModuleName).Version | Should -Contain $loaded.Version
+    }
+    It 'must-import: the module named, at the version required' {
+        $loaded = Get-Module -Name $script:pesterModuleName
+        Import-GateModule -Name $script:pesterModuleName -RequiredVersion $loaded.Version
+        (Get-Module -Name $script:pesterModuleName).Version | Should -Be $loaded.Version
+    }
+    It 'control: a module name nothing installs lists nothing' {
+        Get-GateAvailableModule -Name (Get-LowercaseToken) | Should -BeNullOrEmpty
     }
 }
 

@@ -34,10 +34,6 @@ BeforeAll {
     function Get-Measure([string]$Value) { @{ component = @{ measures = @(@{ metric = $script:sonarLinesMetric; value = $Value }) } } }
     function Get-Issue { @{ rule = (Get-Word); component = "$(Get-Name):$(Get-Word)/$(Get-Word)"; line = (Get-GeneratedNumber); message = (Get-Word) } }
     function Get-Report([object[]]$Issues = @()) { @{ total = $Issues.Count; issues = $Issues } }
-    function Get-First([object[]]$Items) {
-        $first, $null = $Items
-        $first
-    }
     $script:noIssues = @()
     function Format-Issue($Issue) { $script:sonarIssueListing -f $Issue.rule, (Get-SonarComponentPath $Issue.component), $Issue.line, $Issue.message }
 }
@@ -49,8 +45,7 @@ Describe 'ConvertFrom-SonarDate' {
     }
     It 'reads a negative offset' {
         $moment = Get-Moment
-        $west = Get-First @([TimeZoneInfo]::GetSystemTimeZones() | Where-Object { $_.BaseUtcOffset -lt [TimeSpan]::Zero })
-        $local = $moment.ToOffset($west.BaseUtcOffset)
+        $local = $moment.ToOffset([TimeSpan]::FromMinutes(-(Get-GeneratedCount)))
         (ConvertFrom-SonarDate -text (ConvertTo-SonarWire $local)).UtcDateTime | Should -Be $moment.UtcDateTime
     }
 }
@@ -191,7 +186,7 @@ Describe 'Test-SonarIssueReport' {
     }
     It 'records its own module, so an edit to GateSonar.ps1 reruns the Sonar step' {
         Invoke-Report
-        $script:gateSonarModule | Should -BeExactly (Split-Path -Leaf (Get-Command Test-SonarIssueReport).ScriptBlock.File)
+        $script:gateSonarModule | Should -BeExactly (Split-Path -Leaf ${function:Test-SonarIssueReport}.File)
         $script:modules | Should -Be $script:gateSonarModule
     }
     It 'prints each open issue and stops' {

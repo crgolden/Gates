@@ -18,6 +18,7 @@
             Pester = @{
                 Paths    = @('*', '!integration/*')
                 Parallel = $false
+                Isolated = $true
                 Coverage = @('*.ps1', '!Tests/*', '!CodeStyle/Tests/*', '!CommentAudit/Tests/*', '!integration/*', '!Gate*IO.ps1')
                 Report   = '{output}/pester-unit-coverage.xml'
             }
