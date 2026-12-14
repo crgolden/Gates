@@ -138,9 +138,14 @@ Describe 'Get-GateAvailableModule and Import-GateModule' {
         @(Get-GateAvailableModule -Name $script:pesterModuleName).Version | Should -Contain $loaded.Version
     }
     It 'must-import: the module named, at the version required' {
-        $loaded = Get-Module -Name $script:pesterModuleName
-        Import-GateModule -Name $script:pesterModuleName -RequiredVersion $loaded.Version
-        (Get-Module -Name $script:pesterModuleName).Version | Should -Be $loaded.Version
+        $name = Get-UppercaseToken
+        $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive $name)
+        $version = [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber))
+        $manifestExtension = [IO.Path]::GetExtension([Linq.Enumerable]::First([object[]]@(Get-GateAvailableModule -Name $script:pesterModuleName)).Path)
+        New-ModuleManifest -Path (Join-Path $folder.FullName ($name + $manifestExtension)) -ModuleVersion $version
+        Import-GateModule -Name $folder.FullName -RequiredVersion $version
+        (Get-Module -Name $name).Version | Should -Be $version
+        Remove-Module -Name $name
     }
     It 'control: a module name nothing installs lists nothing' {
         Get-GateAvailableModule -Name (Get-LowercaseToken) | Should -BeNullOrEmpty

@@ -302,9 +302,14 @@ Invoke-TimedPhase -Phase 'line rules' -Body {
             $cachedRows[$cacheKey] | Add-Row
             continue
         }
-        $fileRows = @(Get-CatalogFileRow -Repo $repo -Rel $rel -Area $area -FullName $f.FullName -Extension $f.Extension -Text $text -Rules $Rule -StringFacts { Get-RepoStringTypeFact -repo $repo -relPath $rel })
+        $fileRows = @(Invoke-CatalogPhase -Body {
+                Get-CatalogFileRow -Repo $repo -Rel $rel -Area $area -FullName $f.FullName -Extension $f.Extension -Text $text -Rules $Rule -StringFacts { Get-RepoStringTypeFact -repo $repo -relPath $rel }
+            } -OnCrash {
+                param($Crash)
+                ConvertTo-CatalogCrashRow -Repo $repo -Phase ($script:catalogFilePhase -f $rel) -Message $Crash.Exception.Message -Trace ([string]$Crash.ScriptStackTrace)
+            })
         $fileRows | Add-Row
-        $keptRows[$cacheKey] = $fileRows
+        if (Test-CatalogRowCrashFree -Rows $fileRows) { $keptRows[$cacheKey] = $fileRows }
     }
     Save-RowCache -Path $rowCachePath -Cache $keptRows
 }

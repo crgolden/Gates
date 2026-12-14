@@ -21,6 +21,7 @@ $script:catalogCrashSnippetFormat = '{0}: {1}'
 $script:catalogNoRule = 0
 $script:catalogNoLine = 0
 $script:catalogRulePhase = 'rule {0}'
+$script:catalogFilePhase = 'line rules {0}'
 $script:catalogPhaseRulePattern = [regex]::new('^' + ([regex]::Escape($script:catalogRulePhase) -replace '\\\{0}', '(?<rule>\d+)') + '$')
 $script:catalogCrashFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]+?): line (?<line>\d+)\r?$')
 
@@ -42,6 +43,10 @@ function ConvertTo-CatalogCrashRow([string]$Repo, [string]$Phase, [string]$Messa
         Disposition = $script:catalogCrashDisposition
         Snippet     = $script:catalogCrashSnippetFormat -f $Phase, $Message
     }
+}
+
+function Test-CatalogRowCrashFree([object[]]$Rows) {
+    -not @($Rows | Where-Object { $_.Category -eq $script:catalogCrashCategory }).Count
 }
 
 function Test-RuleJudgesFile([int]$Rule, [string]$Area, [bool]$IsTest) {

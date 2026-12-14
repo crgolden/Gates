@@ -36,6 +36,23 @@ Describe 'Invoke-CatalogPhase' {
         Invoke-CatalogPhase -Body { $output } -OnCrash { param($Crash) $script:crashes.Add($Crash.Exception.Message) } | Should -Be $output
         $script:crashes | Should -BeNullOrEmpty
     }
+    It 'must-return: a body that throws returns what the crash handler wrote, so one file that throws still has its row' {
+        $crashRow = Get-LowercaseToken
+        Invoke-CatalogPhase -Body { throw (Get-LowercaseToken) } -OnCrash { $crashRow } | Should -Be $crashRow
+    }
+}
+
+Describe 'Test-CatalogRowCrashFree' {
+    It 'must-refuse: rows holding a crash row, so a file that threw is never cached' {
+        $crash = ConvertTo-CatalogCrashRow -Repo $script:repo -Phase ($script:catalogFilePhase -f (Get-ScriptName)) -Message (Get-LowercaseToken) -Trace (Get-LowercaseToken)
+        Test-CatalogRowCrashFree -Rows @([pscustomobject]@{ Category = Get-LowercaseToken }, $crash) | Should -BeFalse
+    }
+    It 'control: rows with no crash row' {
+        Test-CatalogRowCrashFree -Rows @([pscustomobject]@{ Category = Get-LowercaseToken }) | Should -BeTrue
+    }
+    It 'control: a file with no rows' {
+        Test-CatalogRowCrashFree -Rows @() | Should -BeTrue
+    }
 }
 
 Describe 'ConvertTo-CatalogCrashRow' {
