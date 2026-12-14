@@ -224,6 +224,7 @@ function Complete-GateManifest($Manifest) {
 function Test-ManifestUsesPowerShellModule($Manifest) {
     $Manifest = Complete-GateManifest -Manifest $Manifest
     if (@($Manifest.Steps | Where-Object { $null -ne $_.Pester -or $_.ScriptAnalyzer }).Count) { return $true }
+    if ($Manifest.Probe -isnot [Collections.IDictionary]) { return $false }
     $roots = $Manifest.Probe.Roots
     return $null -ne $roots -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
 }

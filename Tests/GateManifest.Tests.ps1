@@ -170,6 +170,9 @@ Describe 'Test-ManifestUsesPowerShellModule' {
         $manifest = @{ Steps = @($script:step); Probe = @{ Kind = Get-Name; Roots = @{ (Get-Name) = Get-Name } } }
         Test-ManifestUsesPowerShellModule -Manifest $manifest | Should -BeFalse
     }
+    It 'control: a manifest with no probe table uses none' {
+        Test-ManifestUsesPowerShellModule -Manifest @{ Steps = @($script:step) } | Should -BeFalse
+    }
 }
 
 Describe 'Get-GateManifestProblem' {
