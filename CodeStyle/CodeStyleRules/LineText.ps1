@@ -24,48 +24,83 @@ $script:pythonClosers = @(')', ']', '}')
 $script:pythonOpenerPattern = '[' + -join @($script:pythonOpeners | ForEach-Object { '\' + $_ }) + ']'
 $script:pythonCloserPattern = '[' + -join @($script:pythonClosers | ForEach-Object { '\' + $_ }) + ']'
 
+$script:lineTextJoin = "`n"
+$script:lineTextNotFound = -1
+$script:lineTextStart = 0
+$script:lineTextNext = 1
+$script:lineTextPreviousOffset = 1
+$script:lineTextPrefixPairOffset = 2
+$script:lineTextClosingQuoteWidth = 1
+$script:lineTextEscapeWidth = 2
+$script:lineTextDoubledQuoteWidth = 2
+$script:lineTextNoHole = 0
+$script:lineTextDelimiterPairing = 2
+$script:lineTextUnpairedRemainder = 1
+$script:lineTextWindowSpan = 4
+$script:lineTextPrefixDepth = 8
+$script:lineTextQuote = [char]'"'
+$script:lineTextEscape = [char]'\'
+$script:lineTextHoleOpen = [char]'{'
+$script:lineTextHoleClose = [char]'}'
+$script:lineTextVerbatimMark = [char]'@'
+$script:lineTextInterpolationMark = [char]'$'
+$script:lineTextDoubleQuoted = '"(?:[^"\\]|\\.)*"'
+$script:lineTextDoubleBlank = '""'
+$script:lineTextSingleQuoted = "'(?:[^'\\]|\\.)*'"
+$script:lineTextSingleBlank = "''"
+$script:lineTextHereEnd = '^[''"]@'
+$script:lineTextHereStart = '@[''"]\s*$'
+$script:lineTextHelpEnd = '#>'
+$script:lineTextHelpStart = '<#'
+$script:lineTextVerbatimLiteral = '@"(?:[^"]|"")*"'
+$script:lineTextVerbatimBlank = '@""'
+$script:lineTextCSharpString = '"(?:\\.|[^"\\])*"'
+$script:lineTextCharLiteral = "'(?:\\.|[^'\\])'"
+$script:lineTextCommentGroup = 'comment'
+$script:lineTextStatementEnd = '[;{}]\s*$'
+
 function Get-BracketBalance([string]$Code) {
     ([regex]::Matches($Code, $script:pythonOpenerPattern)).Count - ([regex]::Matches($Code, $script:pythonCloserPattern)).Count
 }
 
 function Test-TextHoldsKeyword([string[]]$Lines, [string[]]$Keywords) {
-    $text = [string]::Join("`n", $Lines)
+    $text = [string]::Join($script:lineTextJoin, $Lines)
     foreach ($keyword in $Keywords) {
-        if ($text.IndexOf($keyword, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        if ($text.IndexOf($keyword, [StringComparison]::OrdinalIgnoreCase) -ne $script:lineTextNotFound) { return $true }
     }
     $false
 }
 
 function ConvertTo-QuoteBlankedCodeLine([string]$Line, [string]$CommentMark) {
-    $blanked = $Line -replace '"(?:[^"\\]|\\.)*"', '""' -replace "'(?:[^'\\]|\\.)*'", "''"
+    $blanked = $Line -replace $script:lineTextDoubleQuoted, $script:lineTextDoubleBlank -replace $script:lineTextSingleQuoted, $script:lineTextSingleBlank
     $at = $blanked.IndexOf($CommentMark, [StringComparison]::Ordinal)
-    if ($at -ge 0) { return $blanked.Substring(0, $at) }
+    if ($at -ne $script:lineTextNotFound) { return $blanked.Remove($at) }
     $blanked
 }
 
 function Get-LaunchScanLineIndex([string]$Extension, [string[]]$Lines) {
     if ($script:powerShellExtensions -contains $Extension) { return Get-PowerShellCodeLineIndex -Lines $Lines }
     if ($Extension -eq $script:pythonModuleExtension) { return Get-PythonCodeLineIndex -Lines $Lines }
-    for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) { $i }
 }
 
 function Get-PowerShellCodeLineIndex([string[]]$Lines) {
     $inBlock = $false
     $inHelp = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
-        if ($inBlock) { $inBlock = $line -notmatch '^[''"]@'; continue }
-        if ($line -match '@[''"]\s*$') { $inBlock = $true; continue }
-        if ($inHelp) { $inHelp = $line -notmatch '#>'; continue }
-        if ($line -match '<#' -and $line -notmatch '#>') { $inHelp = $true; continue }
+        if ($inBlock) { $inBlock = $line -notmatch $script:lineTextHereEnd; continue }
+        if ($line -match $script:lineTextHereStart) { $inBlock = $true; continue }
+        if ($inHelp) { $inHelp = $line -notmatch $script:lineTextHelpEnd; continue }
+        if ($line -match $script:lineTextHelpStart -and $line -notmatch $script:lineTextHelpEnd) { $inHelp = $true; continue }
         $i
     }
 }
 
 function Get-PythonCodeLineIndex([string[]]$Lines) {
     $inBlock = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $toggles = [regex]::Matches($Lines[$i], $script:tripleQuote).Count % 2 -eq 1
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
+        $toggles = [regex]::Matches($Lines[$i], $script:tripleQuote).Count % $script:lineTextDelimiterPairing -eq $script:lineTextUnpairedRemainder
         if ($inBlock) { $inBlock = -not $toggles; continue }
         if ($toggles) { $inBlock = $true; continue }
         $i
@@ -76,8 +111,8 @@ function Get-AstroTemplateExpression([string]$Line, [int]$Depth) {
     $kept = [Text.StringBuilder]::new()
     foreach ($c in $Line.ToCharArray()) {
         if ($c -eq $script:astroExpressionOpen) { $Depth++ }
-        [void]$kept.Append($(if ($Depth -gt 0) { $c } else { $script:blankedLine }))
-        if ($c -eq $script:astroExpressionClose -and $Depth -gt 0) { $Depth-- }
+        [void]$kept.Append($(if ($Depth -gt $script:balancedDepth) { $c } else { $script:blankedLine }))
+        if ($c -eq $script:astroExpressionClose -and $Depth -gt $script:balancedDepth) { $Depth-- }
     }
     [pscustomobject]@{ Text = $kept.ToString(); Depth = $Depth }
 }
@@ -93,13 +128,13 @@ function Get-AstroBlockOpen([string]$Line) {
 function Get-AstroPartLine([string[]]$Lines, [string]$Kind) {
     $kept = [string[]]::new($Lines.Count)
     $part = $null
-    $first = 0
-    if ($Lines.Count -gt 0 -and $script:astroFrontmatterPart.Close.IsMatch($Lines[0])) {
+    $first = $script:firstLineIndex
+    if ($Lines.Count -and $script:astroFrontmatterPart.Close.IsMatch($Lines[$script:firstLineIndex])) {
         $part = $script:astroFrontmatterPart
-        $kept[0] = $script:blankedLine
-        $first = 1
+        $kept[$script:firstLineIndex] = $script:blankedLine
+        $first = $script:firstLineIndex + $script:lineTextNext
     }
-    $depth = 0
+    $depth = $script:balancedDepth
     for ($i = $first; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         $kept[$i] = $script:blankedLine
@@ -125,65 +160,68 @@ function Get-AstroStyleLine([string[]]$Lines) {
 }
 
 function Get-CodeLiteral([string]$code) {
-    $i = 0
+    $i = $script:lineTextStart
     while ($i -lt $code.Length) {
-        if ($code[$i] -ne '"') { $i++; continue }
+        if ($code[$i] -ne $script:lineTextQuote) { $i++; continue }
 
         $start = $i
         $j = Find-LiteralEnd -code $code -start $start
-        if ($j -lt 0) { break }
+        if ($j -eq $script:lineTextNotFound) { break }
+        $length = $j - $start + $script:lineTextClosingQuoteWidth
         [pscustomobject]@{
             Index = $start
-            Length = $j - $start + 1
-            Value = $code.Substring($start, $j - $start + 1)
+            Length = $length
+            Value = $code.Substring($start, $length)
         }
-        $i = $j + 1
+        $i = $j + $script:lineTextNext
     }
 }
 
 function Find-LiteralEnd([string]$code, [int]$start) {
     $isVerbatim = Test-VerbatimLiteralStart -code $code -start $start
-    $hole = 0
-    $j = $start + 1
+    $hole = $script:lineTextNoHole
+    $j = $start + $script:lineTextNext
     while ($j -lt $code.Length) {
         $c = $code[$j]
-        if (-not $isVerbatim -and $c -eq '\') { $j += 2; continue }
-        if ($c -eq '{') { $hole++ }
-        elseif ($c -eq '}') { $hole = [Math]::Max(0, $hole - 1) }
-        elseif ($c -eq '"') {
+        if (-not $isVerbatim -and $c -eq $script:lineTextEscape) { $j += $script:lineTextEscapeWidth; continue }
+        if ($c -eq $script:lineTextHoleOpen) { $hole++ }
+        elseif ($c -eq $script:lineTextHoleClose) { if ($hole -gt $script:lineTextNoHole) { $hole-- } }
+        elseif ($c -eq $script:lineTextQuote) {
             $next = Get-AfterLiteralQuote -code $code -j $j -isVerbatim $isVerbatim -hole $hole
-            if ($next -lt 0) { return $j }
+            if ($next -eq $script:lineTextNotFound) { return $j }
             $j = $next
             continue
         }
         $j++
     }
-    return -1
+    return $script:lineTextNotFound
 }
 
 function Test-VerbatimLiteralStart([string]$code, [int]$start) {
-    if ($start -gt 0 -and $code[$start - 1] -eq '@') { return $true }
-    return $start -gt 1 -and $code[$start - 1] -eq '$' -and $code[$start - 2] -eq '@'
+    $before = $start - $script:lineTextPreviousOffset
+    if ($start -gt $script:lineTextStart -and $code[$before] -eq $script:lineTextVerbatimMark) { return $true }
+    return $start -ge $script:lineTextPrefixPairOffset -and $code[$before] -eq $script:lineTextInterpolationMark -and $code[$start - $script:lineTextPrefixPairOffset] -eq $script:lineTextVerbatimMark
 }
 
 function Get-AfterLiteralQuote([string]$code, [int]$j, [bool]$isVerbatim, [int]$hole) {
-    if ($isVerbatim -and $j + 1 -lt $code.Length -and $code[$j + 1] -eq '"') { return $j + 2 }
-    if ($hole -eq 0) { return -1 }
-    return (Find-HoleLiteralEnd -code $code -k ($j + 1)) + 1
+    $after = $j + $script:lineTextNext
+    if ($isVerbatim -and $after -lt $code.Length -and $code[$after] -eq $script:lineTextQuote) { return $j + $script:lineTextDoubledQuoteWidth }
+    if ($hole -eq $script:lineTextNoHole) { return $script:lineTextNotFound }
+    return (Find-HoleLiteralEnd -code $code -k $after) + $script:lineTextNext
 }
 
 function Find-HoleLiteralEnd([string]$code, [int]$k) {
-    while ($k -lt $code.Length -and $code[$k] -ne '"') {
-        if ($code[$k] -eq '\') { $k++ }
+    while ($k -lt $code.Length -and $code[$k] -ne $script:lineTextQuote) {
+        if ($code[$k] -eq $script:lineTextEscape) { $k++ }
         $k++
     }
     return $k
 }
 
 function ConvertTo-LiteralBlankedLine([string]$line) {
-    $out = [regex]::Replace($line, '@"(?:[^"]|"")*"', '@""')
-    $out = [regex]::Replace($out, '"(?:\\.|[^"\\])*"', '""')
-    $out = [regex]::Replace($out, "'(?:\\.|[^'\\])'", "''")
+    $out = [regex]::Replace($line, $script:lineTextVerbatimLiteral, $script:lineTextVerbatimBlank)
+    $out = [regex]::Replace($out, $script:lineTextCSharpString, $script:lineTextDoubleBlank)
+    $out = [regex]::Replace($out, $script:lineTextCharLiteral, $script:lineTextSingleBlank)
     return $out
 }
 
@@ -191,17 +229,23 @@ $script:literalOrComment = [regex]::new('@"(?:[^"]|"")*"?|"(?:\\.|[^"\\])*"?|''(
 
 function ConvertTo-CommentStrippedLine([string]$line) {
     foreach ($m in $script:literalOrComment.Matches($line)) {
-        if ($m.Groups['comment'].Success) { return $line.Substring(0, $m.Index) }
+        if ($m.Groups[$script:lineTextCommentGroup].Success) { return $line.Remove($m.Index) }
     }
     return $line
 }
 
 $script:tsBlankedLiteral = '~'
+$script:tsTemplateLiteral = '`(?:\\.|[^`\\])+`'
+$script:tsTemplateBlank = '`' + $script:tsBlankedLiteral + '`'
+$script:tsDoubleLiteral = '"(?:\\.|[^"\\])+"'
+$script:tsDoubleBlank = '"' + $script:tsBlankedLiteral + '"'
+$script:tsSingleLiteral = "'(?:\\.|[^'\\])+'"
+$script:tsSingleBlank = "'" + $script:tsBlankedLiteral + "'"
 
 function ConvertTo-TsLiteralBlankedLine([string]$line) {
-    $out = [regex]::Replace($line, '`(?:\\.|[^`\\])+`', "``$script:tsBlankedLiteral``")
-    $out = [regex]::Replace($out, '"(?:\\.|[^"\\])+"', """$script:tsBlankedLiteral""")
-    $out = [regex]::Replace($out, "'(?:\\.|[^'\\])+'", "'$script:tsBlankedLiteral'")
+    $out = [regex]::Replace($line, $script:tsTemplateLiteral, $script:tsTemplateBlank)
+    $out = [regex]::Replace($out, $script:tsDoubleLiteral, $script:tsDoubleBlank)
+    $out = [regex]::Replace($out, $script:tsSingleLiteral, $script:tsSingleBlank)
     return $out
 }
 
@@ -209,22 +253,23 @@ function Get-CSharpLineContextTable([string[]]$Lines) {
     $continuations = [string[]]::new($Lines.Count)
     $prefixes = [string[]]::new($Lines.Count)
     $statementPrefix = $null
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    $lastLine = $Lines.Count - $script:lineTextPreviousOffset
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
-        if ($raw.Trim() -eq '') { continue }
-        if ($i + 1 -lt $Lines.Count) {
-            $window = $Lines[($i + 1)..([Math]::Min($i + 4, $Lines.Count - 1))]
-            $continuations[$i] = ($window | ForEach-Object { ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $_) }) -join "`n"
+        if ([string]::IsNullOrWhiteSpace($raw)) { continue }
+        $after = $i + $script:lineTextNext
+        if ($after -lt $Lines.Count) {
+            $window = $Lines[$after..([Math]::Min($i + $script:lineTextWindowSpan, $lastLine))]
+            $continuations[$i] = ($window | ForEach-Object { ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $_) }) -join $script:lineTextJoin
         }
         $prefixes[$i] = $statementPrefix
         $blanked = ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $raw)
-        if ($blanked -match '[;{}]\s*$') {
+        if ($blanked -match $script:lineTextStatementEnd) {
             $statementPrefix = $null
         }
         else {
-            $prefixLines = @(($statementPrefix -split "`n") | Where-Object { $_ -ne '' }) + @($blanked)
-            if ($prefixLines.Count -gt 8) { $prefixLines = $prefixLines[-8..-1] }
-            $statementPrefix = $prefixLines -join "`n"
+            $prefixLines = @(@(($statementPrefix -split $script:lineTextJoin) | Where-Object { $_ }) + @($blanked) | Select-Object -Last $script:lineTextPrefixDepth)
+            $statementPrefix = $prefixLines -join $script:lineTextJoin
         }
     }
     return [pscustomobject]@{ Continuation = $continuations; PrefixBefore = $prefixes }

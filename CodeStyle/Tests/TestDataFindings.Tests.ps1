@@ -571,6 +571,132 @@ Describe 'Get-TestDataFileFinding' {
     }
 }
 
+Describe 'Rule 11 over production C# and TypeScript' {
+    BeforeAll {
+        function Get-ProductionRow([string[]]$Lines, [string]$Suffix) {
+            @(Get-SnippetRow -Lines $Lines -Rel (Get-RowRel (Get-LowercaseToken) $Suffix) -Area $script:scanProductionArea -Rules $script:testDataRule | Where-Object Rule -EQ $script:testDataRule)
+        }
+        function Get-FixtureLine([string]$Source) { $Source -split "`n" }
+        function Get-MarkedLine([string[]]$Lines, [string]$Marker) {
+            $match, $null = @($Lines | Select-String -SimpleMatch $Marker)
+            $match.LineNumber
+        }
+        $script:constantName = (Get-UppercaseToken) + '_' + (Get-UppercaseToken)
+    }
+    It 'must-fire: a C# method body returns a quoted value' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+    public string Read() {{
+        return "{0} {1}";
+    }}
+'@ -f $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:csharpSourceExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a C# method body compares a number' {
+        $number = Get-Number
+        $lines = Get-FixtureLine (@'
+    public bool Over(int value) {{
+        return value > {0};
+    }}
+'@ -f $number)
+        (Get-ProductionRow -Lines $lines -Suffix $script:csharpSourceExtension).Line | Should -Be @(Get-MarkedLine $lines "$number")
+    }
+    It 'control: a C# const field defines its literal' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+    private const string {0} = "{1} {2}";
+'@ -f (Get-CapitalizedWord), (Get-Word), (Get-Word))) -Suffix $script:csharpSourceExtension | Should -BeNullOrEmpty
+    }
+    It 'control: a C# static readonly field spanning lines defines every literal in it' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+    private static readonly string[] {0} =
+        ["{1} {2}", "{3} {4}"];
+'@ -f (Get-CapitalizedWord), (Get-Word), (Get-Word), (Get-Word), (Get-Word))) -Suffix $script:csharpSourceExtension | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a C# readonly instance field is no constant' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+    private readonly string {0} = "{1} {2}";
+'@ -f (Get-CapitalizedWord), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:csharpSourceExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a C# static readonly delegate is a function, not a constant' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+    private static readonly Func<string> {0} = () => "{1} {2}";
+'@ -f (Get-CapitalizedWord), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:csharpSourceExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a C# raw string block outside a constant is one literal' {
+        $lines = Get-FixtureLine (@'
+    public string Read() => """
+        {0} {1}
+        """;
+'@ -f (Get-Word), (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:csharpSourceExtension).Category | Should -Contain $script:rawStringCategory
+    }
+    It 'control: a C# const raw string block defines its body' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+    private const string {0} = """
+        {1} {2}
+        """;
+'@ -f (Get-CapitalizedWord), (Get-Word), (Get-Word))) -Suffix $script:csharpSourceExtension | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a TypeScript function returns a quoted value' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+export function read(): string {{
+  return "{0} {1}";
+}}
+'@ -f $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'control: a TypeScript module constant defines its literal' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+export const {0} = "{1} {2}";
+'@ -f $script:constantName, (Get-Word), (Get-Word))) -Suffix $script:typeScriptExtension | Should -BeNullOrEmpty
+    }
+    It 'control: a TypeScript static readonly class constant defines its literal' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+export class {0} {{
+  static readonly {1} = "{2} {3}";
+}}
+'@ -f (Get-CapitalizedWord), $script:constantName, (Get-Word), (Get-Word))) -Suffix $script:typeScriptExtension | Should -BeNullOrEmpty
+    }
+    It 'control: a TypeScript module constant spanning lines defines every literal in it' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+const {0} = [
+  "{1} {2}",
+];
+'@ -f $script:constantName, (Get-Word), (Get-Word))) -Suffix $script:typeScriptExtension | Should -BeNullOrEmpty
+    }
+    It 'must-fire: the statement after a constant whose bracketed URL holds two slashes' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+const {0} = [
+  ["{8}://{1}.{2}/{3}", "{4} {5}"],
+];
+export function read(): string {{ return "{6} {7}"; }}
+'@ -f $script:constantName, (Get-Word), (Get-Word), (Get-Word), (Get-Word), (Get-Word), $marker, (Get-Word), (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a TypeScript lower-case const holding a function is no constant' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+export const {0} = () => {{
+  return "{1} {2}";
+}};
+'@ -f (Get-Word), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: an upper-case TypeScript const holding an arrow is a function, not a constant' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+export const {0} = () => "{1} {2}";
+'@ -f $script:constantName, $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+}
+
 Describe 'ConvertTo-CopyScanFile' {
     It 'names a Python file under tests\ a unit test' {
         $rel = Get-PythonTestRel
@@ -2161,7 +2287,7 @@ export const ACTIONS = [
 Describe 'Rules 10 and 11 over the shared TypeScript generator' {
     BeforeAll {
         $script:scope = "@$(Get-Word)"
-        $script:files[(Join-Path -Path $TestDrive -ChildPath $script:repo -AdditionalChildPath $script:npmrcFile)] = "$script:scope`:$script:npmRegistryKey=$([UriBuilder]::new([Uri]::UriSchemeHttps, (Get-Word)).Uri)"
+        $script:files[(Join-Path -Path $TestDrive -ChildPath $script:repo -AdditionalChildPath $script:generatorNpmrcFile)] = "$script:scope`:$script:generatorRegistryKey=$([UriBuilder]::new([Uri]::UriSchemeHttps, (Get-Word)).Uri)"
         $script:routed = (@'
 import {{ lowercaseToken, newText }} from '{0}/{1}/{2}';
 '@ -f $script:scope, (Get-Word), $script:generatorEntry)

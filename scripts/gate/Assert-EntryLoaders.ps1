@@ -1,22 +1,47 @@
 param([Parameter(Mandatory)][string]$Repo)
 Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
 . (Join-Path $PSScriptRoot 'LoadContract.ps1')
+$script:entryScriptFilter = '*.ps1'
+$script:entryTestFilter = '*.Tests.ps1'
+$script:entryTestFolderPattern = '(^|/)Tests/'
+$script:entryListArguments = @('ls-files', '--cached', '--others', '--exclude-standard', $script:entryScriptFilter)
+$script:entryFewestScripts = 50
+$script:entryTooFewLine = 'only {0} script(s) were read, so the loader check judged almost nothing'
+$script:entryGapLine = '{0} does not load the library file that defines a function its loaded files call: {1}'
+$script:entryControlScript = 'Invoke-PesterStep.ps1'
+$script:entryAdapterLoadPattern = "(?m)^.*'GateGitIO\.ps1'.*\r?\n"
+$script:entryControlGap = 'GatePesterSuites.ps1: Get-GateRepoFile'
+$script:entryControlMissed = 'the loader check no longer catches {0} with its GateGitIO.ps1 load removed'
+$script:entryFileLoad = ". (Join-Path `$PSScriptRoot 'GateFileIO.ps1')"
+$script:entryProcessLoad = ". (Join-Path `$PSScriptRoot 'GateProcessIO.ps1')"
+$script:entrySlotLoad = ". (Join-Path `$PSScriptRoot 'GateSlot.ps1')"
+$script:entryStateRootCall = 'Get-GateStateRoot'
+$script:entryLineBreak = "`n"
+$script:entryRootOnlyName = 'root-only-entry.ps1'
+$script:entryRootOnlyFalse = 'the loader check reports an entry that loads GateFileIO.ps1, GateProcessIO.ps1 and GateSlot.ps1 and calls only Get-GateStateRoot: {0}'
+$script:entryGapSeparator = '; '
+$script:entryProcessGap = 'GateSlot.ps1: Get-GateVariable'
+$script:entryProcessMissed = 'the loader check no longer catches an entry that loads GateSlot.ps1 without GateProcessIO.ps1 and calls Get-GateStateRoot'
+$script:entryFailedLine = 'LOADER LINT: FAILED'
+$script:entryPassedLine = 'LOADER LINT: PASSED'
+$script:entryFailedExitCode = 1
+$script:entryPassedExitCode = 0
 $problems = [Collections.Generic.List[string]]::new()
 
 $library = [ordered]@{}
-foreach ($file in [IO.Directory]::GetFiles($Repo, '*.ps1')) {
+foreach ($file in [IO.Directory]::GetFiles($Repo, $script:entryScriptFilter)) {
     $library[[IO.Path]::GetFileName($file)] = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
 }
 $definitions = Get-FunctionDefinitionTable $library
 
 $parsed = [ordered]@{}
-foreach ($path in @(& git -C $Repo ls-files --cached --others --exclude-standard '*.ps1' | Sort-Object -Unique)) {
+foreach ($path in @(& git -C $Repo $script:entryListArguments | Sort-Object -Unique)) {
     if (-not (Test-Path -LiteralPath (Join-Path $Repo $path))) { continue }
-    if ($path -like '*.Tests.ps1' -or $path -match '(^|/)Tests/') { continue }
+    if ($path -like $script:entryTestFilter -or $path -match $script:entryTestFolderPattern) { continue }
     $parsed[$path] = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo $path), [ref]$null, [ref]$null)
 }
-if ($parsed.Count -lt 50) { $problems.Add("only $($parsed.Count) script(s) were read, so the loader check judged almost nothing") }
+if ($parsed.Count -lt $script:entryFewestScripts) { $problems.Add(($script:entryTooFewLine -f $parsed.Count)) }
 
 function Get-EntryLoaderGap([Collections.IDictionary]$Scripts) {
     $followed = [ordered]@{}
@@ -33,30 +58,35 @@ function Get-EntryLoaderGap([Collections.IDictionary]$Scripts) {
         if ($loadedSomewhere.Contains($self)) { continue }
         if (-not @(Get-DotSourced $Scripts[$path] | Where-Object { $library.Contains($_) }).Count) { continue }
         foreach ($missing in @(Get-MissingCall $Scripts[$path] $self $followed $definitions | Sort-Object -Unique)) {
-            "$path does not load the library file that defines a function its loaded files call: $missing"
+            $script:entryGapLine -f $path, $missing
         }
     }
 }
+
+function ConvertTo-EntryAst([string[]]$Lines) {
+    [Management.Automation.Language.Parser]::ParseInput(($Lines -join $script:entryLineBreak), [ref]$null, [ref]$null)
+}
+
 foreach ($gap in @(Get-EntryLoaderGap -Scripts $parsed)) { $problems.Add($gap) }
 
-$control = 'Invoke-PesterStep.ps1'
+$control = $script:entryControlScript
 $planted = [ordered]@{}
 foreach ($path in $parsed.Keys) { $planted[$path] = $parsed[$path] }
-$withoutAdapter = [IO.File]::ReadAllText((Join-Path $Repo $control)) -replace "(?m)^.*'GateGitIO\.ps1'.*\r?\n", ''
+$withoutAdapter = [IO.File]::ReadAllText((Join-Path $Repo $control)) -replace $script:entryAdapterLoadPattern, [string]::Empty
 $planted[$control] = [Management.Automation.Language.Parser]::ParseInput($withoutAdapter, [ref]$null, [ref]$null)
-if (@(Get-EntryLoaderGap -Scripts $planted) -notcontains "$control does not load the library file that defines a function its loaded files call: GatePesterSuites.ps1: Get-GateRepoFile") {
-    $problems.Add("the loader check no longer catches $control with its GateGitIO.ps1 load removed")
+if (@(Get-EntryLoaderGap -Scripts $planted) -notcontains ($script:entryGapLine -f $control, $script:entryControlGap)) {
+    $problems.Add(($script:entryControlMissed -f $control))
 }
-$rootOnly = @('. (Join-Path $PSScriptRoot ''GateFileIO.ps1'')', '. (Join-Path $PSScriptRoot ''GateProcessIO.ps1'')', '. (Join-Path $PSScriptRoot ''GateSlot.ps1'')', 'Get-GateStateRoot') -join "`n"
-$rootOnlyGap = @(Get-MissingCall ([Management.Automation.Language.Parser]::ParseInput($rootOnly, [ref]$null, [ref]$null)) 'root-only-entry.ps1' $library $definitions)
+$rootOnly = ConvertTo-EntryAst @($script:entryFileLoad, $script:entryProcessLoad, $script:entrySlotLoad, $script:entryStateRootCall)
+$rootOnlyGap = @(Get-MissingCall $rootOnly $script:entryRootOnlyName $library $definitions)
 if ($rootOnlyGap.Count) {
-    $problems.Add("the loader check reports an entry that loads GateFileIO.ps1, GateProcessIO.ps1 and GateSlot.ps1 and calls only Get-GateStateRoot: $($rootOnlyGap -join '; ')")
+    $problems.Add(($script:entryRootOnlyFalse -f ($rootOnlyGap -join $script:entryGapSeparator)))
 }
-$withoutProcess = @('. (Join-Path $PSScriptRoot ''GateFileIO.ps1'')', '. (Join-Path $PSScriptRoot ''GateSlot.ps1'')', 'Get-GateStateRoot') -join "`n"
-if (@(Get-MissingCall ([Management.Automation.Language.Parser]::ParseInput($withoutProcess, [ref]$null, [ref]$null)) 'root-only-entry.ps1' $library $definitions) -notcontains 'GateSlot.ps1: Get-GateVariable') {
-    $problems.Add('the loader check no longer catches an entry that loads GateSlot.ps1 without GateProcessIO.ps1 and calls Get-GateStateRoot')
+$withoutProcess = ConvertTo-EntryAst @($script:entryFileLoad, $script:entrySlotLoad, $script:entryStateRootCall)
+if (@(Get-MissingCall $withoutProcess $script:entryRootOnlyName $library $definitions) -notcontains $script:entryProcessGap) {
+    $problems.Add($script:entryProcessMissed)
 }
 
 $problems | ForEach-Object { Write-Output $_ }
-Write-Output ('LOADER LINT: ' + $(if ($problems.Count) { 'FAILED' } else { 'PASSED' }))
-exit $(if ($problems.Count) { 1 } else { 0 })
+Write-Output $(if ($problems.Count) { $script:entryFailedLine } else { $script:entryPassedLine })
+exit $(if ($problems.Count) { $script:entryFailedExitCode } else { $script:entryPassedExitCode })

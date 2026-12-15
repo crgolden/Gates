@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 $script:hostOutputRule = 30
 $script:hostOutCommands = @('Out-Host', 'oh')
 $script:consoleTypes = @('Console', 'System.Console')
@@ -11,10 +12,11 @@ $script:unsilencedCategory = 'writes-past-every-stream'
 $script:unsilencedDisposition = 'write-to-the-information-stream'
 $script:whatIfCategory = 'runs-what-if-in-a-test'
 $script:whatIfDisposition = 'test-the-logic-not-should-process'
+$script:scopeQualifierSeparator = ':'
 
 function Test-VariableNamed($Node, [string]$Name) {
     $Node -is [Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.IsVariable -and
-    [string]::Equals(($Node.VariablePath.UserPath -split ':')[-1], $Name, [StringComparison]::OrdinalIgnoreCase)
+    [string]::Equals([Linq.Enumerable]::Last([string[]]($Node.VariablePath.UserPath -split $script:scopeQualifierSeparator)), $Name, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Test-WriteMember($Node) {
@@ -53,7 +55,7 @@ function Test-WhatIfName([string]$Name) {
 
 function Test-WhatIfSplat($Node) {
     $Node -is [Management.Automation.Language.HashtableAst] -and
-    @($Node.KeyValuePairs | Where-Object { $_.Item1 -is [Management.Automation.Language.StringConstantExpressionAst] -and (Test-WhatIfName $_.Item1.Value) }).Count -gt 0
+    [bool]@($Node.KeyValuePairs | Where-Object { $_.Item1 -is [Management.Automation.Language.StringConstantExpressionAst] -and (Test-WhatIfName $_.Item1.Value) }).Count
 }
 
 function Test-WhatIfRun($Node) {
@@ -65,7 +67,7 @@ function Test-WhatIfRun($Node) {
 function Get-HostOutputLine($Tree, [string[]]$Lines, [scriptblock]$Judge, [string]$Category, [string]$Disposition) {
     $nodes = @($Tree.FindAll($Judge, $true))
     foreach ($line in @($nodes | ForEach-Object { $_.Extent.StartLineNumber } | Sort-Object -Unique)) {
-        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $Category; Disposition = $Disposition }
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - $script:firstLineNumber].Trim(); Category = $Category; Disposition = $Disposition }
     }
 }
 

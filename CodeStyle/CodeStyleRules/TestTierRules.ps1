@@ -33,6 +33,35 @@ $script:windowsExecutableExtension = '.exe'
 $script:processLaunchExe = '(?:^|[=({;|]|&&)\s*&\s*["''][^"'']+' + [regex]::Escape($script:windowsExecutableExtension) + '["'']'
 $script:powerShellExeVariablePattern = '^\s*\$(\w+)\s*=.*["''][^"'']+' + [regex]::Escape($script:windowsExecutableExtension) + '["'']'
 $script:powerShellVariableCallOpening = '(?:^|[=({;|]|&&)\s*&\s*\$(?:'
+$script:pythonCommentLine = '^\s*#'
+$script:slashCommentLine = '^\s*//'
+$script:tierQuotedLine = '^\s*["'']'
+$script:tierMockLine = '^\s*Mock\b'
+$script:tierShouldInvoke = '\bShould\s+-Invoke\b'
+$script:tierSingleQuoted = "'[^']*'"
+$script:tierSingleBlank = "''"
+$script:tierDoubleQuoted = '"[^"]*"'
+$script:tierDoubleBlank = '""'
+$script:tierFirstGroup = 1
+$script:tierSecondGroup = 2
+$script:tierAlternation = '|'
+$script:tierVariableCallClose = ')\b'
+$script:tierPartJoin = ' '
+$script:tierLineJoin = "`n"
+$script:tierPathSplit = '[\\/]'
+$script:tierEndAnchor = '$'
+$script:tierPackageSegments = 1
+$script:tierSuffixStart = 1
+$script:tierLastOffset = 1
+$script:tierNextLine = 1
+$script:tierLoadPatternFormat = '^\s*\.\s.*[''"\\/]{0}[''"]'
+$script:tierWordAlternationFormat = '\b(?:{0})\b'
+$script:tierCallFormat = '(?<![\w.]){0}(?!\w)'
+$script:tierOpenBrackets = '[(\[{]'
+$script:tierCloseBrackets = '[)\]}]'
+$script:tierSignatureClose = ':\s*(#.*)?$'
+$script:tierDefinitionPattern = '^(\s*)(?:async\s+)?def\s+(\w+)\s*\('
+$script:tierBlankLine = '^\s*$'
 
 function Test-ProcessLaunchExtension([string]$Extension) {
     $script:processLaunch.ContainsKey($Extension)
@@ -68,11 +97,11 @@ function Get-TestTierFinding([string]$Extension, [string]$Name, [string]$Area, [
 }
 
 function Test-LaunchSkippedLine([string]$Line, [string]$Comment) {
-    $Line -match $Comment -or $Line -match '^\s*["'']' -or $Line -match '^\s*Mock\b' -or $Line -match '\bShould\s+-Invoke\b'
+    $Line -match $Comment -or $Line -match $script:tierQuotedLine -or $Line -match $script:tierMockLine -or $Line -match $script:tierShouldInvoke
 }
 
 function ConvertTo-LaunchCode([string]$Extension, [string]$Line) {
-    if ($Extension -in $script:tieredExtensions) { return $Line -replace "'[^']*'", "''" -replace '"[^"]*"', '""' }
+    if ($Extension -in $script:tieredExtensions) { return $Line -replace $script:tierSingleQuoted, $script:tierSingleBlank -replace $script:tierDoubleQuoted, $script:tierDoubleBlank }
     $Line
 }
 
@@ -83,7 +112,7 @@ function Test-PowerShellLaunchLine([string]$Extension, [string]$Line, [string]$C
 function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
     $launch = $script:processLaunch[$Extension]
     if (-not $launch) { return }
-    $comment = if ($Extension -in $script:tieredExtensions) { '^\s*#' } else { '^\s*//' }
+    $comment = if ($Extension -in $script:tieredExtensions) { $script:pythonCommentLine } else { $script:slashCommentLine }
     $index = @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)
     $variableCall = if ($script:powerShellExtensions -contains $Extension) { Get-PowerShellExeVariableCall -Lines $Lines -Index $index }
     foreach ($i in $index) {
@@ -91,54 +120,61 @@ function Get-ProcessLaunchLine([string]$Extension, [string[]]$Lines) {
         if (Test-LaunchSkippedLine -Line $line -Comment $comment) { continue }
         $code = ConvertTo-LaunchCode -Extension $Extension -Line $line
         if ($code -match $launch -or (Test-PowerShellLaunchLine -Extension $Extension -Line $line -Code $code -VariableCall $variableCall)) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line }
+            [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $line }
         }
     }
 }
 
 function Get-PowerShellExeVariableCall([string[]]$Lines, [int[]]$Index) {
-    $names = @($Index | ForEach-Object { if ($Lines[$_] -match $script:powerShellExeVariablePattern) { [regex]::Escape($Matches[1]) } } | Select-Object -Unique)
-    if ($names.Count) { $script:powerShellVariableCallOpening + ($names -join '|') + ')\b' }
+    $names = @($Index | ForEach-Object {
+            $assigned = [regex]::Match($Lines[$_], $script:powerShellExeVariablePattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            if ($assigned.Success) { [regex]::Escape($assigned.Groups[$script:tierFirstGroup].Value) }
+        } | Select-Object -Unique)
+    if ($names.Count) { $script:powerShellVariableCallOpening + ($names -join $script:tierAlternation) + $script:tierVariableCallClose }
 }
 
 function Get-PythonImportStatement([string[]]$Lines) {
     $index = @(Get-PythonCodeLineIndex -Lines $Lines)
-    for ($k = 0; $k -lt $index.Count; $k++) {
+    for ($k = $script:firstItemIndex; $k -lt $index.Count; $k++) {
         if ($Lines[$index[$k]] -notmatch $script:pythonImportOpening) { continue }
         $statement = ConvertTo-QuoteBlankedCodeLine -Line $Lines[$index[$k]] -CommentMark $script:hashCommentMark
-        while ((Get-BracketBalance -Code $statement) -gt 0 -and $k + 1 -lt $index.Count) {
+        while ((Get-BracketBalance -Code $statement) -gt $script:balancedDepth -and $k + $script:tierNextLine -lt $index.Count) {
             $k++
-            $statement = $statement + ' ' + (ConvertTo-QuoteBlankedCodeLine -Line $Lines[$index[$k]] -CommentMark $script:hashCommentMark)
+            $statement = $statement + $script:tierPartJoin + (ConvertTo-QuoteBlankedCodeLine -Line $Lines[$index[$k]] -CommentMark $script:hashCommentMark)
         }
-        ($statement -replace $script:pythonOpenerPattern, ' ' -replace $script:pythonCloserPattern, ' ').Trim()
+        ($statement -replace $script:pythonOpenerPattern, $script:tierPartJoin -replace $script:pythonCloserPattern, $script:tierPartJoin).Trim()
     }
 }
 
 function ConvertTo-PythonImportBinding([string]$Part, [string]$Module) {
-    if ($Part.Trim() -notmatch $script:pythonImportedNamePattern) { return }
-    $name = $Matches[1]
-    $local = if ($Matches[2]) { $Matches[2] } else { $name }
+    $imported = [regex]::Match($Part.Trim(), $script:pythonImportedNamePattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $imported.Success) { return }
+    $name = $imported.Groups[$script:tierFirstGroup].Value
+    $alias = $imported.Groups[$script:tierSecondGroup]
+    $local = if ($alias.Success -and $alias.Value) { $alias.Value } else { $name }
     if ($Module) { [pscustomobject]@{ Local = $local; Module = $Module; Member = $name } }
     else { [pscustomobject]@{ Local = $local; Module = $name; Member = $null } }
 }
 
 function Get-PythonImportBinding([string[]]$Lines) {
     foreach ($statement in @(Get-PythonImportStatement -Lines $Lines)) {
-        if ($statement -match $script:pythonFromImportPattern) {
-            $module = $Matches[1]
-            $names = $Matches[2]
+        $from = [regex]::Match($statement, $script:pythonFromImportPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $plain = [regex]::Match($statement, $script:pythonImportPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if ($from.Success) {
+            $module = $from.Groups[$script:tierFirstGroup].Value
+            $names = $from.Groups[$script:tierSecondGroup].Value
             if ($module.StartsWith($script:pythonModuleSeparator)) { continue }
             foreach ($part in ($names -split $script:pythonImportJoin)) { ConvertTo-PythonImportBinding -Part $part -Module $module }
         }
-        elseif ($statement -match $script:pythonImportPattern) {
-            foreach ($part in ($Matches[1] -split $script:pythonImportJoin)) { ConvertTo-PythonImportBinding -Part $part -Module $null }
+        elseif ($plain.Success) {
+            foreach ($part in ($plain.Groups[$script:tierFirstGroup].Value -split $script:pythonImportJoin)) { ConvertTo-PythonImportBinding -Part $part -Module $null }
         }
     }
 }
 
 function ConvertTo-PythonModuleName([string]$RelativePath) {
-    $parts = @(($RelativePath -replace ([regex]::Escape($script:pythonModuleExtension) + '$')) -split '[\\/]' | Where-Object { $_ })
-    if ($parts.Count -and $parts[-1] -eq $script:pythonPackageModule) { $parts = @($parts | Select-Object -SkipLast 1) }
+    $parts = @(($RelativePath -replace ([regex]::Escape($script:pythonModuleExtension) + $script:tierEndAnchor)) -split $script:tierPathSplit | Where-Object { $_ })
+    if ($parts.Count -and [Linq.Enumerable]::Last([string[]]$parts) -eq $script:pythonPackageModule) { $parts = @($parts | Select-Object -SkipLast $script:tierPackageSegments) }
     $parts -join $script:pythonModuleSeparator
 }
 
@@ -147,8 +183,8 @@ function ConvertTo-PythonModuleIndex([object[]]$Modules) {
     foreach ($module in $Modules) { if ($module.Name -and -not $index.ContainsKey($module.Name)) { $index[$module.Name] = $module.Handle } }
     foreach ($module in $Modules) {
         $parts = @($module.Name -split [regex]::Escape($script:pythonModuleSeparator))
-        for ($i = 1; $i -lt $parts.Count; $i++) {
-            $suffix = $parts[$i..($parts.Count - 1)] -join $script:pythonModuleSeparator
+        for ($i = $script:tierSuffixStart; $i -lt $parts.Count; $i++) {
+            $suffix = $parts[$i..($parts.Count - $script:tierLastOffset)] -join $script:pythonModuleSeparator
             if (-not $index.ContainsKey($suffix)) { $index[$suffix] = $module.Handle }
         }
     }
@@ -180,27 +216,33 @@ function Get-PythonReachedName([string[]]$Lines, [hashtable]$Modules, [scriptblo
 }
 
 function Get-TestedAdapterName([string]$FileName, [string[]]$Lines) {
-    if ($FileName -notmatch $script:pythonAdapterTestPattern) { return }
-    $adapter = $Matches[1]
+    $tested = [regex]::Match($FileName, $script:pythonAdapterTestPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $tested.Success) { return }
+    $adapter = $tested.Groups[$script:tierFirstGroup].Value
     foreach ($binding in @(Get-PythonImportBinding -Lines $Lines)) {
         $whole = if ($binding.Member) { $binding.Module + $script:pythonModuleSeparator + $binding.Member } else { $binding.Module }
-        if (@($whole -split [regex]::Escape($script:pythonModuleSeparator))[-1] -eq $adapter) { return $binding.Local }
+        if ([Linq.Enumerable]::Last([string[]]($whole -split [regex]::Escape($script:pythonModuleSeparator))) -eq $adapter) { return $binding.Local }
     }
 }
 
 function Test-PowerShellAdapterSuite([string]$FileName, [string[]]$Lines) {
-    if ($FileName -notmatch $script:powerShellAdapterSuitePattern) { return $false }
-    $load = '^\s*\.\s.*[''"\\/]' + [regex]::Escape("$($Matches[1])$script:powerShellScriptExtension") + '[''"]'
+    $suite = [regex]::Match($FileName, $script:powerShellAdapterSuitePattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $suite.Success) { return $false }
+    $load = $script:tierLoadPatternFormat -f [regex]::Escape($suite.Groups[$script:tierFirstGroup].Value + $script:powerShellScriptExtension)
     [bool]@($Lines | Where-Object { $_ -match $load }).Count
 }
 
+function Get-PythonFunctionLine([string[]]$Lines, $Function) {
+    $Lines[$Function.Start..([Math]::Max($Function.Start, $Function.End - $script:tierLastOffset))]
+}
+
 function Get-PythonFunctionText([string[]]$Lines, $Function) {
-    $Lines[$Function.Start..([Math]::Max($Function.Start, $Function.End - 1))] -join "`n"
+    (Get-PythonFunctionLine -Lines $Lines -Function $Function) -join $script:tierLineJoin
 }
 
 function Get-PythonFunctionCode([string[]]$Lines, $Function) {
-    @($Lines[$Function.Start..([Math]::Max($Function.Start, $Function.End - 1))] |
-            ForEach-Object { ConvertTo-QuoteBlankedCodeLine -Line $_ -CommentMark $script:hashCommentMark }) -join "`n"
+    @(Get-PythonFunctionLine -Lines $Lines -Function $Function |
+            ForEach-Object { ConvertTo-QuoteBlankedCodeLine -Line $_ -CommentMark $script:hashCommentMark }) -join $script:tierLineJoin
 }
 
 function Get-PythonLaunchingFunctionName([string[]]$Lines, [object[]]$Functions, [string[]]$Reached) {
@@ -209,8 +251,8 @@ function Get-PythonLaunchingFunctionName([string[]]$Lines, [object[]]$Functions,
         $changed = $false
         $launching = @(@($Functions | Where-Object Launches | ForEach-Object Name) + $Reached | Where-Object { $_ } | Select-Object -Unique | Sort-Object Length -Descending)
         if (-not $launching.Count) { break }
-        $pattern = '\b(?:' + (($launching | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
-        for ($i = 0; $i -lt $Functions.Count; $i++) {
+        $pattern = $script:tierWordAlternationFormat -f (($launching | ForEach-Object { [regex]::Escape($_) }) -join $script:tierAlternation)
+        for ($i = $script:firstItemIndex; $i -lt $Functions.Count; $i++) {
             $function = $Functions[$i]
             if ($function.Launches) { continue }
             $named = @([regex]::Matches($texts[$i], $pattern) | Where-Object { $_.Value -ne $function.Name })
@@ -223,32 +265,33 @@ function Get-PythonLaunchingFunctionName([string[]]$Lines, [object[]]$Functions,
 function Get-PythonTestsStartingNoProcess([string[]]$Lines, [int[]]$LaunchLines, [string]$Adapter, [string[]]$Reached) {
     $functions = @(Get-PythonFunctionSpan -Lines $Lines -LaunchLines $LaunchLines)
     $callsAdapter = @(if ($Adapter) {
-            $call = '(?<![\w.])' + [regex]::Escape($Adapter) + '(?!\w)'
+            $call = $script:tierCallFormat -f [regex]::Escape($Adapter)
             foreach ($function in $functions) {
                 if ((Get-PythonFunctionCode -Lines $Lines -Function $function) -match $call) { $function.Name }
             }
         })
     $null = Get-PythonLaunchingFunctionName -Lines $Lines -Functions $functions -Reached $Reached
     $functions | Where-Object { $_.Name.StartsWith($script:pythonTestPrefix, [StringComparison]::Ordinal) -and -not $_.Launches -and $callsAdapter -notcontains $_.Name } |
-        ForEach-Object { [pscustomobject]@{ Line = $_.Start + 1; Raw = $Lines[$_.Start] } }
+        ForEach-Object { [pscustomobject]@{ Line = $_.Start + $script:firstLineNumber; Raw = $Lines[$_.Start] } }
 }
 
 function Get-PythonSignatureEnd([string[]]$Lines, [int]$Start) {
-    $depth = 0
+    $depth = $script:balancedDepth
     for ($j = $Start; $j -lt $Lines.Count; $j++) {
-        $depth += ([regex]::Matches($Lines[$j], '[(\[{]')).Count - ([regex]::Matches($Lines[$j], '[)\]}]')).Count
-        if ($depth -le 0 -and $Lines[$j] -match ':\s*(#.*)?$') { return $j }
+        $depth += ([regex]::Matches($Lines[$j], $script:tierOpenBrackets)).Count - ([regex]::Matches($Lines[$j], $script:tierCloseBrackets)).Count
+        if ($depth -le $script:balancedDepth -and $Lines[$j] -match $script:tierSignatureClose) { return $j }
     }
     return $Start
 }
 
 function Get-PythonFunctionSpan([string[]]$Lines, [int[]]$LaunchLines) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
-        if ($Lines[$i] -notmatch '^(\s*)(?:async\s+)?def\s+(\w+)\s*\(') { continue }
-        $indent = $Matches[1].Length
-        $name = $Matches[2]
-        $end = (Get-PythonSignatureEnd -Lines $Lines -Start $i) + 1
-        while ($end -lt $Lines.Count -and ($Lines[$end] -match '^\s*$' -or ($Lines[$end].Length - $Lines[$end].TrimStart().Length) -gt $indent)) { $end++ }
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
+        $definition = [regex]::Match($Lines[$i], $script:tierDefinitionPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if (-not $definition.Success) { continue }
+        $indent = $definition.Groups[$script:tierFirstGroup].Length
+        $name = $definition.Groups[$script:tierSecondGroup].Value
+        $end = (Get-PythonSignatureEnd -Lines $Lines -Start $i) + $script:tierNextLine
+        while ($end -lt $Lines.Count -and ($Lines[$end] -match $script:tierBlankLine -or ($Lines[$end].Length - $Lines[$end].TrimStart().Length) -gt $indent)) { $end++ }
         [pscustomobject]@{ Name = $name; Start = $i; End = $end; Launches = [bool]@($LaunchLines | Where-Object { $_ -gt $i -and $_ -le $end }).Count }
     }
 }

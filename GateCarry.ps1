@@ -16,18 +16,31 @@ $script:scriptRootVariable = '$PSScriptRoot'
 $script:joinPathCommand = 'Join-Path'
 $script:RE_SCRIPT_ROOT_PATH = [regex]::new([regex]::Escape($script:scriptRootVariable) + '[\\/](?<path>[^"''\s)]+)|' + [regex]::Escape($script:joinPathCommand) + '\s+' + [regex]::Escape($script:scriptRootVariable) + '\s+''(?<path>[^'']+)''')
 $script:gateCatalogToolFiles = $null
+$script:carryScriptExtension = '.ps1'
+$script:carryPathGroup = 'path'
+$script:carryNameRootDepth = 0
+$script:carryNameMaxDepth = 3
+$script:carryNameDepthStep = 1
+$script:carryFirstArgumentIndex = 1
+$script:carryParameterValueOffset = 1
+$script:carrySoleStep = 1
+$script:carryLineBreak = "`n"
+$script:carryVerdictJsonDepth = 4
+$script:carryNoneRevoked = 0
+$script:carryRevokeAction = 'Revoke step verdict'
+$script:carryWriteAction = 'Write step verdicts'
 
 function Get-ScriptLibraryFile([string]$script, [string]$libraryRoot) {
     $found = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $pending = [Collections.Generic.Queue[string]]::new()
     $pending.Enqueue([IO.Path]::GetFullPath($script))
-    while ($pending.Count -gt 0) {
+    while ($pending.Count) {
         $current = $pending.Dequeue()
         $relative = [IO.Path]::GetRelativePath($libraryRoot, $current).Replace('\', '/')
         if (-not $found.Add($relative)) { continue }
-        if (-not $current.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if (-not $current.EndsWith($script:carryScriptExtension, [StringComparison]::OrdinalIgnoreCase)) { continue }
         foreach ($match in $script:RE_SCRIPT_ROOT_PATH.Matches((Read-GateFileText -Path $current))) {
-            $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $current) $match.Groups['path'].Value))
+            $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $current) $match.Groups[$script:carryPathGroup].Value))
             if ((Test-GateFile -Path $target) -and $target.StartsWith($libraryRoot, [StringComparison]::OrdinalIgnoreCase)) { $pending.Enqueue($target) }
         }
     }
@@ -195,22 +208,22 @@ function Resolve-ExpandableStepName([Management.Automation.Language.ExpandableSt
     return $text
 }
 
-function Resolve-GateStepName($Ast, [Collections.IDictionary]$Assignments, [int]$Depth = 0) {
-    if ($Depth -gt 3 -or $null -eq $Ast) { return $null }
+function Resolve-GateStepName($Ast, [Collections.IDictionary]$Assignments, [int]$Depth = $script:carryNameRootDepth) {
+    if ($Depth -gt $script:carryNameMaxDepth -or $null -eq $Ast) { return $null }
     if ($Ast -is [Management.Automation.Language.StringConstantExpressionAst]) { return $Ast.Value }
     if ($Ast -is [Management.Automation.Language.ExpandableStringExpressionAst]) { return Resolve-ExpandableStepName -Ast $Ast }
     if ($Ast -isnot [Management.Automation.Language.VariableExpressionAst]) { return $null }
     $key = $Ast.VariablePath.UserPath.ToLowerInvariant()
     if (-not $Assignments.Contains($key)) { return $null }
-    return Resolve-GateStepName -Ast $Assignments[$key] -Assignments $Assignments -Depth ($Depth + 1)
+    return Resolve-GateStepName -Ast $Assignments[$key] -Assignments $Assignments -Depth ($Depth + $script:carryNameDepthStep)
 }
 
 function Get-GateScriptAssignment($Ast) {
     $assignments = [Collections.Specialized.OrderedDictionary]::new()
-    $found = $Ast.FindAll({
-            $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and
-            $args[0].Left -is [Management.Automation.Language.VariableExpressionAst] -and
-            $args[0].Right -is [Management.Automation.Language.CommandExpressionAst]
+    $found = $Ast.FindAll({ param($Node)
+            $Node -is [Management.Automation.Language.AssignmentStatementAst] -and
+            $Node.Left -is [Management.Automation.Language.VariableExpressionAst] -and
+            $Node.Right -is [Management.Automation.Language.CommandExpressionAst]
         }, $true)
     foreach ($assignment in $found) {
         $key = $assignment.Left.VariablePath.UserPath.ToLowerInvariant()
@@ -221,11 +234,12 @@ function Get-GateScriptAssignment($Ast) {
 
 function Get-StepNameArgument($Call) {
     $elements = @($Call.CommandElements)
-    for ($index = 1; $index -lt $elements.Count; $index++) {
+    for ($index = $script:carryFirstArgumentIndex; $index -lt $elements.Count; $index++) {
         $element = $elements[$index]
         if ($element -isnot [Management.Automation.Language.CommandParameterAst] -or $element.ParameterName -ne $script:gateStepNameParameter) { continue }
         if ($element.Argument) { return $element.Argument }
-        if ($index + 1 -lt $elements.Count) { return $elements[$index + 1] }
+        $valueIndex = $index + $script:carryParameterValueOffset
+        if ($valueIndex -lt $elements.Count) { return $elements[$valueIndex] }
         return $null
     }
     return $null
@@ -233,7 +247,7 @@ function Get-StepNameArgument($Call) {
 
 function Get-GateStepCall($Ast) {
     $assignments = Get-GateScriptAssignment -Ast $Ast
-    $calls = $Ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq $script:gateStepCommand }, $true)
+    $calls = $Ast.FindAll({ param($Node) $Node -is [Management.Automation.Language.CommandAst] -and $Node.GetCommandName() -eq $script:gateStepCommand }, $true)
     foreach ($call in $calls) {
         $name = Resolve-GateStepName -Ast (Get-StepNameArgument -Call $call) -Assignments $assignments
         if ($name) { [pscustomobject]@{ Name = $name; Start = $call.Extent.StartOffset; Text = $call.Extent.Text } }
@@ -246,14 +260,14 @@ function Get-GateStepBlockHash([string]$Path, [string]$FileHash) {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseInput((Read-GateFileText -Path $Path), [ref]$null, [ref]$errors)
     if (-not $errors) {
-        $unique = @(Get-GateStepCall -Ast $ast | Group-Object Name | Where-Object Count -EQ 1 | ForEach-Object { $_.Group[0] })
+        $unique = @(Get-GateStepCall -Ast $ast | Group-Object Name | Where-Object { $_.Count -eq $script:carrySoleStep } | ForEach-Object { $_.Group })
         $prelude = $ast.Extent.Text
         foreach ($call in @($unique | Sort-Object Start -Descending)) {
             $prelude = $prelude.Remove($call.Start - $ast.Extent.StartOffset, $call.Text.Length)
         }
         $sha = [Security.Cryptography.SHA256]::Create()
         foreach ($call in $unique) {
-            $hashes[$call.Name] = [Convert]::ToHexString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$prelude`n$($call.Text)")))
+            $hashes[$call.Name] = [Convert]::ToHexString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($prelude + $script:carryLineBreak + $call.Text)))
         }
     }
     $script:gateStepBlockHashes[$FileHash] = $hashes
@@ -296,7 +310,7 @@ function Get-StepFingerprint([string]$name, $manifest = $script:gateManifest, $t
             [void]$builder.Append($file).Append(':').Append((Get-ManifestEntryHash -Name $name -File $file -Hash $manifest[$file])).Append("`n")
         }
     }
-    if ($unmatched.Count -gt 0) {
+    if ($unmatched.Count) {
         Stop-GateRun $script:gateStepInputsStep ($script:gateDeadInputFormat -f $name, ($unmatched -join $script:gateDeadInputJoin))
     }
     foreach ($file in Get-StepToolFile -Name $name -modules $modules -tools $tools) {
@@ -345,7 +359,7 @@ function Save-StepVerdict([string]$name, [string]$verdict) {
     if (-not $script:gateVerdictsFile) { return }
     $modules = [string[]]@($script:gateUsedModules)
     $script:gateVerdicts[$name] = ConvertTo-StepVerdict -Verdict $verdict -Fingerprint (Get-StepFingerprint -Name $name -modules $modules) -Modules $modules -At (Get-Date).ToString($script:gateMomentFormat)
-    Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth 4)
+    Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth $script:carryVerdictJsonDepth)
 }
 
 function Get-GateDrift {
@@ -364,16 +378,16 @@ function Get-GateDrift {
 function Revoke-StepVerdict {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(ValueFromPipeline)][string]$Name)
-    begin { $revoked = 0 }
+    begin { $revoked = $script:carryNoneRevoked }
     process {
-        if ($Name -and $PSCmdlet.ShouldProcess($Name, 'Revoke step verdict')) {
+        if ($Name -and $PSCmdlet.ShouldProcess($Name, $script:carryRevokeAction)) {
             $script:gateVerdicts.Remove($Name)
             $revoked++
         }
     }
     end {
-        if ($PSCmdlet.ShouldProcess($script:gateVerdictsFile, 'Write step verdicts')) {
-            Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth 4)
+        if ($PSCmdlet.ShouldProcess($script:gateVerdictsFile, $script:carryWriteAction)) {
+            Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth $script:carryVerdictJsonDepth)
         }
         Publish-GateLine -Text ($script:gateRevokedFormat -f $revoked)
     }

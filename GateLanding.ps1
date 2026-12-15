@@ -12,9 +12,25 @@ $script:gateLandingUnproven = 'with no green gate of that head'
 $script:gateLandingLine = '{0}: {1} at {2} recorded {3}, {4}, replacing {5}'
 $script:gateSupersededWhy = 'superseded: {0} landed {1} on main after this gate started'
 $script:gateSupersededLine = '{0}: {1} ({2}; pull and gate again only if a change is still uncommitted)'
+$script:recordVerdictKey = 'verdict'
+$script:recordTreeKey = 'tree'
+$script:recordCompletedAtKey = 'completedAt'
+$script:recordSessionKey = 'session'
+$script:recordVolatileKey = 'volatile'
+$script:recordReplacedKey = 'replaced'
+$script:recordGatedGreenKey = 'gatedGreen'
+$script:recordRepoPathKey = 'repoPath'
+$script:recordRepoKey = 'repo'
+$script:recordHeadKey = 'head'
+$script:recordLandedAtKey = 'landedAt'
+$script:recordLandedAtMsKey = 'landedAtMs'
+$script:landingJsonDepth = 5
+$script:shortHeadStart = 0
+$script:supersededTarget = 'gate'
+$script:supersededAction = 'Stop'
 
 function Get-GateShortHead([string]$Head) {
-    $Head.Substring(0, [Math]::Min($script:gateShortHeadLength, $Head.Length))
+    $Head.Substring($script:shortHeadStart, [Math]::Min($script:gateShortHeadLength, $Head.Length))
 }
 function Read-GateRecordAt([string]$Path) {
     if (-not (Test-GateFile -Path $Path)) { return $null }
@@ -24,21 +40,21 @@ function Read-GateRecordAt([string]$Path) {
 }
 
 function Test-GateRecordProvesHead($Record, [string]$Tree, [string]$CheckoutHead, $Uncommitted, [string]$Head) {
-    $null -ne $Record -and $Record['verdict'] -ceq $script:gatePassedVerdict -and
-        -not [string]::IsNullOrWhiteSpace([string]$Record['tree']) -and [string]::Equals([string]$Record['tree'], $Tree, [StringComparison]::Ordinal) -and
+    $null -ne $Record -and $Record[$script:recordVerdictKey] -ceq $script:gatePassedVerdict -and
+        -not [string]::IsNullOrWhiteSpace([string]$Record[$script:recordTreeKey]) -and [string]::Equals([string]$Record[$script:recordTreeKey], $Tree, [StringComparison]::Ordinal) -and
         -not [string]::IsNullOrWhiteSpace($Head) -and [string]::Equals($CheckoutHead, $Head, [StringComparison]::Ordinal) -and
-        $null -ne $Uncommitted -and @($Uncommitted).Count -eq 0
+        $null -ne $Uncommitted -and -not @($Uncommitted).Count
 }
 
 function Get-GateLandingProof([string]$Repo, [string]$RepoPath, [string]$Head, [string]$Machine) {
     foreach ($checkout in Get-GateWorktreeList -RepoPath $RepoPath) {
         $record = Read-GateRecordAt -Path (Join-Path (Get-GateRecordsDirectory -Checkout $checkout) ($script:gateRecordLeaf -f $Repo, $Machine))
-        if ($null -eq $record -or $record['verdict'] -cne $script:gatePassedVerdict) { continue }
+        if ($null -eq $record -or $record[$script:recordVerdictKey] -cne $script:gatePassedVerdict) { continue }
         $checkoutHead = Get-GateGitValue -RepoPath $checkout -Arguments $script:gitHeadArguments
         $uncommitted = Get-GateUncommittedList -RepoPath $checkout
         try { $tree = Get-GateTreeId -RepoPath $checkout } catch { continue }
         if (Test-GateRecordProvesHead -Record $record -Tree $tree -CheckoutHead $checkoutHead -Uncommitted $uncommitted -Head $Head) {
-            return [ordered]@{ completedAt = $record['completedAt']; session = $record['session']; repoPath = $checkout; volatile = @($record['volatile'] | Where-Object { $_ }) }
+            return [ordered]@{ completedAt = $record[$script:recordCompletedAtKey]; session = $record[$script:recordSessionKey]; repoPath = $checkout; volatile = @($record[$script:recordVolatileKey] | Where-Object { $_ }) }
         }
     }
     return $null
@@ -72,7 +88,7 @@ function ConvertTo-GateLandingRecord([string]$Repo, [string]$RepoPath, [string]$
 }
 
 function ConvertTo-GateLandingJson($Record) {
-    $Record | ConvertTo-Json -Depth 5
+    $Record | ConvertTo-Json -Depth $script:landingJsonDepth
 }
 
 function Get-GateLandingRefusal([string]$RepoPath, [string]$Head, [string]$OriginHead, $Manifest, [string]$Machine) {
@@ -103,10 +119,10 @@ function Invoke-GateLanding([string]$RepoPath, [DateTimeOffset]$Now) {
 }
 
 function Format-GateLandingLine($Record) {
-    $previous = if ($Record['replaced']) { [string]$Record['replaced']['verdict'] } else { $null }
+    $previous = if ($Record[$script:recordReplacedKey]) { [string]$Record[$script:recordReplacedKey][$script:recordVerdictKey] } else { $null }
     if ([string]::IsNullOrWhiteSpace($previous)) { $previous = $script:gateLandingNoPrevious }
-    $proof = if ($Record['gatedGreen']) { $script:gateLandingProven -f $Record['gatedGreen']['repoPath'] } else { $script:gateLandingUnproven }
-    $script:gateLandingLine -f $script:gateLandingVerdict, $Record['repo'], (Get-GateShortHead "$($Record['head'])"), $Record['landedAt'], $proof, $previous
+    $proof = if ($Record[$script:recordGatedGreenKey]) { $script:gateLandingProven -f $Record[$script:recordGatedGreenKey][$script:recordRepoPathKey] } else { $script:gateLandingUnproven }
+    $script:gateLandingLine -f $script:gateLandingVerdict, $Record[$script:recordRepoKey], (Get-GateShortHead "$($Record[$script:recordHeadKey])"), $Record[$script:recordLandedAtKey], $proof, $previous
 }
 
 function Test-GateRecordIsLanding {
@@ -121,24 +137,26 @@ function Get-GateSupersedingLanding {
     } catch {
         return $null
     }
-    if (-not $record -or $record['verdict'] -cne $script:gateLandingVerdict -or -not ($record['landedAtMs'] -is [long] -or $record['landedAtMs'] -is [int])) { return $null }
-    if ([long]$record['landedAtMs'] -le [long]$script:gateStartedAtMs) { return $null }
-    if (-not (Test-LandingHoldsCheckout -RepoPath $script:gateRepoPath -Head "$($record['head'])")) { return $null }
+    if (-not $record -or $record[$script:recordVerdictKey] -cne $script:gateLandingVerdict) { return $null }
+    $landedAtMs = $record[$script:recordLandedAtMsKey]
+    if (-not ($landedAtMs -is [long] -or $landedAtMs -is [int])) { return $null }
+    if ([long]$landedAtMs -le [long]$script:gateStartedAtMs) { return $null }
+    if (-not (Test-LandingHoldsCheckout -RepoPath $script:gateRepoPath -Head "$($record[$script:recordHeadKey])")) { return $null }
     $record
 }
 
 function Test-LandingHoldsCheckout([string]$RepoPath, [string]$Head) {
     if ([string]::IsNullOrWhiteSpace($RepoPath) -or [string]::IsNullOrWhiteSpace($Head)) { return $false }
     $uncommitted = Get-GateUncommittedList -RepoPath $RepoPath
-    if ($null -eq $uncommitted -or @($uncommitted).Count -gt 0) { return $false }
-    (Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitAncestorArguments + $Head)).ExitCode -eq 0
+    if ($null -eq $uncommitted -or @($uncommitted).Count) { return $false }
+    (Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitAncestorArguments + $Head)).ExitCode -eq $script:commandSucceeded
 }
 
 function Stop-SupersededGate {
     [CmdletBinding(SupportsShouldProcess)]
     param($landing)
-    if ($PSCmdlet.ShouldProcess('gate', 'Stop')) {
-        $why = $script:gateSupersededWhy -f $script:gateRepoName, (Get-GateShortHead "$($landing['head'])")
+    if ($PSCmdlet.ShouldProcess($script:supersededTarget, $script:supersededAction)) {
+        $why = $script:gateSupersededWhy -f $script:gateRepoName, (Get-GateShortHead "$($landing[$script:recordHeadKey])")
         foreach ($step in $script:gateDeclaredSteps) {
             if (-not ($script:gateReportedSteps | Where-Object { $_.StartsWith($step, [StringComparison]::Ordinal) })) {
                 Add-GateRunRow $step $script:gateNotReachedVerdict $why

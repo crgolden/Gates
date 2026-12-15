@@ -45,9 +45,17 @@ $script:gateStepConcurrencyVariable = 'GATE_STEP_CONCURRENCY'
 $script:cimProcessorClass = 'Win32_Processor'
 $script:cimComputerClass = 'Win32_ComputerSystem'
 $script:bytesPerGigabyte = 1GB
+$script:noFailures = 0
+$script:topStepDepth = 0
+$script:unmeasuredAmount = 0
+$script:stepSecondsDigits = 1
+$script:gateFrameFileGroup = 'file'
+$script:gateFrameLineGroup = 'line'
+$script:stopRunAction = 'Stop'
+$script:analyzerProbeFindingFormat = '{0}:{1} {2} {3}'
 
 function Assert-StepInputsDeclared {
-    if ($script:gateDeclaredSteps.Count -eq 0) { return }
+    if (-not $script:gateDeclaredSteps.Count) { return }
     $problems = [Collections.Generic.List[string]]::new()
     foreach ($step in $script:gateDeclaredSteps) {
         if (-not $script:gateStepInputs.ContainsKey($step)) { $problems.Add(($script:gateNoInputsProblem -f $step)) }
@@ -58,7 +66,7 @@ function Assert-StepInputsDeclared {
     foreach ($name in $script:gateStepInputs.Keys) {
         if ($name -cnotin $script:gateDeclaredSteps) { $problems.Add(($script:gateInputsUnregistered -f $name)) }
     }
-    if ($problems.Count -gt 0) { Stop-GateRun $script:gateStepInputsStep ($problems -join $script:gateProblemJoin) }
+    if ($problems.Count) { Stop-GateRun $script:gateStepInputsStep ($problems -join $script:gateProblemJoin) }
     Write-Row -Name $script:gateStepInputsStep -verdict $script:gatePassVerdict -detail ($script:gateInputsDeclaredDetail -f $script:gateDeclaredSteps.Count)
 }
 
@@ -95,7 +103,7 @@ function Enter-AlwaysStep([string]$name) {
 }
 
 function Complete-FastTier {
-    if ($script:failures -eq 0) { return }
+    if (-not $script:failures) { return }
     Write-UnreachedStep -Reason ($script:gateFastTierReason -f $script:failures)
     Complete-Gate
 }
@@ -118,14 +126,14 @@ function Use-CarriedVerdict([string]$name, $previous) {
 }
 
 function Get-StepConcurrency([Collections.IDictionary]$Settings = (Get-GateSetting)) {
-    $override = 0
+    $override = $script:unmeasuredAmount
     if ([int]::TryParse([string]$(Get-GateVariable $script:gateStepConcurrencyVariable), [ref]$override) -and $override -ge $script:leastConcurrency) { return $override }
     $reserved = [int]$Settings[$script:settingReservedCoresKey]
     $perWorker = [double]$Settings[$script:settingGbPerWorkerKey]
-    $cores = 0
-    $memoryGb = 0
-    try { $cores = [int](@(Get-GateCimInstance -ClassName $script:cimProcessorClass) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = 0 }
-    try { $memoryGb = [Math]::Floor((Get-GateCimInstance -ClassName $script:cimComputerClass).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = 0 }
+    $cores = $script:unmeasuredAmount
+    $memoryGb = $script:unmeasuredAmount
+    try { $cores = [int](@(Get-GateCimInstance -ClassName $script:cimProcessorClass) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = $script:unmeasuredAmount }
+    try { $memoryGb = [Math]::Floor((Get-GateCimInstance -ClassName $script:cimComputerClass).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = $script:unmeasuredAmount }
     if ($cores -lt $script:leastConcurrency) { $cores = [Math]::Max($script:leastConcurrency, [Math]::Floor((Get-GateProcessorCount) / $script:logicalProcessorsPerCore)) }
     $byMemory = [Math]::Max($script:leastConcurrency, [Math]::Floor(($memoryGb + $script:memoryRoundingGb) / $perWorker))
     return [int][Math]::Max($script:leastConcurrency, [Math]::Min($cores - $reserved, $byMemory))
@@ -168,13 +176,13 @@ function Get-ProbeTypeFailure([string]$file, [string]$folder) {
 function Get-ProbeScriptAnalyzerFinding([string]$file, [string]$version, [string]$settings) {
     Import-GateModule -Name PSScriptAnalyzer -RequiredVersion $version
     $named = if ($settings) { @{ Settings = $settings } } else { @{} }
-    @(Invoke-GateAnalyzer -Path $file -Options $named | ForEach-Object { '{0}:{1} {2} {3}' -f $file, $_.Line, $_.RuleName, $_.Message })
+    @(Invoke-GateAnalyzer -Path $file -Options $named | ForEach-Object { $script:analyzerProbeFindingFormat -f $file, $_.Line, $_.RuleName, $_.Message })
 }
 
 function Write-Row([string]$name, [string]$verdict, [string]$detail) {
     $script:gateReportedSteps += $name
     $elapsed = Get-StepDuration
-    $seconds = if ($null -ne $elapsed) { [Math]::Round($elapsed.TotalSeconds, 1) }
+    $seconds = if ($null -ne $elapsed) { [Math]::Round($elapsed.TotalSeconds, $script:stepSecondsDigits) }
     Add-GateRunRow $name $verdict $detail $seconds
     if (($verdict -in @($script:gatePassVerdict, $script:gateFailVerdict)) -and $null -eq $script:gateProbeSteps) { Save-StepVerdict $name $verdict }
     $script:gateUsedModules.Clear()
@@ -206,8 +214,8 @@ class StepStopped : System.Exception {
 $script:gateStepDepth = 0
 
 function Initialize-GateRunCount {
-    $script:failures = 0
-    $script:gateStepDepth = 0
+    $script:failures = $script:noFailures
+    $script:gateStepDepth = $script:topStepDepth
 }
 
 function Invoke-GateStep {
@@ -239,7 +247,7 @@ class GateFailure : System.Exception {
 }
 
 function Invoke-Gate([scriptblock]$Body) {
-    $InformationPreference = 'Continue'
+    $InformationPreference = [Management.Automation.ActionPreference]::Continue
     $script:gateExitCode = $null
     $script:gateCompleted = $false
     $script:gateInsideInvoke = $true
@@ -249,7 +257,7 @@ function Invoke-Gate([scriptblock]$Body) {
         if ($script:gateCompleted) { return $script:gateExitCode }
         if ($_.Exception.GetType().Name -eq $script:gateFailureId -or $_.FullyQualifiedErrorId -eq $script:gateFailureId) { return $script:commandFailed }
         $frame = $script:gateStackFramePattern.Match([string]$_.ScriptStackTrace)
-        if ($frame.Success) { Publish-GateLine -Text ($script:gateThrewAtLine -f $frame.Groups['file'].Value, $frame.Groups['line'].Value) }
+        if ($frame.Success) { Publish-GateLine -Text ($script:gateThrewAtLine -f $frame.Groups[$script:gateFrameFileGroup].Value, $frame.Groups[$script:gateFrameLineGroup].Value) }
         Publish-GateLine -Text ($script:gateThrewLine -f $_.Exception.Message)
         return $script:commandFailed
     } finally {
@@ -274,10 +282,10 @@ function Exit-GateRun([int]$Code) {
 function Stop-GateRun {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$name, [string]$detail)
-    if ($PSCmdlet.ShouldProcess($name, 'Stop')) {
+    if ($PSCmdlet.ShouldProcess($name, $script:stopRunAction)) {
         Write-Row -Name $name -verdict $script:gateFailVerdict -detail $detail
         $script:failures++
-        if ($script:gateStepDepth -gt 0) { throw [StepStopped]::new($name) }
+        if ($script:gateStepDepth -gt $script:topStepDepth) { throw [StepStopped]::new($name) }
         Write-UnreachedStep
         Complete-Gate
     }
@@ -293,7 +301,7 @@ function Complete-Gate {
     if ($null -ne $script:gateProbeSteps) {
         Exit-GateSlot -Slot $script:gateSlot
         $script:gateSlot = $null
-        if ($script:failures -eq 0) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code $script:commandSucceeded }
+        if (-not $script:failures) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code $script:commandSucceeded }
         Publish-GateLine -Text $script:probeFailedLine
         Exit-GateRun -Code $script:commandFailed
     }
@@ -301,12 +309,12 @@ function Complete-Gate {
     if ($landing) { Stop-SupersededGate $landing }
     $drift = Get-GateDrift
     if ($drift) { $drift.Steps | Revoke-StepVerdict }
-    $final = if ($drift) { $script:gateDriftedVerdict } elseif ($script:failures -eq 0) { $script:gatePassedVerdict } else { $script:gateFailedVerdict }
+    $final = if ($drift) { $script:gateDriftedVerdict } elseif (-not $script:failures) { $script:gatePassedVerdict } else { $script:gateFailedVerdict }
     Save-GateRun $final
     Exit-GateSlot -Slot $script:gateSlot
     $script:gateSlot = $null
     if ($drift) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gateDriftedVerdict); Exit-GateRun -Code $script:commandFailed }
-    if ($script:failures -eq 0) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code $script:commandSucceeded }
+    if (-not $script:failures) { Publish-GateLine -Text ($script:gateVerdictLine -f $script:gateLabel, $script:gatePassedVerdict); Exit-GateRun -Code $script:commandSucceeded }
     Publish-GateLine -Text ($script:gateFailedLine -f $script:failures)
     Exit-GateRun -Code $script:commandFailed
 }

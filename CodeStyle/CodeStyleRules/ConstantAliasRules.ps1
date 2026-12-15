@@ -18,6 +18,19 @@ $script:pythonStringLiteral = '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'''
 $script:pythonAssignmentMark = '='
 $script:pythonConstantStart = '_'
 $script:noBracketChange = 0
+$script:aliasNotFound = -1
+$script:aliasFirstIndex = 0
+$script:aliasLastIndex = -1
+$script:aliasValueOffset = 1
+$script:aliasLeastParts = 2
+$script:aliasLastTargetOffset = 2
+$script:aliasTargetGroup = 'target'
+$script:aliasValueGroup = 'value'
+$script:aliasDelimiterPairing = 2
+$script:aliasNoTriples = 0
+$script:aliasBlockWordEnd = ' '
+$script:aliasWholeFormat = '^{0}$'
+$script:aliasLineJoin = "`n"
 $script:pythonBracketCharacters = [char[]](-join ($script:pythonOpeners + $script:pythonClosers))
 $script:pythonAssignmentSplit = '(?<![=!<>:+\-*/%&|^@])' + $script:pythonAssignmentMark + '(?!' + $script:pythonAssignmentMark + ')'
 $script:pythonAnnotation = '^\s*(?<target>' + $script:pythonConstantName + ')\s*:.*$'
@@ -31,7 +44,7 @@ function ConvertTo-ConstantAliasFinding([int]$Line, [string]$Raw) {
 }
 
 function Test-NamedValue([string]$Value, [string[]]$LiteralNames) {
-    $Value -match ('^' + $script:dottedName + '$') -and $LiteralNames -cnotcontains $Value
+    $Value -match ($script:aliasWholeFormat -f $script:dottedName) -and $LiteralNames -cnotcontains $Value
 }
 
 function Test-PowerShellScriptVariable($Node) {
@@ -57,11 +70,11 @@ function Test-PowerShellConstantAlias($Statement) {
 }
 
 function Get-PowerShellConstantAliasFinding([string[]]$Lines) {
-    $tree = [Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
+    $tree = [Management.Automation.Language.Parser]::ParseInput(($Lines -join $script:aliasLineJoin), [ref]$null, [ref]$null)
     $statements = @(if ($tree.EndBlock) { $tree.EndBlock.Statements })
     foreach ($statement in $statements) {
         if (Test-PowerShellConstantAlias $statement) {
-            ConvertTo-ConstantAliasFinding -Line $statement.Extent.StartLineNumber -Raw $Lines[$statement.Extent.StartLineNumber - 1]
+            ConvertTo-ConstantAliasFinding -Line $statement.Extent.StartLineNumber -Raw $Lines[$statement.Extent.StartLineNumber - $script:firstLineNumber]
         }
     }
 }
@@ -71,14 +84,12 @@ function Get-PythonIndent([string]$Line) {
 }
 
 function Get-PythonTripleCount([string]$Line) {
-    $count = 0
-    foreach ($quote in $script:pythonTripleQuotes) { $count += ([regex]::Matches($Line, [regex]::Escape($quote))).Count }
-    $count
+    [Linq.Enumerable]::Sum([int[]]@($script:pythonTripleQuotes | ForEach-Object { ([regex]::Matches($Line, [regex]::Escape($_))).Count }))
 }
 
 function Get-PythonBracketChange([string]$Line) {
-    if ($Line.IndexOfAny($script:pythonBracketCharacters) -lt 0) { return $script:noBracketChange }
-    Get-BracketBalance -Code ([regex]::Replace($Line, $script:pythonStringLiteral, ''))
+    if ($Line.IndexOfAny($script:pythonBracketCharacters) -eq $script:aliasNotFound) { return $script:noBracketChange }
+    Get-BracketBalance -Code ([regex]::Replace($Line, $script:pythonStringLiteral, [string]::Empty))
 }
 
 function Test-PythonTripleHeld([string]$Line) {
@@ -89,7 +100,7 @@ function Test-PythonTripleHeld([string]$Line) {
 }
 
 function Test-PythonAliasCandidate([string]$Stripped) {
-    $Stripped.Contains($script:pythonAssignmentMark) -and ([char]::IsUpper($Stripped[0]) -or $Stripped.StartsWith($script:pythonConstantStart))
+    $Stripped.Contains($script:pythonAssignmentMark) -and ([char]::IsUpper($Stripped[$script:aliasFirstIndex]) -or $Stripped.StartsWith($script:pythonConstantStart))
 }
 
 function Test-InsideNonClassBlock($Blocks) {
@@ -102,15 +113,15 @@ function Test-InsideNonClassBlock($Blocks) {
 function Get-PythonTripleIndex([string]$Line, [switch]$Last) {
     $found = @(foreach ($quote in $script:pythonTripleQuotes) {
             $at = if ($Last) { $Line.LastIndexOf($quote, [StringComparison]::Ordinal) } else { $Line.IndexOf($quote, [StringComparison]::Ordinal) }
-            if ($at -ge 0) { $at }
+            if ($at -ne $script:aliasNotFound) { $at }
         })
-    if (-not $found.Count) { return -1 }
+    if (-not $found.Count) { return $script:aliasNotFound }
     if ($Last) { ($found | Measure-Object -Maximum).Maximum } else { ($found | Measure-Object -Minimum).Minimum }
 }
 
 function Get-PythonBlockKind([string]$Stripped) {
     foreach ($keyword in $script:pythonBlockKeywords) {
-        if ($Stripped.StartsWith($keyword + ' ', [StringComparison]::Ordinal)) { return $keyword }
+        if ($Stripped.StartsWith($keyword + $script:aliasBlockWordEnd, [StringComparison]::Ordinal)) { return $keyword }
     }
     $null
 }
@@ -121,50 +132,53 @@ function Get-PythonListPart([string]$Text) {
 
 function Test-PythonTargetList([string]$Text) {
     $names = Get-PythonListPart $Text
-    $names.Count -gt 0 -and @($names | Where-Object { $_ -cnotmatch ('^' + $script:pythonConstantName + '$') }).Count -eq 0
+    [bool]$names.Count -and -not @($names | Where-Object { $_ -cnotmatch ($script:aliasWholeFormat -f $script:pythonConstantName) }).Count
 }
 
 function Test-PythonValueList([string]$Text) {
     $values = Get-PythonListPart $Text
-    $values.Count -gt 0 -and @($values | Where-Object { -not (Test-NamedValue -Value $_ -LiteralNames $script:pythonLiteralNames) }).Count -eq 0
+    [bool]$values.Count -and -not @($values | Where-Object { -not (Test-NamedValue -Value $_ -LiteralNames $script:pythonLiteralNames) }).Count
 }
 
 function Test-PythonConstantAlias([string]$Stripped) {
     $parts = @([regex]::Split($Stripped, $script:pythonAssignmentSplit))
-    if ($parts.Count -lt 2) { return $false }
-    $targets = @($parts[0..($parts.Count - 2)])
-    $annotated = [regex]::Match($targets[0], $script:pythonAnnotation)
-    if ($annotated.Success) { $targets[0] = $annotated.Groups['target'].Value }
+    if ($parts.Count -lt $script:aliasLeastParts) { return $false }
+    $targets = @($parts[$script:aliasFirstIndex..($parts.Count - $script:aliasLastTargetOffset)])
+    $annotated = [regex]::Match($targets[$script:aliasFirstIndex], $script:pythonAnnotation)
+    if ($annotated.Success) { $targets[$script:aliasFirstIndex] = $annotated.Groups[$script:aliasTargetGroup].Value }
     if (@($targets | Where-Object { -not (Test-PythonTargetList $_) }).Count) { return $false }
-    $count = (Get-PythonListPart $parts[-1]).Count
+    $value = $parts[$script:aliasLastIndex]
+    $count = (Get-PythonListPart $value).Count
     if (@($targets | Where-Object { (Get-PythonListPart $_).Count -ne $count }).Count) { return $false }
-    Test-PythonValueList $parts[-1]
+    Test-PythonValueList $value
 }
 
 function Get-PythonConstantAliasFinding([string[]]$Lines) {
     $blocks = [Collections.Generic.List[object]]::new()
     $inString = $false
-    $depth = 0
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    $depth = $script:balancedDepth
+    $tripleWidth = [Linq.Enumerable]::First([string[]]$script:pythonTripleQuotes).Length
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
         $stripped = $raw.Trim()
-        $triples = if (Test-PythonTripleHeld $raw) { Get-PythonTripleCount $raw } else { 0 }
+        $triples = if (Test-PythonTripleHeld $raw) { Get-PythonTripleCount $raw } else { $script:aliasNoTriples }
+        $opensString = [bool]($triples % $script:aliasDelimiterPairing)
         if ($inString) {
-            if ($triples % 2) {
+            if ($opensString) {
                 $inString = $false
-                $after = $raw.Substring((Get-PythonTripleIndex $raw -Last) + $script:pythonTripleQuotes[0].Length)
-                $depth = [Math]::Max(0, $depth + (Get-PythonBracketChange $after))
+                $after = $raw.Substring((Get-PythonTripleIndex $raw -Last) + $tripleWidth)
+                $depth = [Math]::Max($script:balancedDepth, $depth + (Get-PythonBracketChange $after))
             }
             continue
         }
         if (-not $stripped) { continue }
-        $continued = $depth -gt 0
-        $code = if ($triples % 2) { $raw.Substring(0, (Get-PythonTripleIndex $raw)) } else { $raw }
-        $depth = [Math]::Max(0, $depth + (Get-PythonBracketChange $code))
-        $inString = [bool]($triples % 2)
+        $continued = $depth -gt $script:balancedDepth
+        $code = if ($opensString) { $raw.Remove((Get-PythonTripleIndex $raw)) } else { $raw }
+        $depth = [Math]::Max($script:balancedDepth, $depth + (Get-PythonBracketChange $code))
+        $inString = $opensString
         if ($continued) { continue }
         $indent = Get-PythonIndent $raw
-        while ($blocks.Count -and $blocks[$blocks.Count - 1].Indent -ge $indent) { $blocks.RemoveAt($blocks.Count - 1) }
+        while ($blocks.Count -and [Linq.Enumerable]::Last($blocks).Indent -ge $indent) { $blocks.RemoveAt($blocks.Count - $script:aliasValueOffset) }
         if ($inString) { continue }
         $kind = Get-PythonBlockKind $stripped
         if ($kind) {
@@ -172,15 +186,15 @@ function Get-PythonConstantAliasFinding([string[]]$Lines) {
             continue
         }
         if (Test-InsideNonClassBlock $blocks) { continue }
-        if ((Test-PythonAliasCandidate $stripped) -and (Test-PythonConstantAlias $stripped)) { ConvertTo-ConstantAliasFinding -Line ($i + 1) -Raw $raw }
+        if ((Test-PythonAliasCandidate $stripped) -and (Test-PythonConstantAlias $stripped)) { ConvertTo-ConstantAliasFinding -Line ($i + $script:firstLineNumber) -Raw $raw }
     }
 }
 
 function Get-PatternConstantAliasFinding([string[]]$Lines, [string]$Pattern, [string[]]$LiteralNames) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $match = [regex]::Match($Lines[$i], $Pattern)
-        if ($match.Success -and (Test-NamedValue -Value $match.Groups['value'].Value -LiteralNames $LiteralNames)) {
-            ConvertTo-ConstantAliasFinding -Line ($i + 1) -Raw $Lines[$i]
+        if ($match.Success -and (Test-NamedValue -Value $match.Groups[$script:aliasValueGroup].Value -LiteralNames $LiteralNames)) {
+            ConvertTo-ConstantAliasFinding -Line ($i + $script:firstLineNumber) -Raw $Lines[$i]
         }
     }
 }

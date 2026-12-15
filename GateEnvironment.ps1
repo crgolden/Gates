@@ -19,6 +19,11 @@ $script:environmentKeyAbsent = 'the machine environment names {0} in {1}, which 
 $script:environmentEntryShape = 'a machine environment entry is neither a string, a {"File": "<path>", "Key": "<key>"} nor a {"KeyVault": "<secret name>"} reference'
 $script:keyVaultUndeclared = 'the machine environment names Key Vault secret {0} but declares no keyVault'
 $script:machineEnvironmentLine = 'machine environment: {0} setting(s) for {1} from {2}'
+$script:placeholderPattern = '\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}'
+$script:placeholderNameGroup = 1
+$script:environmentPathParameter = 'Path'
+$script:environmentTargetFormat = 'env:{0}'
+$script:environmentSetAction = 'Set gate environment variable'
 
 function Get-GateEnvironmentDirectory {
     $directory = Get-GateVariable -Name $script:gateEnvironmentVariable
@@ -50,9 +55,9 @@ function Get-GateEnvironmentEntry([Collections.IDictionary]$Document, [string]$R
 }
 
 function Resolve-GatePlaceholder([string]$Value) {
-    return [regex]::Replace($Value, '\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}', {
+    return [regex]::Replace($Value, $script:placeholderPattern, {
             param($match)
-            $name = $match.Groups[1].Value
+            $name = $match.Groups[$script:placeholderNameGroup].Value
             $resolved = Get-GateVariable -Name $name
             if ([string]::IsNullOrWhiteSpace($resolved)) { $resolved = Get-GateScopedVariable -Name $name -Scope Machine }
             if ([string]::IsNullOrWhiteSpace($resolved)) { throw ($script:placeholderUnset -f $name) }
@@ -95,12 +100,12 @@ function Set-GateMachineEnvironment {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Repo, [string]$Path, [scriptblock]$ReadSecret = { param($Vault, $Name) Read-GateKeyVaultSecret -Vault $Vault -Name $Name })
     if (-not [string]::IsNullOrWhiteSpace($(Get-GateVariable $script:gateRunKindVariable))) { return }
-    if (-not $PSBoundParameters.ContainsKey('Path')) { $Path = Get-GateMachineEnvironmentPath }
+    if (-not $PSBoundParameters.ContainsKey($script:environmentPathParameter)) { $Path = Get-GateMachineEnvironmentPath }
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     $document = Read-GateEnvironmentDocument -Path $Path
     $entries = Get-GateEnvironmentEntry -Document $document -Repo $Repo
     foreach ($name in $entries.Keys) {
-        if (-not $PSCmdlet.ShouldProcess("env:$name", 'Set gate environment variable')) { continue }
+        if (-not $PSCmdlet.ShouldProcess(($script:environmentTargetFormat -f $name), $script:environmentSetAction)) { continue }
         Set-GateVariable -Name $name -Value (Resolve-GateEnvironmentValue -Value $entries[$name] -Vault ([string]$document[$script:environmentVaultKey]) -ReadSecret $ReadSecret -BaseDirectory (Split-Path -Parent $Path))
     }
     Publish-GateLine -Text ($script:machineEnvironmentLine -f $entries.Count, $Repo, $Path)

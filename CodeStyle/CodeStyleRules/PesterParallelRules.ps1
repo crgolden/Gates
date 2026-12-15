@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 $script:pesterParallelRule = 25
 $script:pesterManifestFile = 'gate.steps.psd1'
 $script:pesterStepKey = 'Pester'
@@ -16,6 +17,7 @@ $script:pesterLocationCommands = @('Set-Location', 'Push-Location', 'Pop-Locatio
 $script:pesterItemCommands = @('Remove-Item', 'Set-Item', 'New-Item', 'Clear-Item', 'Rename-Item', 'ri', 'rm', 'del', 'erase', 'si', 'ni', 'cli', 'rni')
 $script:pesterParallelCategory = 'writes-process-state-in-parallel'
 $script:pesterParallelDisposition = 'take-the-state-as-data'
+$script:commandNameElementCount = 1
 
 function Get-PesterParallelStep($Manifest) {
     foreach ($step in @($Manifest.Steps)) {
@@ -70,7 +72,7 @@ function Test-PesterStateCommand($Node) {
     $name = $Node.GetCommandName()
     if ($script:pesterLocationCommands -contains $name) { return $true }
     if ($script:pesterItemCommands -notcontains $name) { return $false }
-    return @($Node.CommandElements | Select-Object -Skip 1 | Where-Object { Test-PesterEnvPath $_ }).Count -gt 0
+    return [bool]@($Node.CommandElements | Select-Object -Skip $script:commandNameElementCount | Where-Object { Test-PesterEnvPath $_ }).Count
 }
 
 function Test-PesterStateWrite($Node) {
@@ -84,7 +86,7 @@ function Get-PesterStateWriteLine([string[]]$Lines) {
     $ast = [Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
     $nodes = @($ast.FindAll({ param($n) Test-PesterStateWrite $n }, $true))
     foreach ($line in @($nodes | ForEach-Object { $_.Extent.StartLineNumber } | Sort-Object -Unique)) {
-        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim() }
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - $script:firstLineNumber].Trim() }
     }
 }
 

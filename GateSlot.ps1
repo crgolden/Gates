@@ -48,6 +48,21 @@ $script:launchingHolderNote = 'gate slot held by the launching process: {0}'
 $script:queueAheadRefusal = 'the slot is free, but {0}'
 $script:slotUnopenable = "could not open this account's gate slot in {0}: {1}"
 $script:noHolderRecord = 'a process that left no holder record'
+$script:slotUnparsedProcessId = 0
+$script:slotKeyUnsafe = '[^a-z0-9]'
+$script:slotKeyFill = '-'
+$script:slotTokenFormat = 'N'
+$script:slotProbeUnsafe = '[^A-Za-z0-9-]'
+$script:slotQueueTarget = 'gate queue'
+$script:slotHandoverTarget = 'gate handover'
+$script:slotSetAction = 'Set'
+$script:slotRemoveAction = 'Remove from gate queue'
+$script:slotCompleteAction = 'Complete'
+$script:slotJsonDepth = 3
+$script:slotNotQueued = 0
+$script:slotFirstIndex = 0
+$script:slotGateFailedVerdict = 'GATE: FAILED'
+$script:slotRefusalFormat = '{0} ({1})'
 
 function Get-GateNamedValue([string]$Variable) {
     $name = Get-GateVariable -Name $Variable
@@ -63,24 +78,24 @@ function Get-GateOwner {
 
 function Get-GateOwnerProcessId {
     $value = Get-GateNamedValue -Variable $script:gateOwnerProcessVariable
-    $parsed = 0
-    if ($null -eq $value -or -not [int]::TryParse($value, [ref]$parsed) -or $parsed -le 0) { return $null }
+    $parsed = $script:slotUnparsedProcessId
+    if ($null -eq $value -or -not [int]::TryParse($value, [ref]$parsed) -or $parsed -le $script:slotUnparsedProcessId) { return $null }
     return $parsed
 }
 
 function Get-GateProcessStart([int]$ProcessId) {
     $process = Get-GateProcess -Id $ProcessId
     if (-not $process -or $null -eq $process.StartTime) { return $null }
-    return $process.StartTime.ToUniversalTime().ToString('o')
+    return $process.StartTime.ToUniversalTime().ToString($script:gateMomentFormat)
 }
 
 function Test-GateProcessLive($ProcessId, [string]$StartedAt) {
-    $parsed = 0
-    if ($null -eq $ProcessId -or -not [int]::TryParse([string]$ProcessId, [ref]$parsed) -or $parsed -le 0) { return $false }
+    $parsed = $script:slotUnparsedProcessId
+    if ($null -eq $ProcessId -or -not [int]::TryParse([string]$ProcessId, [ref]$parsed) -or $parsed -le $script:slotUnparsedProcessId) { return $false }
     $process = Get-GateProcess -Id $parsed
     if (-not $process) { return $false }
     if ($null -eq $process.StartTime) { return $true }
-    return [string]::Equals($process.StartTime.ToUniversalTime().ToString('o'), $StartedAt, [StringComparison]::Ordinal)
+    return [string]::Equals($process.StartTime.ToUniversalTime().ToString($script:gateMomentFormat), $StartedAt, [StringComparison]::Ordinal)
 }
 
 function ConvertTo-GateLongPath([string]$Path) {
@@ -110,7 +125,7 @@ function Get-GateStateRoot {
 
 function Get-GateCheckoutKey([string]$Checkout) {
     $full = (ConvertTo-GateLongPath -Path $Checkout).TrimEnd('\', '/').ToLowerInvariant()
-    return [regex]::Replace($full, '[^a-z0-9]', '-')
+    return [regex]::Replace($full, $script:slotKeyUnsafe, $script:slotKeyFill)
 }
 
 function Get-GateRecordsDirectory([string]$Checkout) {
@@ -177,7 +192,7 @@ function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [s
     }
     $slot = [pscustomobject]@{
         owner            = $Owner
-        token            = [Guid]::NewGuid().ToString('N')
+        token            = [Guid]::NewGuid().ToString($script:slotTokenFormat)
         pid              = $PID
         processStartedAt = (Get-GateProcess -Id $PID).StartTime.ToUniversalTime().ToString($script:gateMomentFormat)
         acquiredAt       = [DateTimeOffset]::UtcNow.ToString($script:gateMomentFormat)
@@ -219,7 +234,7 @@ function Invoke-SlotFreeStep([scriptblock]$Step) {
 
 function Get-SessionProbeLockName([string]$SessionId) {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
-    return $script:probeLockPrefix + ($SessionId -replace '[^A-Za-z0-9-]', '')
+    return $script:probeLockPrefix + ($SessionId -replace $script:slotProbeUnsafe, [string]::Empty)
 }
 
 function Enter-SessionProbeLock([string]$SessionId = (Get-GateOwner)) {
@@ -268,24 +283,24 @@ function Get-GateQueue([scriptblock]$IsLive = { param($entry) Test-GateQueueEntr
 function Set-GateQueue {
     [CmdletBinding(SupportsShouldProcess)]
     param([object[]]$Entries)
-    if ($PSCmdlet.ShouldProcess('gate queue', 'Set')) {
+    if ($PSCmdlet.ShouldProcess($script:slotQueueTarget, $script:slotSetAction)) {
         New-GateDirectory -Path (Get-GateSlotDirectory)
-        Write-GateFileText -Path (Get-GateQueuePath) -Text (ConvertTo-Json -InputObject @($Entries) -Depth 3)
+        Write-GateFileText -Path (Get-GateQueuePath) -Text (ConvertTo-Json -InputObject @($Entries) -Depth $script:slotJsonDepth)
     }
 }
 
 function Join-GateQueue([string]$SessionId, [string]$Repo, $ProcessId,
         [scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry }) {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { throw ($script:queueNoOwner -f $script:gateOwnerVariable) }
-    $parsed = 0
-    $started = if ($null -ne $ProcessId -and [int]::TryParse([string]$ProcessId, [ref]$parsed) -and $parsed -gt 0) { Get-GateProcessStart -ProcessId $parsed } else { $null }
+    $parsed = $script:slotUnparsedProcessId
+    $started = if ($null -ne $ProcessId -and [int]::TryParse([string]$ProcessId, [ref]$parsed) -and $parsed -gt $script:slotUnparsedProcessId) { Get-GateProcessStart -ProcessId $parsed } else { $null }
     if ($null -eq $started) {
         throw ($script:queueNoProcess -f $script:gateOwnerProcessVariable, $ProcessId)
     }
     $queue = [Collections.Generic.List[object]]::new()
     foreach ($entry in (Get-GateQueue -IsLive $IsLive)) { $queue.Add($entry) }
-    $at = 0
-    for ($i = 0; $i -lt $queue.Count; $i++) {
+    $at = $script:slotNotQueued
+    for ($i = $script:slotFirstIndex; $i -lt $queue.Count; $i++) {
         if ([string]::Equals([string]$queue[$i].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { $at = $i + $script:queueFirstPlace }
     }
     if (-not $at) {
@@ -298,9 +313,9 @@ function Join-GateQueue([string]$SessionId, [string]$Repo, $ProcessId,
 
 function Get-GateQueueJoinRefusal($Holder, [object[]]$Queue, [string]$SessionId) {
     if ($Holder) { return $null }
-    $first = @($Queue | Select-Object -First 1)
-    if ($first.Count -and -not [string]::Equals([string]$first[0].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
-    $state = if ($first.Count) { $script:queueOwnerFirst } else { $script:queueNobodyFirst }
+    $first, $null = @($Queue)
+    if ($null -ne $first -and -not [string]::Equals([string]$first.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $state = if ($null -ne $first) { $script:queueOwnerFirst } else { $script:queueNobodyFirst }
     return $script:queueJoinRefusal -f $state
 }
 
@@ -325,13 +340,14 @@ function Resolve-GateQueueHead([object[]]$Queue, [DateTimeOffset]$Now, [TimeSpan
     foreach ($entry in @($Queue)) { $entries.Add((Copy-GateQueueEntry -Entry $entry -HeadSince $entry.headSince)) }
     while ($entries.Count) {
         $since = [DateTimeOffset]::MinValue
-        if ([string]::IsNullOrWhiteSpace([string]$entries[0].headSince) -or
-            -not [DateTimeOffset]::TryParse([string]$entries[0].headSince, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$since)) {
-            $entries[0].headSince = $Now.ToString($script:gateMomentFormat)
+        $head = $entries[$script:slotFirstIndex]
+        if ([string]::IsNullOrWhiteSpace([string]$head.headSince) -or
+            -not [DateTimeOffset]::TryParse([string]$head.headSince, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$since)) {
+            $head.headSince = $Now.ToString($script:gateMomentFormat)
             break
         }
         if (($Now - $since) -le $Expiry) { break }
-        $entries.RemoveAt(0)
+        $entries.RemoveAt($script:slotFirstIndex)
     }
     return $entries.ToArray()
 }
@@ -342,10 +358,12 @@ function Get-GateQueueRefusal([string]$SessionId, [scriptblock]$IsLive = { param
     $queue = @(Get-GateQueue -IsLive $IsLive)
     if (-not $queue.Count) { return $null }
     $resolved = @(Resolve-GateQueueHead -Queue $queue -Now $Now -Expiry $Expiry)
-    if ($resolved.Count -ne $queue.Count -or [string]$resolved[0].headSince -ne [string]$queue[0].headSince) { Set-GateQueue -Entries $resolved }
+    $head, $null = $resolved
+    $queueHead, $null = $queue
+    if ($resolved.Count -ne $queue.Count -or [string]$head.headSince -ne [string]$queueHead.headSince) { Set-GateQueue -Entries $resolved }
     if (-not $resolved.Count) { return $null }
-    if ([string]::Equals([string]$resolved[0].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
-    return $script:queueBehindRefusal -f $resolved[0].sessionId, $resolved[0].joinedAt, $resolved[0].headSince
+    if ([string]::Equals([string]$head.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    return $script:queueBehindRefusal -f $head.sessionId, $head.joinedAt, $head.headSince
 }
 
 function Remove-FromGateQueue {
@@ -354,7 +372,7 @@ function Remove-FromGateQueue {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return }
     $path = Get-GateQueuePath
     if (-not (Test-GateFile -Path $path)) { return }
-    if ($PSCmdlet.ShouldProcess($SessionId, 'Remove from gate queue')) {
+    if ($PSCmdlet.ShouldProcess($SessionId, $script:slotRemoveAction)) {
         Set-GateQueue -Entries @(Get-GateQueue -IsLive $IsLive | Where-Object { -not [string]::Equals([string]$_.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase) })
     }
 }
@@ -366,9 +384,9 @@ function Get-GateHandoverPath {
 function Set-GateHandover {
     [CmdletBinding(SupportsShouldProcess)]
     param([object]$Record)
-    if ($PSCmdlet.ShouldProcess('gate handover', 'Set')) {
+    if ($PSCmdlet.ShouldProcess($script:slotHandoverTarget, $script:slotSetAction)) {
         New-GateDirectory -Path (Get-GateSlotDirectory)
-        Write-GateFileText -Path (Get-GateHandoverPath) -Text (ConvertTo-Json -InputObject $Record -Depth 3)
+        Write-GateFileText -Path (Get-GateHandoverPath) -Text (ConvertTo-Json -InputObject $Record -Depth $script:slotJsonDepth)
     }
 }
 
@@ -376,9 +394,9 @@ function Write-GateQueueNext([scriptblock]$IsLive = { param($entry) Test-GateQue
         [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [string]$From = (Get-GateOwner)) {
     $queue = @(Get-GateQueue -IsLive $IsLive)
     if (-not $queue.Count) { return }
-    $queue[0] = Copy-GateQueueEntry -Entry $queue[0] -HeadSince $Now.ToString($script:gateMomentFormat)
+    $next = Copy-GateQueueEntry -Entry $queue[$script:slotFirstIndex] -HeadSince $Now.ToString($script:gateMomentFormat)
+    $queue[$script:slotFirstIndex] = $next
     Set-GateQueue -Entries $queue
-    $next = $queue[0]
     Set-GateHandover -Record ([ordered]@{ from = $From; to = [string]$next.sessionId; since = $Now.ToString($script:gateMomentFormat); delivered = $false })
     Publish-GateLine -Text ($script:queueNextLine -f $next.sessionId, (Get-GateHandoverPath))
 }
@@ -419,10 +437,10 @@ function Resolve-GateSlotForGate([string]$Repo) {
     return [pscustomobject]@{ Slot = $slot; Note = $null; Refusal = $null }
 }
 
-function Enter-GateSlotForGate([string]$Repo, [string]$Verdict = 'GATE: FAILED') {
+function Enter-GateSlotForGate([string]$Repo, [string]$Verdict = $script:slotGateFailedVerdict) {
     $resolved = Resolve-GateSlotForGate -Repo $Repo
     if ($resolved.Refusal) {
-        Exit-GateFailure -Text "$Verdict ($($resolved.Refusal))"
+        Exit-GateFailure -Text ($script:slotRefusalFormat -f $Verdict, $resolved.Refusal)
     }
     if ($resolved.Note) { Publish-GateLine -Text $resolved.Note }
     Complete-GateHandover -SessionId (Get-GateOwner)
@@ -433,7 +451,7 @@ function Complete-GateHandover {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$SessionId, $Handover = (Get-GateHandover))
     if ([string]::IsNullOrWhiteSpace($SessionId) -or -not (Test-HandoverOwedTo $Handover $SessionId)) { return }
-    if ($PSCmdlet.ShouldProcess('gate handover', 'Complete')) {
+    if ($PSCmdlet.ShouldProcess($script:slotHandoverTarget, $script:slotCompleteAction)) {
         Set-GateHandover -Record ([ordered]@{ from = $Handover.from; to = $Handover.to; since = $Handover.since; delivered = $true })
     }
 }

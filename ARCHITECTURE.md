@@ -184,7 +184,7 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   declares no rule code, so any library change scans it whole.
 - **The code-style catalog keeps each file's rows between runs** (`CodeStyleRules/RowCache.ps1`), keyed on the
   catalog code, the rules, the file's area, path and text, and, for a C# file only, a digest of the repo's C#
-  inputs (`.cs`, `.csproj`, `.editorconfig`), since a C# row reads the repo's string-type facts and no other row
+  inputs, since a C# row reads the repo's string-type facts and no other row
   reads another file.
 - **Both catalogs read only what git lists.** In a checkout, `Get-ScanItem` (`Shared/ScanListing.ps1`) yields the
   files `git ls-files -co --exclude-standard` names, the set the fingerprints cover, so gitignored output is never

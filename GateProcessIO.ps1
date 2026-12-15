@@ -9,6 +9,10 @@ $script:commandSucceeded = 0
 $script:commandFailed = 1
 $script:pythonModuleOption = '-m'
 $script:typeCheckModule = 'mypy'
+$script:processVariableTarget = 'env:{0}'
+$script:processSetAction = 'Set'
+$script:processFolderAction = 'Set-Location'
+$script:commandLookupTarget = 'PostCommandLookupAction'
 
 function Get-GateVariable([string]$Name) {
     [Environment]::GetEnvironmentVariable($Name)
@@ -21,7 +25,7 @@ function Get-GateScopedVariable([string]$Name, [EnvironmentVariableTarget]$Scope
 function Set-GateVariable {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Name, [AllowNull()][object]$Value)
-    if ($PSCmdlet.ShouldProcess("env:$Name", 'Set')) { [Environment]::SetEnvironmentVariable($Name, $(if ($null -eq $Value) { [NullString]::Value } else { [string]$Value })) }
+    if ($PSCmdlet.ShouldProcess(($script:processVariableTarget -f $Name), $script:processSetAction)) { [Environment]::SetEnvironmentVariable($Name, $(if ($null -eq $Value) { [NullString]::Value } else { [string]$Value })) }
 }
 
 function Enter-GateFolder([string]$Path) {
@@ -39,7 +43,7 @@ function Get-GateFolder {
 function Set-GateFolder {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Path)
-    if ($PSCmdlet.ShouldProcess($Path, 'Set-Location')) { Set-Location -LiteralPath $Path }
+    if ($PSCmdlet.ShouldProcess($Path, $script:processFolderAction)) { Set-Location -LiteralPath $Path }
 }
 
 function Get-GateProcess([int]$Id) {
@@ -65,7 +69,7 @@ function Get-GateCommandLookupAction {
 function Set-GateCommandLookupAction {
     [CmdletBinding(SupportsShouldProcess)]
     param([AllowNull()][scriptblock]$Action)
-    if ($PSCmdlet.ShouldProcess('PostCommandLookupAction', 'Set')) { $ExecutionContext.InvokeCommand.PostCommandLookupAction = $Action }
+    if ($PSCmdlet.ShouldProcess($script:commandLookupTarget, $script:processSetAction)) { $ExecutionContext.InvokeCommand.PostCommandLookupAction = $Action }
 }
 
 function Import-GateModule([string]$Name, [string]$RequiredVersion, [switch]$Force) {
@@ -93,7 +97,8 @@ function Invoke-GateNative([string]$Command, [string[]]$Arguments) {
 }
 
 function Find-GateCommandPath([string]$Name) {
-    Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    $found, $null = @(Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
+    if ($found) { $found.Source }
 }
 
 function Invoke-GateCommand([string]$Command, [string[]]$Arguments) {

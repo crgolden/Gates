@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 
 $script:testSkipCategory = 'test-skips'
 $script:testSkipDisposition = 'fix-the-cause'
+$script:lineStartIndent = '^\s*'
 $script:specSkip = '\b(?:it|test|describe)\.(?:skip|todo|fixme)\b|\bx(?:it|describe)\s*\('
 $script:testSkip = @{
     ($script:pythonModuleExtension)     = '\bpytest\.(?:skip|xfail|importorskip)\b|\bmark\.(?:skip|skipif|xfail)\b|\bunittest\.skip|\.skipTest\s*\('
@@ -24,12 +25,12 @@ function Get-TestSkipLine([string]$Extension, [string[]]$Lines) {
     $pattern = $script:testSkip[$Extension]
     if (-not $pattern) { return }
     $mark = if ($script:hashCommentExtensions -contains $Extension) { $script:hashCommentMark } else { $script:slashCommentMark }
-    $comment = '^\s*' + [regex]::Escape($mark)
+    $comment = $script:lineStartIndent + [regex]::Escape($mark)
     foreach ($index in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $line = $Lines[$index]
         if ($line -match $comment) { continue }
         if ((ConvertTo-StringBlankedLine -Line $line) -match $pattern) {
-            [pscustomobject]@{ Line = $index + 1; Raw = $line.Trim(); Category = $script:testSkipCategory; Disposition = $script:testSkipDisposition }
+            [pscustomobject]@{ Line = $index + $script:firstLineNumber; Raw = $line.Trim(); Category = $script:testSkipCategory; Disposition = $script:testSkipDisposition }
         }
     }
 }

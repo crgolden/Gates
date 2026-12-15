@@ -17,11 +17,10 @@ $script:gateLabel = 'GATE'
 $script:probeLabel = 'PROBE'
 $script:gateRowTag = 'GateRow'
 $script:gateLineTag = 'GateLine'
+$script:gateRowFormat = '{0,-60} {1,-8} {2}{3}'
+$script:gateRowTimingFormat = ' ({0}s)'
 
 class GateRow {
-    static [string] $RowFormat = '{0,-60} {1,-8} {2}{3}'
-    static [string] $TimingFormat = ' ({0}s)'
-
     [string]$Name
     [string]$Verdict
     [string]$Detail
@@ -35,8 +34,8 @@ class GateRow {
     }
 
     [string] ToString() {
-        $timing = if ($null -ne $this.Seconds) { [GateRow]::TimingFormat -f $this.Seconds }
-        return ([GateRow]::RowFormat -f $this.Name, $this.Verdict, $this.Detail, $timing)
+        $timing = if ($null -ne $this.Seconds) { $script:gateRowTimingFormat -f $this.Seconds }
+        return ($script:gateRowFormat -f $this.Name, $this.Verdict, $this.Detail, $timing)
     }
 }
 

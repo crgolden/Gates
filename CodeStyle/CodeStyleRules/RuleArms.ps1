@@ -1,88 +1,89 @@
 Set-StrictMode -Version Latest
-$script:everyLanguagePhrase = 'every language'
-$script:testFilesPhrase = 'in test files'
-$script:bindingLanguageWords = [ordered]@{
-    'C#'         = 'CSharp'
-    'TypeScript' = 'TypeScript'
-    'JavaScript' = 'JavaScript'
-    'Astro'      = 'Astro'
-    'Python'     = 'Python'
-    'PowerShell' = 'PowerShell'
-    'Shell'      = 'Shell'
-    'SQL'        = $script:sqlLanguage
-    'YAML'       = 'Yaml'
-    'CSS'        = 'Css'
-}
-$script:bindingLanguageSeparator = ', '
-$script:ruleStartPattern = [regex]'^(?<rule>\d+)\. \*\*'
-$script:ruleSectionMark = '## '
-$script:bindingWordPattern = (@($script:bindingLanguageWords.Keys) | ForEach-Object { [regex]::Escape($_) }) -join '|'
-$script:bindingLead = 'Binds'
-$script:bindingPattern = [regex]::new(
-    '\b' + $script:bindingLead + ' (?<languages>' + [regex]::Escape($script:everyLanguagePhrase) + '|(?:' + $script:bindingWordPattern + ')(?:' +
-    [regex]::Escape($script:bindingLanguageSeparator) + '(?:' + $script:bindingWordPattern + '))*)(?<tests>' +
-    [regex]::Escape($script:bindingLanguageSeparator + $script:testFilesPhrase) + ')?\.')
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+$script:everyBoundLanguage = @(
+    $script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanAstroLanguage,
+    $script:scanPythonLanguage, $script:scanPowerShellLanguage, $script:scanShellLanguage, $script:sqlLanguage,
+    $script:scanYamlLanguage, $script:scanCssLanguage)
+$script:sweptCodeLanguages = @(
+    $script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanAstroLanguage,
+    $script:scanPythonLanguage, $script:scanPowerShellLanguage, $script:scanShellLanguage)
+$script:ruleBindings = @(
+    [pscustomobject]@{ Rule = 1; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 2; Languages = @($script:scanCSharpLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 3; Languages = @($script:scanCSharpLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 4; Languages = @($script:scanCSharpLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 5; Languages = @($script:scanCSharpLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 6; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 7; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 8; Languages = @($script:scanCSharpLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 9; Languages = @($script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanAstroLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 10; Languages = @($script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage); TestsOnly = $true }
+    [pscustomobject]@{ Rule = 11; Languages = @($script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanPythonLanguage, $script:scanPowerShellLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 12; Languages = @($script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanAstroLanguage, $script:scanPythonLanguage); TestsOnly = $true }
+    [pscustomobject]@{ Rule = 13; Languages = $script:sweptCodeLanguages; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 14; Languages = @($script:scanCssLanguage, $script:scanAstroLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 15; Languages = @($script:scanTypeScriptLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 16; Languages = @($script:scanTypeScriptLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 17; Languages = @($script:sweptCodeLanguages + @($script:sqlLanguage, $script:scanYamlLanguage)); TestsOnly = $true }
+    [pscustomobject]@{ Rule = 18; Languages = @($script:scanCSharpLanguage); TestsOnly = $true }
+    [pscustomobject]@{ Rule = 19; Languages = $script:everyBoundLanguage; TestsOnly = $true }
+    [pscustomobject]@{ Rule = 20; Languages = $script:everyBoundLanguage; TestsOnly = $true }
+    [pscustomobject]@{ Rule = 21; Languages = $script:everyBoundLanguage; TestsOnly = $true }
+    [pscustomobject]@{ Rule = 22; Languages = @($script:scanPowerShellLanguage, $script:scanTypeScriptLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 23; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 24; Languages = @($script:scanCSharpLanguage, $script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanAstroLanguage, $script:scanPythonLanguage, $script:scanPowerShellLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 25; Languages = @($script:scanPowerShellLanguage); TestsOnly = $true }
+    [pscustomobject]@{ Rule = 26; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 27; Languages = @($script:scanTypeScriptLanguage, $script:scanJavaScriptLanguage, $script:scanAstroLanguage, $script:scanPythonLanguage, $script:scanPowerShellLanguage, $script:scanShellLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 28; Languages = $script:sweptCodeLanguages; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 29; Languages = $script:everyBoundLanguage; TestsOnly = $false }
+    [pscustomobject]@{ Rule = 30; Languages = @($script:scanPowerShellLanguage); TestsOnly = $false }
+    [pscustomobject]@{ Rule = 31; Languages = $script:sweptCodeLanguages; TestsOnly = $false })
 $script:externalRuleEnforcers = @{ 6 = 'the comment catalog'; 7 = 'review'; 15 = 'the ESLint plugin'; 16 = 'the ESLint plugin' }
 $script:lineScanExtensions = @($script:csharpSourceExtension) + $script:scriptExtensions + @($script:astroExtension)
-$script:codeStyleDocument = 'CODE-STYLE.md'
 $script:armProblemJoin = '; '
-$script:unboundRule ='rule {0} states no binding: its text in CODE-STYLE.md holds no "Binds ..." sentence'
+$script:unboundRule = 'rule {0} has no row in the rule binding table ($script:ruleBindings in RuleArms.ps1)'
 $script:unarmedRule = 'rule {0} binds {1}, and no arm of the rule reads the {2} files the scanned tree holds'
 
-function Get-RuleBinding([string[]]$Lines) {
-    $texts = [Collections.Generic.SortedDictionary[int, Text.StringBuilder]]::new()
-    $current = $null
-    foreach ($line in $Lines) {
-        $start = $script:ruleStartPattern.Match($line)
-        if ($start.Success) {
-            $current = [int]$start.Groups['rule'].Value
-            $texts[$current] = [Text.StringBuilder]::new()
-        }
-        elseif ($line.StartsWith($script:ruleSectionMark, [StringComparison]::Ordinal)) { $current = $null }
-        if ($null -ne $current) { [void]$texts[$current].Append($line).Append(' ') }
-    }
-    foreach ($rule in $texts.Keys) {
-        $found = $script:bindingPattern.Match($texts[$rule].ToString())
-        $named = $found.Groups['languages'].Value
-        $languages = if (-not $found.Success) { @() }
-        elseif ($named -eq $script:everyLanguagePhrase) { @($script:bindingLanguageWords.Values) }
-        else { @($named.Split($script:bindingLanguageSeparator) | ForEach-Object { $script:bindingLanguageWords[$_] }) }
-        [pscustomobject]@{ Rule = $rule; Stated = $found.Success; Languages = $languages; TestsOnly = $found.Groups['tests'].Success }
+function Get-RuleBinding { $script:ruleBindings }
+
+function Get-RuleArmMap {
+    $markup = Get-MarkupScanExtension
+    $csharp = @($script:csharpSourceExtension)
+    @{
+        $script:emptyStringRule        = $script:emptyStringFileExtensions
+        $script:stringTypeRule         = $csharp
+        $script:dateTimeRule           = $csharp
+        $script:nullableCollectionRule = $csharp
+        $script:isNullOrEmptyRule      = $csharp
+        $script:stringComparisonRule   = $csharp
+        $script:nullForgivingRule      = $script:lineScanExtensions
+        $script:selectionRule          = $script:lineScanExtensions
+        $script:testDataRule           = $script:copyScanExtensions + $script:powerShellExtensions
+        $script:testLogicRule          = $script:lineScanExtensions + @($script:pythonModuleExtension)
+        $script:adHocLoggingRule       = $csharp + $script:loggingFileExtensions
+        $script:styleRule              = $markup
+        $script:timeoutRule            = $script:lineScanExtensions + $script:timeoutFileExtensions
+        $script:aaaRule                = $csharp
+        $script:testLanguageRule       = @($script:testLanguageLaunch.Keys)
+        $script:testTierRule           = @($script:processLaunch.Keys)
+        $script:testSkipRule           = @($script:testSkip.Keys)
+        $script:localRunRule           = $script:powerShellExtensions + $script:scriptExtensions
+        $script:onePlaceRule           = $script:onePlaceExtensions
+        $script:unitIsolationRule      = $script:unitIsolationExtensions
+        $script:pesterParallelRule     = $script:powerShellExtensions
+        $script:retiredWordRule        = $script:retiredWordExtensions
+        $script:repoClimbRule          = $script:repoClimbExtensions
+        $script:machineBranchRule      = $script:machineBranchExtensions
+        $script:fleetLiteralRule       = @((Get-ScanExtensionMap).Keys) + $markup
+        $script:hostOutputRule         = $script:powerShellExtensions
+        $script:constantAliasRule      = $script:constantAliasExtensions
     }
 }
 
 function Get-RuleArmExtension([int]$Rule) {
-    $markup = Get-MarkupScanExtension
-    $every = @((Get-ScanExtensionMap).Keys) + $markup
-    switch ($Rule) {
-        1 { return $script:emptyStringFileExtensions }
-        2 { return @($script:csharpSourceExtension) }
-        3 { return @($script:csharpSourceExtension) }
-        4 { return @($script:csharpSourceExtension) }
-        5 { return @($script:csharpSourceExtension) }
-        8 { return @($script:csharpSourceExtension) }
-        9 { return $script:lineScanExtensions }
-        10 { return $script:lineScanExtensions }
-        11 { return $script:copyScanExtensions + $script:powerShellExtensions }
-        12 { return $script:lineScanExtensions + @($script:pythonModuleExtension) }
-        13 { return @($script:csharpSourceExtension) + $script:loggingFileExtensions }
-        14 { return $markup }
-        17 { return $script:lineScanExtensions + $script:timeoutFileExtensions }
-        18 { return @($script:csharpSourceExtension) }
-        19 { return @($script:testLanguageLaunch.Keys) }
-        20 { return @($script:processLaunch.Keys) }
-        21 { return @($script:testSkip.Keys) }
-        22 { return $script:powerShellExtensions + $script:scriptExtensions }
-        23 { return $script:onePlaceExtensions }
-        24 { return $script:unitIsolationExtensions }
-        25 { return $script:powerShellExtensions }
-        26 { return $script:retiredWordExtensions }
-        27 { return $script:repoClimbExtensions }
-        28 { return $script:machineBranchExtensions }
-        29 { return $every }
-        30 { return $script:powerShellExtensions }
-        31 { return $script:constantAliasExtensions }
-    }
+    $arms = Get-RuleArmMap
+    if ($arms.ContainsKey($Rule)) { return $arms[$Rule] }
     return @()
 }
 
@@ -95,9 +96,11 @@ function Get-UnarmedExtensionProblem($Binding, [string[]]$Judged, $LanguageOf) {
 
 function Get-RuleArmProblem([object[]]$Bindings, [string[]]$Present, [string[]]$PresentInTests, [int[]]$Rules) {
     $map = Get-ScanExtensionMap
-    foreach ($binding in @($Bindings | Where-Object { $Rules -contains $_.Rule })) {
-        if (-not $binding.Stated) { $script:unboundRule -f $binding.Rule; continue }
-        if ($script:externalRuleEnforcers.ContainsKey($binding.Rule)) { continue }
+    foreach ($rule in $Rules) {
+        $found = @($Bindings | Where-Object { $_.Rule -eq $rule })
+        if (-not $found.Count) { $script:unboundRule -f $rule; continue }
+        if ($script:externalRuleEnforcers.ContainsKey($rule)) { continue }
+        $binding, $null = $found
         $judged = if ($binding.TestsOnly) { $PresentInTests } else { $Present }
         Get-UnarmedExtensionProblem -Binding $binding -Judged $judged -LanguageOf $map
     }

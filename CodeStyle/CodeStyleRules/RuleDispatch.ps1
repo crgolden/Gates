@@ -4,7 +4,7 @@ function ConvertTo-RuleFindingRow($Entry, [int]$RuleNumber, $Finding) {
 }
 
 function Get-CatalogLineRow([string]$Repo, [string]$Rel, [string]$Area, [string]$Extension, [string[]]$Lines, [int[]]$Rules, $Contexts, $LineFacts) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $raw = $Lines[$i]
         if ([string]::IsNullOrWhiteSpace($raw)) { continue }
         $findings = @()
@@ -17,7 +17,7 @@ function Get-CatalogLineRow([string]$Repo, [string]$Rel, [string]$Area, [string]
         }
         if ($Rules -contains $script:timeoutRule) { $findings += @(Get-TimeoutFinding -Area $Area -Raw $raw -Extension $Extension | ForEach-Object { [pscustomobject]@{ Rule = $script:timeoutRule; Category = $_.Category; Disposition = $_.Disposition } }) }
         foreach ($finding in $findings) {
-            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + 1) -area $Area -ruleNum $finding.Rule -category $finding.Category -disposition $finding.Disposition -snippet $raw
+            ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum ($i + $script:firstLineNumber) -area $Area -ruleNum $finding.Rule -category $finding.Category -disposition $finding.Disposition -snippet $raw
         }
     }
 }
@@ -104,7 +104,7 @@ function Get-RetiredWordRow([object[]]$Entries, [scriptblock]$Exists, [scriptblo
     $cache = @{}
     foreach ($entry in $Entries) {
         if (-not (Test-RetiredWordFile -Path $entry.File.FullName)) { continue }
-        $words = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:retiredWordSettingsFile -Convert { ConvertTo-RetiredWord $args[0] } -Exists $Exists -Read $Read)
+        $words = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:retiredWordSettingsFile -Convert { param($Settings) ConvertTo-RetiredWord $Settings } -Exists $Exists -Read $Read)
         if (-not $words.Count) { continue }
         $lines = @(& $ReadLines $entry)
         foreach ($word in $words) {
@@ -117,7 +117,7 @@ function Get-PesterParallelRow([object[]]$Entries, [scriptblock]$Exists, [script
     $cache = @{}
     foreach ($entry in $Entries) {
         if (-not $entry.File.Name.EndsWith("$script:pesterSuiteMark$script:powerShellScriptExtension", [StringComparison]::OrdinalIgnoreCase)) { continue }
-        $steps = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:pesterManifestFile -Convert { Get-PesterParallelStep $args[0] } -Exists $Exists -Read $Read)
+        $steps = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:pesterManifestFile -Convert { param($Manifest) Get-PesterParallelStep $Manifest } -Exists $Exists -Read $Read)
         if (-not $steps.Count) { continue }
         $suite = [IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.FullName).Replace('\', '/')
         foreach ($finding in @(Get-PesterParallelFinding -Suite $suite -Lines @(& $ReadLines $entry) -Steps $steps)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:pesterParallelRule -Finding $finding }
@@ -164,8 +164,9 @@ function Get-TimeoutFileRow([object[]]$Entries, [scriptblock]$ReadLines) {
 
 function Get-PowerShellTestDataRow([object[]]$Entries, [scriptblock]$ReadLines, [string[]]$Extensions = $script:powerShellExtensions) {
     foreach ($entry in $Entries) {
-        if ($Extensions -notcontains $entry.File.Extension -or -not (Test-TestDataArea -Area $entry.Area)) { continue }
-        foreach ($finding in @(Get-PowerShellTestDataFinding -Lines @(& $ReadLines $entry) -RelPath $entry.Rel)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testDataRule -Finding $finding }
+        if ($Extensions -notcontains $entry.File.Extension) { continue }
+        $production = (Test-ProductionDataArea -Area $entry.Area) -and -not $entry.IsTest
+        foreach ($finding in @(Get-PowerShellTestDataFinding -Lines @(& $ReadLines $entry) -RelPath $entry.Rel -Production:$production)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:testDataRule -Finding $finding }
     }
 }
 
@@ -215,7 +216,7 @@ function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]
     $cache = @{}
     foreach ($entry in $Entries) {
         $path = $entry.File.FullName
-        $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:onePlaceSettingsFile -Convert { ConvertTo-OnePlaceValue $args[0] } -Exists $Exists -Read $Read |
+        $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:onePlaceSettingsFile -Convert { param($Settings) ConvertTo-OnePlaceValue $Settings } -Exists $Exists -Read $Read |
                 Where-Object { Test-OnePlaceFile -Path $path -Value $_ })
         if (-not $values.Count -or -not (Test-RuleJudgesFile -Rule $script:onePlaceRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         $lines = @(& $ReadLines $entry)

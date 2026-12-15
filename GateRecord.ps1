@@ -36,6 +36,27 @@ $script:gateNotRun = '{0}: NOT RUN ({1})'
 $script:probeUnknownStep = 'PROBE: FAILED (the step that runs the probed test is none this gate has: {0}; its steps: {1})'
 $script:probeOneTest = 'PROBE: FAILED (a probe runs exactly one test and holds no gate slot: -Only names one test by the file it lives in, and gate.ps1 passes the one step that runs that file to Initialize-GateState; more than one test is the full gate''s work)'
 $script:probeRunning = "PROBE: running one test, '{0}' of {1}; no gate record or verdict is written"
+$script:recordJsonDepth = 5
+$script:gitArgumentJoin = ' '
+$script:scratchGuidFormat = 'N'
+$script:excludePathspecPrefix = ':(exclude,'
+$script:magicPathspecWidth = 2
+$script:statusCodeWidth = 3
+$script:statusPathQuote = '"'
+$script:mainWorktreeIndex = 0
+$script:parentFolderName = '..'
+$script:parentFolderPrefix = '..\'
+$script:noMachineLine = 'GATE: FAILED ({0} is unset, so no gate record can be named for this machine)'
+$script:noTreeLine = 'GATE: FAILED (the tree id could not be taken: {0})'
+$script:fingerprintLine = 'inputs fingerprint {0}'
+$script:fingerprintShownStart = 0
+$script:fingerprintShownLength = 12
+$script:probeStepSeparator = ','
+$script:soleProbeStep = 1
+$script:stepListItemFormat = "'{0}'"
+$script:stepListJoin = ', '
+$script:previousManifestKey = 'manifest'
+$script:previousToolsKey = 'tools'
 
 function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) {
     $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail; seconds = $seconds })
@@ -72,30 +93,30 @@ function Save-GateRun([string]$verdict) {
         carry       = $script:gateCarryDecisions
         manifest    = $script:gateManifest
     }
-    Write-GateStateFile $script:gateRecordFile ($record | ConvertTo-Json -Depth 5)
+    Write-GateStateFile $script:gateRecordFile ($record | ConvertTo-Json -Depth $script:recordJsonDepth)
 }
 
 function Get-GateTreeId([string]$RepoPath, [Collections.IDictionary]$Settings = (Get-GateSetting)) {
     $specs = @($Settings[$script:settingExcludedPathspecsKey] | Where-Object { $_ })
     if (-not $specs.Count) { throw ($script:gateNoPathspecs -f (Get-GateSettingsPath)) }
     $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitIndexPathArguments
-    $index = $found.Output -join ''
-    if ($found.ExitCode -ne 0 -or -not $index) { throw ($script:gateGitFailed -f ($script:gitIndexPathArguments -join ' '), $RepoPath, $found.ExitCode) }
+    $index = $found.Output -join [string]::Empty
+    if ($found.ExitCode -ne $script:commandSucceeded -or -not $index) { throw ($script:gateGitFailed -f ($script:gitIndexPathArguments -join $script:gitArgumentJoin), $RepoPath, $found.ExitCode) }
     if (-not [IO.Path]::IsPathRooted($index)) { $index = Join-Path $RepoPath $index }
-    $scratch = Get-GateScratchPath -Name ($script:gateTreeScratchPrefix + [guid]::NewGuid().ToString('N'))
+    $scratch = Get-GateScratchPath -Name ($script:gateTreeScratchPrefix + [guid]::NewGuid().ToString($script:scratchGuidFormat))
     New-GateDirectory -Path $scratch
     $copy = Join-Path $scratch $script:gitIndexName
     $copyIndex = @{ ($script:gitIndexVariable) = $copy }
     try {
         if (Test-GateFile -Path $index) { Copy-GateFile -Path $index -Destination $copy }
-        $excluded = @($specs | ForEach-Object { ':(exclude,' + $_.Substring(2) })
+        $excluded = @($specs | ForEach-Object { $script:excludePathspecPrefix + $_.Substring($script:magicPathspecWidth) })
         $added = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitAddAllArguments + $excluded) }
-        if ($added.ExitCode -ne 0) { throw ($script:gateGitFailed -f ($script:gitAddAllArguments -join ' '), $RepoPath, $added.ExitCode) }
+        if ($added.ExitCode -ne $script:commandSucceeded) { throw ($script:gateGitFailed -f ($script:gitAddAllArguments -join $script:gitArgumentJoin), $RepoPath, $added.ExitCode) }
         $removed = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitUncacheArguments + $specs) }
-        if ($removed.ExitCode -ne 0) { throw ($script:gateGitFailed -f ($script:gitUncacheArguments -join ' '), $RepoPath, $removed.ExitCode) }
+        if ($removed.ExitCode -ne $script:commandSucceeded) { throw ($script:gateGitFailed -f ($script:gitUncacheArguments -join $script:gitArgumentJoin), $RepoPath, $removed.ExitCode) }
         $written = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitWriteTreeArguments }
-        $tree = $written.Output -join ''
-        if ($written.ExitCode -ne 0 -or -not $tree) { throw ($script:gateGitFailed -f ($script:gitWriteTreeArguments -join ' '), $RepoPath, $written.ExitCode) }
+        $tree = $written.Output -join [string]::Empty
+        if ($written.ExitCode -ne $script:commandSucceeded -or -not $tree) { throw ($script:gateGitFailed -f ($script:gitWriteTreeArguments -join $script:gitArgumentJoin), $RepoPath, $written.ExitCode) }
         return $tree
     } finally {
         $null = Remove-GateTree -Path $scratch
@@ -106,35 +127,35 @@ $script:gateWorktreeLine = 'worktree '
 
 function Get-GateWorktreeList([string]$RepoPath) {
     $listing = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitWorktreeListArguments
-    if ($listing.ExitCode -ne 0) { return @() }
+    if ($listing.ExitCode -ne $script:commandSucceeded) { return @() }
     @($listing.Output | Where-Object { "$_".StartsWith($script:gateWorktreeLine, [StringComparison]::Ordinal) } | ForEach-Object { "$_".Substring($script:gateWorktreeLine.Length) })
 }
 
 function Get-GateUncommittedList([string]$RepoPath) {
     $status = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitStatusArguments
-    if ($status.ExitCode -ne 0) { return $null }
-    , @($status.Output | Where-Object { $_ } | ForEach-Object { $_.Substring(3).Trim('"') } | Where-Object { $_ -notmatch $script:gateLeftoverPattern })
+    if ($status.ExitCode -ne $script:commandSucceeded) { return $null }
+    , @($status.Output | Where-Object { $_ } | ForEach-Object { $_.Substring($script:statusCodeWidth).Trim($script:statusPathQuote) } | Where-Object { $_ -notmatch $script:gateLeftoverPattern })
 }
 
 function Get-GateGitValue([string]$RepoPath, [string[]]$Arguments) {
     $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $Arguments
-    if ($found.ExitCode -ne 0) { return $null }
-    $value = ($found.Output -join '').Trim()
+    if ($found.ExitCode -ne $script:commandSucceeded) { return $null }
+    $value = ($found.Output -join [string]::Empty).Trim()
     if ($value) { return $value }
     return $null
 }
 
 function Get-MainWorktreeStatePath([string]$repoPath, [string]$directory, [string]$leaf) {
     $listing = @(Get-GateWorktreeList -RepoPath $repoPath)
-    if ($listing.Count -eq 0) { return $null }
-    $main = [IO.Path]::GetFullPath($listing[0]).TrimEnd('\')
+    if (-not $listing.Count) { return $null }
+    $main = [IO.Path]::GetFullPath($listing[$script:mainWorktreeIndex]).TrimEnd('\')
     $here = [IO.Path]::GetFullPath($repoPath).TrimEnd('\')
     if ($main -eq $here) { return [IO.Path]::Combine($directory, $leaf) }
     if ([string]::Equals([IO.Path]::GetFullPath($directory).TrimEnd('\'), (Get-GateRecordsDirectory $here).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
         return [IO.Path]::Combine((Get-GateRecordsDirectory $main), $leaf)
     }
     $relative = [IO.Path]::GetRelativePath((Split-Path -Parent $here), [IO.Path]::GetFullPath($directory))
-    if ([IO.Path]::IsPathRooted($relative) -or $relative -eq '..' -or $relative.StartsWith('..\', [StringComparison]::Ordinal)) { return $null }
+    if ([IO.Path]::IsPathRooted($relative) -or $relative -eq $script:parentFolderName -or $relative.StartsWith($script:parentFolderPrefix, [StringComparison]::Ordinal)) { return $null }
     [IO.Path]::Combine((Split-Path -Parent $main), $relative, $leaf)
 }
 
@@ -169,9 +190,9 @@ function Write-GateStateFile([string]$path, [string]$json) {
 function Get-CleanRepoRefusal([string]$repoPath) {
     $pending = Get-GateUncommittedList -RepoPath $repoPath
     if ($null -eq $pending) { return $script:gateStatusFailed -f $repoPath }
-    if (@($pending).Count -gt 0) { return $null }
-    $head = (Invoke-GateGit -RepoPath $repoPath -Arguments $script:gitHeadArguments).Output -join ''
-    $originHead = (Invoke-GateGit -RepoPath $repoPath -Arguments $script:gitOriginHeadArguments).Output -join ''
+    if (@($pending).Count) { return $null }
+    $head = (Invoke-GateGit -RepoPath $repoPath -Arguments $script:gitHeadArguments).Output -join [string]::Empty
+    $originHead = (Invoke-GateGit -RepoPath $repoPath -Arguments $script:gitOriginHeadArguments).Output -join [string]::Empty
     if ($head -and [string]::Equals($head, $originHead, [StringComparison]::Ordinal)) { return $null }
     $script:gateCleanRefusal -f $repoPath
 }
@@ -194,7 +215,7 @@ function Initialize-GateState([string]$repo, [string]$repoPath, [string]$directo
     New-GateDirectory -Path $directory
     $machine = Get-GateVariable -Name $script:machineNameVariable
     if ([string]::IsNullOrWhiteSpace($machine)) {
-        Exit-GateFailure -Text "GATE: FAILED ($($script:machineNameVariable) is unset, so no gate record can be named for this machine)"
+        Exit-GateFailure -Text ($script:noMachineLine -f $script:machineNameVariable)
     }
     $recordLeaf = $script:gateRecordLeaf -f $repo, $machine
     $script:gateVerdictsFile = Join-Path $directory ($script:gateVerdictsLeaf -f $repo, $machine)
@@ -207,13 +228,13 @@ function Initialize-GateState([string]$repo, [string]$repoPath, [string]$directo
     $script:gateLandingFile = Get-GateLandingFile -repoPath $repoPath -directory $directory -leaf $recordLeaf
     Read-PreviousGateRun
     Invoke-OriginFastForward $repoPath
-    try { $script:gateTree = Get-GateTreeId -RepoPath $repoPath } catch { Exit-GateFailure -Text "GATE: FAILED (the tree id could not be taken: $($_.Exception.Message))" }
+    try { $script:gateTree = Get-GateTreeId -RepoPath $repoPath } catch { Exit-GateFailure -Text ($script:noTreeLine -f $_.Exception.Message) }
     $script:gateManifest = Get-GateManifest $repoPath
     $script:gateToolHashes = Get-GateToolManifest
     $script:gateFingerprint = Get-GateFingerprint -repoPath $repoPath -manifest $script:gateManifest -tools $script:gateToolHashes
     Import-GateVerdictState -repo $repo -repoPath $repoPath -directory $directory
     Save-GateRun $script:gateRunningVerdict
-    Publish-GateLine -Text ("inputs fingerprint {0}" -f $script:gateFingerprint.Substring(0, 12))
+    Publish-GateLine -Text ($script:fingerprintLine -f $script:gateFingerprint.Substring($script:fingerprintShownStart, $script:fingerprintShownLength))
     Assert-StepInputsDeclared
 }
 
@@ -223,20 +244,20 @@ function Get-GateLandingFile([string]$repoPath, [string]$directory, [string]$lea
 }
 
 function Get-ValidProbeStepList([string]$ProbeStep, [string]$Only) {
-    $requested = @($ProbeStep -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $requested = @($ProbeStep -split $script:probeStepSeparator | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $known = @($script:gateDeclaredSteps)
     $unknown = @($requested | Where-Object { $_ -cnotin $known })
     if (-not $requested.Count -or $unknown.Count) {
         Exit-GateFailure -Text ($script:probeUnknownStep -f (Format-GateStepList $unknown), (Format-GateStepList $known))
     }
-    if ($requested.Count -ne 1 -or [string]::IsNullOrWhiteSpace($Only)) {
+    if ($requested.Count -ne $script:soleProbeStep -or [string]::IsNullOrWhiteSpace($Only)) {
         Exit-GateFailure -Text $script:probeOneTest
     }
     return , $requested
 }
 
 function Format-GateStepList([string[]]$Steps) {
-    ($Steps | ForEach-Object { "'$_'" }) -join ', '
+    ($Steps | ForEach-Object { $script:stepListItemFormat -f $_ }) -join $script:stepListJoin
 }
 
 function Assert-GateCanStart([string]$label, [string]$repoPath, [string]$directory) {
@@ -258,15 +279,16 @@ function Initialize-ProbeState([string]$repo, [string]$repoPath, [string]$direct
     $script:gateManifest = Get-GateManifest $repoPath
     $script:gateToolHashes = Get-GateToolManifest
     New-GateDirectory -Path $directory
-    Publish-GateLine -Text ($script:probeRunning -f $Only.Trim(), $script:gateProbeSteps[0])
+    $probeStep, $null = $script:gateProbeSteps
+    Publish-GateLine -Text ($script:probeRunning -f $Only.Trim(), $probeStep)
 }
 
 function Read-PreviousGateRun {
     if (-not (Test-GateFile -Path $script:gateRecordFile)) { return }
     try {
         $previous = Read-GateSharedText -Path $script:gateRecordFile | ConvertFrom-Json -AsHashtable
-        $script:gatePreviousManifest = $previous['manifest']
-        $script:gatePreviousToolHashes = $previous['tools']
+        $script:gatePreviousManifest = $previous[$script:previousManifestKey]
+        $script:gatePreviousToolHashes = $previous[$script:previousToolsKey]
     } catch { $script:gatePreviousManifest = $null; $script:gatePreviousToolHashes = $null }
 }
 

@@ -30,6 +30,65 @@ $script:removeEmptyArrangeDisposition = 'remove-empty-arrange'
 $script:removeDuplicateMarkerDisposition = 'remove-duplicate-marker'
 $script:reorderAaaMarkersDisposition = 'reorder-aaa-markers'
 $script:pythonTestDefinitionPattern = '^(\s*)(?:async\s+)?def\s+(' + [regex]::Escape($script:pythonTestPrefix) + '\w*)\s*\('
+$script:bodyRoleBody = 'body'
+$script:bodyRoleExpression = 'expression-test'
+$script:bodyRoleStart = 'start'
+$script:bodyRoleEnd = 'end'
+$script:bodyRoleScope = 'scope'
+$script:bodyWalkedRoles = @($script:bodyRoleBody, $script:bodyRoleExpression)
+$script:bodyNoLine = 0
+$script:bodyAdjacentOffset = 1
+$script:bodyNotFound = -1
+$script:bodyEmptyCount = 0
+$script:bodyFirstGroup = 1
+$script:bodySecondGroup = 2
+$script:bodyTestAttribute = '^\s*\[\s*(Fact|Theory)\b'
+$script:bodyBlockOpenPattern = '\{'
+$script:bodyBlockClosePattern = '\}'
+$script:bodyCommentLine = '^\s*//'
+$script:bodyAttributeLine = '^\s*\['
+$script:bodySignatureJoin = ' '
+$script:bodySignatureOpenPattern = '\('
+$script:bodySignatureClosePattern = '\)'
+$script:bodyMethodName = '\b(\w+)\s*\('
+$script:bodyArrow = '=>'
+$script:bodyStatementEnd = ';'
+$script:bodyGeneratorPattern = 'Generated\.\w+\s*\(|Guid\.NewGuid\s*\(|Random\.Shared\.|RandomNumberGenerator\.'
+$script:bodyMemberDataPattern = '\[\s*MemberData\s*\(\s*nameof\s*\(\s*(\w+)\s*\)'
+$script:bodyDeclarationStart = '^\s*(public|internal|private|protected)[^=;(]*\bstatic\b[^=;(]*\b'
+$script:bodyDeclarationEnd = '\b\s*(\(\s*\))?\s*(=>|\{|$)'
+$script:bodyWordBoundary = '\b'
+$script:bodyStaticField = '\bstatic\s+readonly\s+[^=;]*?\b(\w+)\s*=\s*(.+)$'
+$script:bodyCombinedMarker = '^\s*//\s*Act\s*(&|and)\s*Assert\s*$'
+$script:bodyMarkerPattern = '^\s*//\s*(?<marker>Arrange|Act|Assert)\s*$'
+$script:bodyMarkerGroup = 'marker'
+$script:bodyArrangeMarker = 'Arrange'
+$script:bodyActMarker = 'Act'
+$script:bodyMarkerRank = @{ 'Arrange' = 1; 'Act' = 2; 'Assert' = 3 }
+$script:bodySingleMarker = 1
+$script:bodyCombinedFormat = 'aaa-combined-in-{0}'
+$script:bodyEmptyArrangeFormat = 'aaa-empty-arrange-in-{0}'
+$script:bodyDuplicateFormat = 'aaa-duplicate-in-{0}'
+$script:bodyOutOfOrderFormat = 'aaa-out-of-order-in-{0}'
+$script:bodyTsFunctionBody = '=>|\bfunction\b'
+$script:bodyTsCallEnd = '\)\s*;?\s*$'
+$script:bodyPySingleQuoted = "[rbfuRBFU]{0,2}'(?:\\.|[^'\\])*'"
+$script:bodyPySingleBlank = "''"
+$script:bodyPyDoubleQuoted = '[rbfuRBFU]{0,2}"(?:\\.|[^"\\])*"'
+$script:bodyPyDoubleBlank = '""'
+$script:bodyPyComment = '#.*$'
+$script:bodyPyOpeners = '[\[\(\{]'
+$script:bodyPyClosers = '[\]\)\}]'
+$script:bodyPyDocstringQuotes = '"""|'''''''
+$script:bodyQuotePairing = 2
+$script:bodyUnpairedQuote = 1
+$script:bodyPyCommentMark = '#'
+$script:bodyPyIf = '^\s*(if|elif)\b'
+$script:bodyPyElse = '^\s*else\s*:'
+$script:bodyPyMatch = '^\s*match\s+.+:\s*$'
+$script:bodyPyLoop = '^\s*(?:async\s+)?(for|while)\b'
+$script:bodyPyTry = '^\s*(try|except|finally)\b[^:]*:'
+$script:bodyPyTernary = '\S\s+if\s+\S.*\s+else\s+\S'
 
 function ConvertTo-RuleFinding([int]$Line, [string]$Area, [int]$Rule, [string]$Category, [string]$Disposition, [string]$Raw) {
     [pscustomobject]@{ Line = $Line; Area = $Area; Rule = $Rule; Category = $Category; Disposition = $Disposition; Raw = $Raw }
@@ -39,45 +98,46 @@ function Get-TestBodyFinding([int[]]$Rules, [string]$Area, [string]$Extension, [
     if ($Area -ne $script:scanUnitArea) { return }
     $language = (Get-ScanExtensionMap)[$Extension]
     if ($Rules -contains $script:testLogicRule) {
-        switch ($language) {
-            'CSharp' { Search-TestLogic -area $Area -lines $Lines; Search-GeneratedTheoryData -area $Area -lines $Lines }
-            'TypeScript' { Search-TsTestLogic -area $Area -lines $Lines }
-            'JavaScript' { Search-TsTestLogic -area $Area -lines $Lines }
-            'Python' { Search-PyTestLogic -lines $Lines }
-        }
+        if ($language -eq $script:scanCSharpLanguage) { Search-TestLogic -area $Area -lines $Lines; Search-GeneratedTheoryData -area $Area -lines $Lines }
+        elseif ($language -eq $script:scanTypeScriptLanguage -or $language -eq $script:scanJavaScriptLanguage) { Search-TsTestLogic -area $Area -lines $Lines }
+        elseif ($language -eq $script:scanPythonLanguage) { Search-PyTestLogic -lines $Lines }
     }
-    if ($Rules -contains $script:aaaRule -and $language -eq 'CSharp') { Search-TestAaa -area $Area -lines $Lines }
+    if ($Rules -contains $script:aaaRule -and $language -eq $script:scanCSharpLanguage) { Search-TestAaa -area $Area -lines $Lines }
 }
 
 function Search-TestLogic($area, $lines) {
-    foreach ($walked in @(Read-CSharpTestLine -lines $lines | Where-Object { $_.Role -in 'body', 'expression-test' })) {
-        Test-LogicLine -lineNum ($walked.Index + 1) -area $area -methodName $walked.MethodName -code $walked.Code -Raw $walked.Raw
+    foreach ($walked in @(Read-CSharpTestLine -lines $lines | Where-Object { $_.Role -in $script:bodyWalkedRoles })) {
+        Test-LogicLine -lineNum ($walked.Index + $script:firstLineNumber) -area $area -methodName $walked.MethodName -code $walked.Code -Raw $walked.Raw
     }
 }
 
+function Get-BraceBalance([string]$Code) {
+    ([regex]::Matches($Code, $script:bodyBlockOpenPattern)).Count - ([regex]::Matches($Code, $script:bodyBlockClosePattern)).Count
+}
+
 function Read-CSharpTestLine($lines, [switch]$KeepCommentLines) {
-    $state = @{ Pending = $false; InTest = $false; BodyEntered = $false; EntryDepth = 0; Depth = 0; MethodName = $null; MethodLine = 0; MethodRaw = $null; Signature = $null }
-    for ($i = 0; $i -lt $lines.Count; $i++) {
+    $state = @{ Pending = $false; InTest = $false; BodyEntered = $false; EntryDepth = $script:balancedDepth; Depth = $script:balancedDepth; MethodName = $null; MethodLine = $script:bodyNoLine; MethodRaw = $null; Signature = $null }
+    for ($i = $script:firstLineIndex; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
         $code = ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $raw)
         if (Test-SkippedTestLine -Raw $raw -code $code -keepCommentLines $KeepCommentLines) { continue }
-        if ($code -match '^\s*\[\s*(Fact|Theory)\b') { $state.Pending = $true }
-        $net = ([regex]::Matches($code, '\{')).Count - ([regex]::Matches($code, '\}')).Count
+        if ($code -match $script:bodyTestAttribute) { $state.Pending = $true }
+        $net = Get-BraceBalance -Code $code
         if ($state.Pending) {
             $step = Step-TestSignature -state $state -i $i -Raw $raw -code $code
             if ($null -eq $step) { $state.Depth += $net; continue }
             $step
-            if ($step.Role -ne 'start') { $state.Depth += $net; continue }
+            if ($step.Role -ne $script:bodyRoleStart) { $state.Depth += $net; continue }
         }
-        elseif ($state.InTest -and $state.BodyEntered) { ConvertTo-TestLineEvent -Role 'body' -state $state -Index $i -Raw $raw -Code $code }
+        elseif ($state.InTest -and $state.BodyEntered) { ConvertTo-TestLineEvent -Role $script:bodyRoleBody -state $state -Index $i -Raw $raw -Code $code }
         $state.Depth += $net
         Step-TestBodyDepth -state $state -i $i -Raw $raw -code $code
     }
 }
 
 function Test-SkippedTestLine([string]$raw, [string]$code, [bool]$keepCommentLines) {
-    if ($code.Trim() -ne '') { return $false }
-    return -not ($keepCommentLines -and $raw -match '^\s*//')
+    if (-not [string]::IsNullOrWhiteSpace($code)) { return $false }
+    return -not ($keepCommentLines -and $raw -match $script:bodyCommentLine)
 }
 
 function ConvertTo-TestLineEvent([string]$Role, $state, [int]$Index, [string]$Raw, [string]$Code) {
@@ -86,23 +146,24 @@ function ConvertTo-TestLineEvent([string]$Role, $state, [int]$Index, [string]$Ra
 }
 
 function Step-TestSignature($state, [int]$i, [string]$raw, [string]$code) {
-    if ($code -match '^\s*\[') { return }
+    if ($code -match $script:bodyAttributeLine) { return }
     if ($null -eq $state.Signature) {
-        $state.MethodLine = $i + 1
+        $state.MethodLine = $i + $script:firstLineNumber
         $state.MethodRaw = $raw
     }
-    $state.Signature = ($state.Signature, $code) -join ' '
-    $opens = ([regex]::Matches($state.Signature, '\(')).Count
-    if ($opens -eq 0 -or $opens -ne ([regex]::Matches($state.Signature, '\)')).Count) { return }
-    if ($state.Signature -match '\b(\w+)\s*\(') { $state.MethodName = $Matches[1] }
-    $expressionBodied = $state.Signature -match '=>' -and $code.TrimEnd().EndsWith(';')
+    $state.Signature = ($state.Signature, $code) -join $script:bodySignatureJoin
+    $opens = ([regex]::Matches($state.Signature, $script:bodySignatureOpenPattern)).Count
+    if ($opens -eq $script:bodyEmptyCount -or $opens -ne ([regex]::Matches($state.Signature, $script:bodySignatureClosePattern)).Count) { return }
+    $method = [regex]::Match($state.Signature, $script:bodyMethodName, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($method.Success) { $state.MethodName = $method.Groups[$script:bodyFirstGroup].Value }
+    $expressionBodied = $state.Signature -match $script:bodyArrow -and $code.TrimEnd().EndsWith($script:bodyStatementEnd)
     $state.Pending = $false
     $state.Signature = $null
-    if ($expressionBodied) { return ConvertTo-TestLineEvent -Role 'expression-test' -state $state -Index $i -Raw $raw -Code $code }
+    if ($expressionBodied) { return ConvertTo-TestLineEvent -Role $script:bodyRoleExpression -state $state -Index $i -Raw $raw -Code $code }
     $state.InTest = $true
     $state.BodyEntered = $false
     $state.EntryDepth = $state.Depth
-    ConvertTo-TestLineEvent -Role 'start' -state $state -Index $i -Raw $raw -Code $code
+    ConvertTo-TestLineEvent -Role $script:bodyRoleStart -state $state -Index $i -Raw $raw -Code $code
 }
 
 function Step-TestBodyDepth($state, [int]$i, [string]$raw, [string]$code) {
@@ -113,51 +174,57 @@ function Step-TestBodyDepth($state, [int]$i, [string]$raw, [string]$code) {
     }
     if ($state.Depth -le $state.EntryDepth) {
         $state.InTest = $false
-        return ConvertTo-TestLineEvent -Role 'end' -state $state -Index $i -Raw $raw -Code $code
+        return ConvertTo-TestLineEvent -Role $script:bodyRoleEnd -state $state -Index $i -Raw $raw -Code $code
     }
-    ConvertTo-TestLineEvent -Role 'scope' -state $state -Index $i -Raw $raw -Code $code
+    ConvertTo-TestLineEvent -Role $script:bodyRoleScope -state $state -Index $i -Raw $raw -Code $code
+}
+
+function Get-DeclarationLineIndex($lines, [string]$Pattern) {
+    for ($j = $script:firstLineIndex; $j -lt $lines.Count; $j++) {
+        if ((ConvertTo-CommentStrippedLine -line $lines[$j]) -match $Pattern) { return $j }
+    }
+    $script:bodyNotFound
 }
 
 function Search-GeneratedTheoryData($area, $lines) {
-    $generatorPattern = 'Generated\.\w+\s*\(|Guid\.NewGuid\s*\(|Random\.Shared\.|RandomNumberGenerator\.'
-    $generatedFields = @(Get-GeneratedFieldName -lines $lines -generatorPattern $generatorPattern)
+    $generatedFields = @(Get-GeneratedFieldName -lines $lines -generatorPattern $script:bodyGeneratorPattern)
     $sourceNames = [Collections.Generic.HashSet[string]]::new()
-    foreach ($m in @($lines | ForEach-Object { [regex]::Matches($_, '\[\s*MemberData\s*\(\s*nameof\s*\(\s*(\w+)\s*\)') })) {
-        [void]$sourceNames.Add($m.Groups[1].Value)
+    foreach ($m in @($lines | ForEach-Object { [regex]::Matches($_, $script:bodyMemberDataPattern) })) {
+        [void]$sourceNames.Add($m.Groups[$script:bodyFirstGroup].Value)
     }
 
     foreach ($name in $sourceNames) {
-        $declPattern = '^\s*(public|internal|private|protected)[^=;(]*\bstatic\b[^=;(]*\b' + [regex]::Escape($name) + '\b\s*(\(\s*\))?\s*(=>|\{|$)'
-        $i = @(0..($lines.Count - 1) | Where-Object { (ConvertTo-CommentStrippedLine -line $lines[$_]) -match $declPattern } | Select-Object -First 1)
-        if (-not $i.Count -or $lines.Count -eq 0) { continue }
-        $bodyText = Get-MemberBodyText -lines $lines -i $i[0]
-        $readsGeneratedField = @($generatedFields | Where-Object { $bodyText -match ('\b' + [regex]::Escape($_) + '\b') }).Count -gt 0
-        if ($bodyText -match $generatorPattern -or $readsGeneratedField) {
-            ConvertTo-RuleFinding -Line ($i[0] + 1) -Area $area -Rule $script:testLogicRule -Category ($script:generatedTheoryDataFormat -f $name) -Disposition $script:splitIntoFactsDisposition -Raw $lines[$i[0]]
+        $declPattern = $script:bodyDeclarationStart + [regex]::Escape($name) + $script:bodyDeclarationEnd
+        $i = Get-DeclarationLineIndex -lines $lines -Pattern $declPattern
+        if ($i -eq $script:bodyNotFound) { continue }
+        $bodyText = Get-MemberBodyText -lines $lines -i $i
+        $readsGeneratedField = [bool]@($generatedFields | Where-Object { $bodyText -match ($script:bodyWordBoundary + [regex]::Escape($_) + $script:bodyWordBoundary) }).Count
+        if ($bodyText -match $script:bodyGeneratorPattern -or $readsGeneratedField) {
+            ConvertTo-RuleFinding -Line ($i + $script:firstLineNumber) -Area $area -Rule $script:testLogicRule -Category ($script:generatedTheoryDataFormat -f $name) -Disposition $script:splitIntoFactsDisposition -Raw $lines[$i]
         }
     }
 }
 
 function Get-GeneratedFieldName($lines, [string]$generatorPattern) {
     foreach ($line in $lines) {
-        $field = [regex]::Match((ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $line)), '\bstatic\s+readonly\s+[^=;]*?\b(\w+)\s*=\s*(.+)$')
-        if ($field.Success -and $field.Groups[2].Value -match $generatorPattern) { $field.Groups[1].Value }
+        $field = [regex]::Match((ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $line)), $script:bodyStaticField)
+        if ($field.Success -and $field.Groups[$script:bodySecondGroup].Value -match $generatorPattern) { $field.Groups[$script:bodyFirstGroup].Value }
     }
 }
 
 function Get-MemberBodyText($lines, [int]$i) {
-    $expressionBodied = (ConvertTo-CommentStrippedLine -line $lines[$i]) -match '=>'
-    $depth = 0
+    $expressionBodied = (ConvertTo-CommentStrippedLine -line $lines[$i]) -match $script:bodyArrow
+    $depth = $script:balancedDepth
     $sawOpen = $false
     $body = [Text.StringBuilder]::new()
     for ($j = $i; $j -lt $lines.Count; $j++) {
         $code = ConvertTo-LiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $lines[$j])
         [void]$body.AppendLine($code)
-        $opens = ([regex]::Matches($code, '\{')).Count
-        $depth += $opens - ([regex]::Matches($code, '\}')).Count
-        $sawOpen = $sawOpen -or $opens -gt 0
-        $ended = if ($expressionBodied) { $code.TrimEnd().EndsWith(';') } else { $sawOpen }
-        if ($depth -le 0 -and $ended) { break }
+        $opens = ([regex]::Matches($code, $script:bodyBlockOpenPattern)).Count
+        $depth += $opens - ([regex]::Matches($code, $script:bodyBlockClosePattern)).Count
+        $sawOpen = $sawOpen -or [bool]$opens
+        $ended = if ($expressionBodied) { $code.TrimEnd().EndsWith($script:bodyStatementEnd) } else { $sawOpen }
+        if ($depth -le $script:balancedDepth -and $ended) { break }
     }
     return $body.ToString()
 }
@@ -165,17 +232,16 @@ function Get-MemberBodyText($lines, [int]$i) {
 function Search-TestAaa($area, $lines) {
     $markers = Get-EmptyAaaMarkerState
     foreach ($walked in @(Read-CSharpTestLine -lines $lines -KeepCommentLines)) {
-        switch ($walked.Role) {
-            'expression-test' { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
-            'start' { $markers = Get-EmptyAaaMarkerState }
-            'body' { Step-AaaMarker -markers $markers -walked $walked -area $area }
-            'end' {
-                if ($markers.SawCombined) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category "aaa-combined-in-$($walked.MethodName)" -Disposition $script:splitActFromAssertDisposition -Raw $walked.MethodRaw }
-                elseif (-not $markers.SawAct) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
-                Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.EntryDepth
-            }
-            'scope' { Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.Depth }
+        $role = $walked.Role
+        if ($role -eq $script:bodyRoleExpression) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
+        elseif ($role -eq $script:bodyRoleStart) { $markers = Get-EmptyAaaMarkerState }
+        elseif ($role -eq $script:bodyRoleBody) { Step-AaaMarker -markers $markers -walked $walked -area $area }
+        elseif ($role -eq $script:bodyRoleEnd) {
+            if ($markers.SawCombined) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:bodyCombinedFormat -f $walked.MethodName) -Disposition $script:splitActFromAssertDisposition -Raw $walked.MethodRaw }
+            elseif (-not $markers.SawAct) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:aaaMissingFormat -f $walked.MethodName) -Disposition $script:addAaaMarkersDisposition -Raw $walked.MethodRaw }
+            Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.EntryDepth
         }
+        elseif ($role -eq $script:bodyRoleScope) { Resolve-ScopeMarker -area $area -methodName $walked.MethodName -methodLine $walked.MethodLine -methodRaw $walked.MethodRaw -scopes $markers.Scopes -keepDepth $walked.Depth }
     }
 }
 
@@ -184,39 +250,42 @@ function Get-EmptyAaaMarkerState {
 }
 
 function Step-AaaMarker($markers, $walked, $area) {
-    if ($walked.Raw -match '^\s*//\s*Act\s*(&|and)\s*Assert\s*$') {
+    if ($walked.Raw -match $script:bodyCombinedMarker) {
         $markers.SawCombined = $true
         $markers.PendingArrange = $false
         return
     }
-    if ($walked.Raw -notmatch '^\s*//\s*(?<marker>Arrange|Act|Assert)\s*$') {
+    $found = [regex]::Match($walked.Raw, $script:bodyMarkerPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $found.Success) {
         $markers.PendingArrange = $false
         return
     }
-    $marker = $Matches['marker']
+    $marker = $found.Groups[$script:bodyMarkerGroup].Value
     if (-not $markers.Scopes.ContainsKey($walked.Depth)) { $markers.Scopes[$walked.Depth] = [Collections.Generic.List[string]]::new() }
     [void]$markers.Scopes[$walked.Depth].Add($marker)
-    if ($marker -eq 'Act') {
+    if ($marker -eq $script:bodyActMarker) {
         $markers.SawAct = $true
-        if ($markers.PendingArrange) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category "aaa-empty-arrange-in-$($walked.MethodName)" -Disposition $script:removeEmptyArrangeDisposition -Raw $walked.MethodRaw }
+        if ($markers.PendingArrange) { ConvertTo-RuleFinding -Line $walked.MethodLine -Area $area -Rule $script:aaaRule -Category ($script:bodyEmptyArrangeFormat -f $walked.MethodName) -Disposition $script:removeEmptyArrangeDisposition -Raw $walked.MethodRaw }
     }
-    $markers.PendingArrange = $marker -eq 'Arrange'
+    $markers.PendingArrange = $marker -eq $script:bodyArrangeMarker
+}
+
+function Test-RankOutOfOrder([object[]]$Ranks) {
+    for ($k = $script:bodyAdjacentOffset; $k -lt $Ranks.Count; $k++) {
+        if ($Ranks[$k] -lt $Ranks[$k - $script:bodyAdjacentOffset]) { return $true }
+    }
+    $false
 }
 
 function Resolve-ScopeMarker($area, $methodName, $methodLine, $methodRaw, $scopes, [int]$keepDepth) {
-    $markerRank = @{ 'Arrange' = 1; 'Act' = 2; 'Assert' = 3 }
     foreach ($scopeDepth in @($scopes.Keys | Where-Object { $_ -gt $keepDepth })) {
         $order = $scopes[$scopeDepth]
-        if (@($order | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
-            ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category "aaa-duplicate-in-$methodName" -Disposition $script:removeDuplicateMarkerDisposition -Raw $methodRaw
+        if ([bool]@($order | Group-Object | Where-Object { $_.Count -gt $script:bodySingleMarker }).Count) {
+            ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category ($script:bodyDuplicateFormat -f $methodName) -Disposition $script:removeDuplicateMarkerDisposition -Raw $methodRaw
         }
 
-        $ranks = @($order | ForEach-Object { $markerRank[$_] })
-        for ($k = 1; $k -lt $ranks.Count; $k++) {
-            if ($ranks[$k] -lt $ranks[$k - 1]) {
-                ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category "aaa-out-of-order-in-$methodName" -Disposition $script:reorderAaaMarkersDisposition -Raw $methodRaw
-                break
-            }
+        if (Test-RankOutOfOrder -Ranks @($order | ForEach-Object { $script:bodyMarkerRank[$_] })) {
+            ConvertTo-RuleFinding -Line $methodLine -Area $area -Rule $script:aaaRule -Category ($script:bodyOutOfOrderFormat -f $methodName) -Disposition $script:reorderAaaMarkersDisposition -Raw $methodRaw
         }
 
         $scopes.Remove($scopeDepth)
@@ -259,36 +328,37 @@ function Test-LogicLine($lineNum, $area, $methodName, $code, $raw) {
     Get-LogicShapeFinding -Shapes $script:csharpLogicShapes -lineNum $lineNum -area $area -testName $methodName -code $code -Raw $raw
 }
 
-$tsTestCallPattern = '^\s*(?:it|test)(?:\.(?:each|only|skip|todo|concurrent|fails|sequential|failing))*\s*[\(`]'
+$script:tsTestCallPattern = '^\s*(?:it|test)(?:\.(?:each|only|skip|todo|concurrent|fails|sequential|failing))*\s*[\(`]'
 
 function Search-TsTestLogic($area, $lines) {
-    $state = @{ Pending = $false; InBody = $false; CallDepth = 0; BodyBase = 0; Depth = 0; TestLine = 0 }
-    for ($i = 0; $i -lt $lines.Count; $i++) {
+    $state = @{ Pending = $false; InBody = $false; CallDepth = $script:balancedDepth; BodyBase = $script:balancedDepth; Depth = $script:balancedDepth; TestLine = $script:bodyNoLine }
+    for ($i = $script:firstLineIndex; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
         $code = ConvertTo-TsLiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $raw)
-        if ($code.Trim() -eq '') { continue }
-        $net = ([regex]::Matches($code, '\{')).Count - ([regex]::Matches($code, '\}')).Count
+        if ([string]::IsNullOrWhiteSpace($code)) { continue }
+        $net = Get-BraceBalance -Code $code
         $before = $state.Depth
         $state.Depth += $net
-        if (-not $state.InBody) { Step-TsTestCall -state $state -code $code -net $net -before $before -lineNum ($i + 1); continue }
+        $lineNum = $i + $script:firstLineNumber
+        if (-not $state.InBody) { Step-TsTestCall -state $state -code $code -net $net -before $before -lineNum $lineNum; continue }
         if ($state.Depth -le $state.BodyBase) { $state.InBody = $false; continue }
-        Test-TsLogicLine -lineNum ($i + 1) -area $area -testName ($script:testAtLineFormat -f $state.TestLine) -code $code -Raw $raw
+        Test-TsLogicLine -lineNum $lineNum -area $area -testName ($script:testAtLineFormat -f $state.TestLine) -code $code -Raw $raw
     }
 }
 
 function Step-TsTestCall($state, [string]$code, [int]$net, [int]$before, [int]$lineNum) {
-    if (-not $state.Pending -and $code -match $tsTestCallPattern) {
+    if (-not $state.Pending -and $code -match $script:tsTestCallPattern) {
         $state.Pending = $true
         $state.CallDepth = $before
         $state.TestLine = $lineNum
     }
     if (-not $state.Pending) { return }
-    if ($net -gt 0 -and $code -match '=>|\bfunction\b') {
+    if ($net -gt $script:balancedDepth -and $code -match $script:bodyTsFunctionBody) {
         $state.Pending = $false
         $state.InBody = $true
         $state.BodyBase = $before
     }
-    elseif ($state.Depth -eq $state.CallDepth -and $code -match '\)\s*;?\s*$') {
+    elseif ($state.Depth -eq $state.CallDepth -and $code -match $script:bodyTsCallEnd) {
         $state.Pending = $false
     }
 }
@@ -298,52 +368,58 @@ function Test-TsLogicLine($lineNum, $area, $testName, $code, $raw) {
 }
 
 function ConvertTo-PyLiteralBlankedLine([string]$line) {
-    $out = [regex]::Replace($line, "[rbfuRBFU]{0,2}'(?:\\.|[^'\\])*'", "''")
-    $out = [regex]::Replace($out, '[rbfuRBFU]{0,2}"(?:\\.|[^"\\])*"', '""')
-    return ($out -replace '#.*$', '')
+    $out = [regex]::Replace($line, $script:bodyPySingleQuoted, $script:bodyPySingleBlank)
+    $out = [regex]::Replace($out, $script:bodyPyDoubleQuoted, $script:bodyPyDoubleBlank)
+    return [regex]::Replace($out, $script:bodyPyComment, [string]::Empty, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 }
 
 function Search-PyTestLogic($lines) {
-    $testIndent = -1
+    $testIndent = $script:bodyNotFound
     $testName = $null
-    $bracketDepth = 0
+    $bracketDepth = $script:balancedDepth
     foreach ($i in @(Get-PyStatementLineIndex -lines $lines)) {
         $raw = $lines[$i]
         $code = ConvertTo-PyLiteralBlankedLine -line $raw
-        $statementStart = $bracketDepth -eq 0
-        $bracketDepth += ([regex]::Matches($code, '[\[\(\{]')).Count - ([regex]::Matches($code, '[\]\)\}]')).Count
-        if ($bracketDepth -lt 0) { $bracketDepth = 0 }
+        $statementStart = $bracketDepth -eq $script:balancedDepth
+        $bracketDepth += ([regex]::Matches($code, $script:bodyPyOpeners)).Count - ([regex]::Matches($code, $script:bodyPyClosers)).Count
+        $bracketDepth = [Math]::Max($script:balancedDepth, $bracketDepth)
         $indent = $raw.Length - $raw.TrimStart().Length
-        if ($statementStart -and $testIndent -ge 0 -and $indent -le $testIndent) { $testIndent = -1 }
-        if ($statementStart -and $raw -match $script:pythonTestDefinitionPattern) {
-            $testIndent = $Matches[1].Length
-            $testName = $Matches[2]
+        if ($statementStart -and $testIndent -ne $script:bodyNotFound -and $indent -le $testIndent) { $testIndent = $script:bodyNotFound }
+        $definition = [regex]::Match($raw, $script:pythonTestDefinitionPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if ($statementStart -and $definition.Success) {
+            $testIndent = $definition.Groups[$script:bodyFirstGroup].Length
+            $testName = $definition.Groups[$script:bodySecondGroup].Value
             continue
         }
-        if ($testIndent -lt 0) { continue }
-        Test-PyLogicLine -lineNum ($i + 1) -testName $testName -code $code -Raw $raw -statementStart $statementStart
+        if ($testIndent -eq $script:bodyNotFound) { continue }
+        Test-PyLogicLine -lineNum ($i + $script:firstLineNumber) -testName $testName -code $code -Raw $raw -statementStart $statementStart
     }
 }
 
 function Get-PyStatementLineIndex($lines) {
     $inDocstring = $false
-    for ($i = 0; $i -lt $lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $lines.Count; $i++) {
         $raw = $lines[$i]
-        $quotes = ([regex]::Matches($raw, '"""|''''''')).Count
-        if ($inDocstring) { $inDocstring = $quotes % 2 -ne 1; continue }
-        if ($quotes % 2 -eq 1) { $inDocstring = $true; continue }
-        if ($quotes -eq 0 -and $raw.Trim() -ne '' -and -not $raw.TrimStart().StartsWith('#')) { $i }
+        $quotes = ([regex]::Matches($raw, $script:bodyPyDocstringQuotes)).Count
+        $odd = $quotes % $script:bodyQuotePairing -eq $script:bodyUnpairedQuote
+        if ($inDocstring) { $inDocstring = -not $odd; continue }
+        if ($odd) { $inDocstring = $true; continue }
+        if ($quotes -eq $script:bodyEmptyCount -and -not [string]::IsNullOrWhiteSpace($raw) -and -not $raw.TrimStart().StartsWith($script:bodyPyCommentMark)) { $i }
     }
+}
+
+function Get-PyLogicShape([string]$Code) {
+    if ($Code -match $script:bodyPyIf) { return @{ Kind = $script:ifKind; Disposition = $script:splitTestDisposition } }
+    if ($Code -match $script:bodyPyElse) { return @{ Kind = $script:elseKind; Disposition = $script:splitTestDisposition } }
+    if ($Code -match $script:bodyPyMatch) { return @{ Kind = $script:matchKind; Disposition = $script:splitTestDisposition } }
+    if ($Code -match $script:bodyPyLoop) { return @{ Kind = $script:loopKind; Disposition = $script:useParametrizeDisposition } }
+    if ($Code -match $script:bodyPyTry) { return @{ Kind = $script:tryExceptKind; Disposition = $script:usePytestRaisesDisposition } }
+    $null
 }
 
 function Test-PyLogicLine($lineNum, $testName, $code, $raw, $statementStart) {
     $area = $script:scanUnitArea
-    if ($statementStart) {
-        if ($code -match '^\s*(if|elif)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:ifKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
-        if ($code -match '^\s*else\s*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:elseKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
-        if ($code -match '^\s*match\s+.+:\s*$') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:matchKind, $testName) -Disposition $script:splitTestDisposition -Raw $raw; return }
-        if ($code -match '^\s*(?:async\s+)?(for|while)\b') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:loopKind, $testName) -Disposition $script:useParametrizeDisposition -Raw $raw; return }
-        if ($code -match '^\s*(try|except|finally)\b[^:]*:') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:tryExceptKind, $testName) -Disposition $script:usePytestRaisesDisposition -Raw $raw; return }
-    }
-    if ($code -match '\S\s+if\s+\S.*\s+else\s+\S') { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $script:ternaryKind, $testName) -Disposition $script:needsTriageDisposition -Raw $raw }
+    $shape = if ($statementStart) { Get-PyLogicShape -Code $code } else { $null }
+    if (-not $shape -and $code -match $script:bodyPyTernary) { $shape = @{ Kind = $script:ternaryKind; Disposition = $script:needsTriageDisposition } }
+    if ($shape) { ConvertTo-RuleFinding -Line $lineNum -Area $area -Rule $script:testLogicRule -Category ($script:logicCategoryFormat -f $shape.Kind, $testName) -Disposition $shape.Disposition -Raw $raw }
 }

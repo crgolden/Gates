@@ -24,6 +24,10 @@ $script:catalogRulePhase = 'rule {0}'
 $script:catalogFilePhase = 'line rules {0}'
 $script:catalogPhaseRulePattern = [regex]::new('^' + ([regex]::Escape($script:catalogRulePhase) -replace '\\\{0}', '(?<rule>\d+)') + '$')
 $script:catalogCrashFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]+?): line (?<line>\d+)\r?$')
+$script:catalogFrameFileGroup = 'file'
+$script:catalogFrameLineGroup = 'line'
+$script:catalogPhaseRuleGroup = 'rule'
+$script:workspacePathSeparator = [char]'\'
 
 function Invoke-CatalogPhase([scriptblock]$Body, [scriptblock]$OnCrash) {
     try { & $Body }
@@ -35,10 +39,10 @@ function ConvertTo-CatalogCrashRow([string]$Repo, [string]$Phase, [string]$Messa
     $frame = $script:catalogCrashFramePattern.Match($Trace)
     [pscustomobject]@{
         Repo        = $Repo
-        Path        = $(if ($frame.Success) { $frame.Groups['file'].Value } else { $Phase })
-        Line        = $(if ($frame.Success) { [int]$frame.Groups['line'].Value } else { $script:catalogNoLine })
+        Path        = $(if ($frame.Success) { $frame.Groups[$script:catalogFrameFileGroup].Value } else { $Phase })
+        Line        = $(if ($frame.Success) { [int]$frame.Groups[$script:catalogFrameLineGroup].Value } else { $script:catalogNoLine })
         Area        = $script:catalogCrashArea
-        Rule        = $(if ($phaseRule.Success) { [int]$phaseRule.Groups['rule'].Value } else { $script:catalogNoRule })
+        Rule        = $(if ($phaseRule.Success) { [int]$phaseRule.Groups[$script:catalogPhaseRuleGroup].Value } else { $script:catalogNoRule })
         Category    = $script:catalogCrashCategory
         Disposition = $script:catalogCrashDisposition
         Snippet     = $script:catalogCrashSnippetFormat -f $Phase, $Message
@@ -59,7 +63,8 @@ function Test-RuleJudgesFile([int]$Rule, [string]$Area, [bool]$IsTest) {
 
 function Get-ScanRepoName([string]$FullPath, [string]$Root, [string]$RepoPath, [string]$Repo) {
     if ($RepoPath -and $FullPath.StartsWith($RepoPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $Repo }
-    $FullPath.Substring($Root.Length).TrimStart('\').Split('\')[0]
+    $repoName, $null = $FullPath.Substring($Root.Length).TrimStart($script:workspacePathSeparator).Split($script:workspacePathSeparator)
+    $repoName
 }
 
 function Test-RuleScanItem([string]$FullName, [ValidateSet('Every', 'Directories', 'Default')][string]$Mode, [string]$CatalogPath) {
@@ -95,5 +100,6 @@ function Get-RepoSettingsData([hashtable]$Cache, $Entry, [string]$FileName, [scr
 }
 
 function Select-RepoFileByName([object[]]$Entries, [string]$Name, [string]$Repo) {
-    $Entries | Where-Object { $_.File.Name -eq $Name -and $_.Repo -eq $Repo } | Select-Object -First 1
+    $first, $null = @($Entries | Where-Object { $_.File.Name -eq $Name -and $_.Repo -eq $Repo })
+    $first
 }

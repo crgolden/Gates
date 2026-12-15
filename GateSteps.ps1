@@ -51,7 +51,8 @@ function Test-StepInputMatch([string]$file, [string[]]$patterns) {
 }
 
 function Get-LongestStepPrefix([string]$name, [string[]]$candidates) {
-    $candidates | Where-Object { $name.StartsWith($_, [StringComparison]::Ordinal) } | Sort-Object Length -Descending | Select-Object -First 1
+    $longest, $null = @($candidates | Where-Object { $name.StartsWith($_, [StringComparison]::Ordinal) } | Sort-Object Length -Descending)
+    $longest
 }
 
 function Get-StepInputPattern([string]$name) {
@@ -62,5 +63,5 @@ function Get-StepInputPattern([string]$name) {
 }
 
 function Test-ProbedStep([string]$name) {
-    @($script:gateProbeSteps | Where-Object { $_ -and $name.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
+    [bool]@($script:gateProbeSteps | Where-Object { $_ -and $name.StartsWith($_, [StringComparison]::Ordinal) }).Count
 }

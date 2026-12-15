@@ -38,7 +38,10 @@ BeforeAll {
     $run = @($script:childPowerShell) + $script:childPowerShellFileArguments + @($script:passingScript)
     $gateScript = @'
 param([string]$Only)
-& (Join-Path (Split-Path -Parent $env:GATE_LIBRARY) '{0}') -RepoPath $PSScriptRoot -Only $Only
+Set-StrictMode -Version Latest
+$script:repoGateEntryName = '{0}'
+
+& (Join-Path (Split-Path -Parent $env:GATE_LIBRARY) $script:repoGateEntryName) -RepoPath $PSScriptRoot -Only $Only
 exit $LASTEXITCODE
 '@ -f $script:gateEntryScript
     Set-Content -LiteralPath (Join-Path $script:repo $script:gateScriptName) -Encoding utf8 -Value $gateScript

@@ -1,16 +1,31 @@
 Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\EmptyStringRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CSharpLineRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\ConstantAliasRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\CssRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\FleetLiteralRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\HostOutputRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LocalRunRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\LoggingRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\OnePlaceRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\PesterParallelRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RetiredWordRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\StringTypeRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestBodyRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestDataRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestLanguageRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestSkipRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestTierRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TimeoutRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TypeScriptLineRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\UnitIsolationRules.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\WhereItRunsRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleArms.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
-    function Get-Binding([string]$Languages) { "$script:bindingLead $Languages." }
-    function Get-RuleLine([int]$Number, [string]$Binding) {
-        @'
-{0}. **{1}.** {2} {3}
-'@ -f $Number, (Get-UppercaseToken), (Get-LowercaseToken), $Binding
-    }
     function ConvertTo-Binding([int]$Rule, [string[]]$Languages, [bool]$TestsOnly) {
-        [pscustomobject]@{ Rule = $Rule; Stated = $true; Languages = $Languages; TestsOnly = $TestsOnly }
+        [pscustomobject]@{ Rule = $Rule; Languages = $Languages; TestsOnly = $TestsOnly }
     }
     function Get-Language([string]$Extension) { (Get-ScanExtensionMap)[$Extension] }
     function Get-FreeRule { [int]::MaxValue - (Get-GeneratedNumber) }
@@ -18,39 +33,18 @@ BeforeAll {
         $first, $null = $Items
         $first
     }
-    function Get-FirstWord { Get-First @($script:bindingLanguageWords.Keys) }
+}
+
+BeforeDiscovery {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleArms.ps1')
 }
 
 Describe 'Get-RuleBinding' {
-    It 'must-read: a rule binding every language binds each language word' {
-        (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding $script:everyLanguagePhrase))).Languages | Should -Be @($script:bindingLanguageWords.Values)
+    It 'must-read: the binding table is what the catalog checks' {
+        Get-RuleBinding | Should -Be $script:ruleBindings
     }
-    It 'must-read: a rule naming its languages binds exactly those' {
-        $words = @($script:bindingLanguageWords.Keys | Select-Object -First (Get-GeneratedNumber -Maximum $script:bindingLanguageWords.Count))
-        (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding ($words -join $script:bindingLanguageSeparator)))).Languages | Should -Be @($words | ForEach-Object { $script:bindingLanguageWords[$_] })
-    }
-    It 'must-read: in test files marks the rule as judging tests only' {
-        (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding "$($script:everyLanguagePhrase)$($script:bindingLanguageSeparator)$($script:testFilesPhrase)"))).TestsOnly | Should -BeTrue
-    }
-    It 'control: a rule judging every file is not tests only' {
-        (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-Binding $script:everyLanguagePhrase))).TestsOnly | Should -BeFalse
-    }
-    It 'must-read: a rule with no binding sentence is unstated' {
-        (Get-RuleBinding -Lines @(Get-RuleLine (Get-FreeRule) (Get-LowercaseToken))).Stated | Should -BeFalse
-    }
-    It 'must-read: a binding sentence on a continuation line belongs to its rule' {
-        $lines = @((Get-RuleLine (Get-FreeRule) (Get-LowercaseToken)), (Get-Binding (Get-FirstWord)))
-        (Get-RuleBinding -Lines $lines).Languages | Should -Be @($script:bindingLanguageWords[(Get-FirstWord)])
-    }
-    It 'control: a section heading ends the rule before a later binding' {
-        $lines = @((Get-RuleLine (Get-FreeRule) (Get-LowercaseToken)), "$($script:ruleSectionMark)$(Get-UppercaseToken)", (Get-Binding (Get-FirstWord)))
-        (Get-RuleBinding -Lines $lines).Stated | Should -BeFalse
-    }
-    It 'must-read: each rule keeps its own number' {
-        $second = Get-FreeRule
-        $first = $second - (Get-GeneratedNumber)
-        $lines = @((Get-RuleLine $first (Get-Binding $script:everyLanguagePhrase)), (Get-RuleLine $second (Get-Binding $script:everyLanguagePhrase)))
-        (Get-RuleBinding -Lines $lines).Rule | Should -Be @($first, $second)
+    It 'must-read: <_> is a language the scan map reads' -ForEach $script:everyBoundLanguage {
+        (Get-ScanExtensionMap).Values | Should -Contain $_
     }
 }
 
@@ -67,8 +61,8 @@ Describe 'Get-RuleArmProblem' {
     It 'must-fire: one extension of an armed language the arm misses' {
         @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present $script:powerShellExtensions -PresentInTests @() -Rules @($script:rule)) | Should -Be @($script:unarmedRule -f $script:rule, $script:powerShell, $script:powerShellModuleExtension)
     }
-    It 'must-fire: an unbound rule' {
-        @(Get-RuleArmProblem -Bindings @([pscustomobject]@{ Rule = $script:rule; Stated = $false; Languages = @(); TestsOnly = $false }) -Present @() -PresentInTests @() -Rules @($script:rule)) | Should -Be @($script:unboundRule -f $script:rule)
+    It 'must-fire: a checked rule with no row in the binding table' {
+        @(Get-RuleArmProblem -Bindings @() -Present @() -PresentInTests @() -Rules @($script:rule)) | Should -Be @($script:unboundRule -f $script:rule)
     }
     It 'control: an extension the arm reads' {
         @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($script:powerShell) -TestsOnly $false) -Present @($script:powerShellScriptExtension) -PresentInTests @() -Rules @($script:rule)) | Should -BeNullOrEmpty
@@ -87,7 +81,9 @@ Describe 'Get-RuleArmProblem' {
     }
     It 'control: a rule the run does not check' {
         $python = Get-Language $script:pythonModuleExtension
-        @(Get-RuleArmProblem -Bindings @(ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false) -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($script:rule - (Get-GeneratedNumber))) | Should -BeNullOrEmpty
+        $checked = $script:rule - (Get-GeneratedNumber)
+        $bindings = @((ConvertTo-Binding -Rule $script:rule -Languages @($python) -TestsOnly $false), (ConvertTo-Binding -Rule $checked -Languages @($script:powerShell) -TestsOnly $false))
+        @(Get-RuleArmProblem -Bindings $bindings -Present @($script:pythonModuleExtension) -PresentInTests @() -Rules @($checked)) | Should -BeNullOrEmpty
     }
     It 'control: a tests-only rule judges only the extensions present in tests' {
         $python = Get-Language $script:pythonModuleExtension

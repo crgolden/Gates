@@ -1,4 +1,17 @@
 Set-StrictMode -Version Latest
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+$script:scriptNewlineKind = 'newline'
+$script:scriptCommentKind = 'comment'
+$script:scriptAdjacentOffset = 1
+$script:scriptCallCloseOffset = 2
+$script:scriptCallAfterOffset = 3
+$script:scriptEmptyLiteralWidth = 2
+$script:scriptFirstTokenIndex = 0
+$script:scriptTemplateBodyStart = 1
+$script:scriptTemplateCloseWidth = 1
+$script:scriptEscapeWidth = 2
+$script:scriptHoleCloseWidth = 1
+$script:scriptBraceOpen = [char]'{'
 $script:scriptSeparatorCallees = @('join', 'split', 'replace', 'replaceAll')
 $script:scriptComparisons = @('===', '!==', '==', '!=')
 $script:scriptCaseKeyword = 'case'
@@ -22,7 +35,7 @@ $script:scriptEscape = [char]'\'
 $script:scriptNameKind = 'name'
 $script:scriptStringKind = 'string'
 $script:scriptTemplateKind = 'template'
-$script:scriptTokenKinds = @('newline', 'comment', $script:scriptTemplateKind, $script:scriptStringKind, 'regex', $script:scriptNameKind, 'number', 'op')
+$script:scriptTokenKinds = @($script:scriptNewlineKind, $script:scriptCommentKind, $script:scriptTemplateKind, $script:scriptStringKind, 'regex', $script:scriptNameKind, 'number', 'op')
 $script:scriptTokenPattern = [regex]::new(
     '(?<newline>\n)' +
     '|(?<comment>//[^\n]*|/\*[\s\S]*?\*/)' +
@@ -40,7 +53,7 @@ function Get-ScriptMatchKind($Match) {
     }
 }
 
-function Get-ScriptToken([string]$Text, [int]$FirstLine = 1) {
+function Get-ScriptToken([string]$Text, [int]$FirstLine = $script:firstLineNumber) {
     $tokens = [pscustomobject]@{
         Kind  = [Collections.Generic.List[string]]::new()
         Text  = [Collections.Generic.List[string]]::new()
@@ -49,85 +62,87 @@ function Get-ScriptToken([string]$Text, [int]$FirstLine = 1) {
     $line = $FirstLine
     foreach ($match in $script:scriptTokenPattern.Matches($Text)) {
         $kind = Get-ScriptMatchKind $match
-        if ($kind -ne 'newline' -and $kind -ne 'comment') {
+        if ($kind -ne $script:scriptNewlineKind -and $kind -ne $script:scriptCommentKind) {
             $tokens.Kind.Add($kind)
             $tokens.Text.Add($match.Value)
             $tokens.Line.Add($line)
         }
-        $line += $match.Value.Split([char]$script:lineBreak).Count - 1
+        $line += $match.Value.Split([char]$script:lineBreak).Count - $script:firstLineNumber
     }
     $tokens
 }
 
 function Get-ScriptHoleEnd([string]$Literal, [int]$Start) {
-    $depth = 0
+    $depth = $script:balancedDepth
     for ($j = $Start; $j -lt $Literal.Length; $j++) {
         $c = $Literal[$j]
-        if ($c -eq [char]'{') { $depth++; continue }
+        if ($c -eq $script:scriptBraceOpen) { $depth++; continue }
         if ($c -ne $script:scriptHoleClose) { continue }
-        if ($depth -eq 0) { return $j }
+        if ($depth -eq $script:balancedDepth) { return $j }
         $depth--
     }
     $Literal.Length
 }
 
 function Get-ScriptTemplateHole([string]$Literal) {
-    $i = 1
-    while ($i -lt $Literal.Length - 1) {
-        if ($Literal[$i] -eq $script:scriptEscape) { $i += 2; continue }
+    $i = $script:scriptTemplateBodyStart
+    while ($i -lt $Literal.Length - $script:scriptTemplateCloseWidth) {
+        if ($Literal[$i] -eq $script:scriptEscape) { $i += $script:scriptEscapeWidth; continue }
         if (-not $Literal.Substring($i).StartsWith($script:scriptHoleOpen, [StringComparison]::Ordinal)) { $i++; continue }
         $start = $i + $script:scriptHoleOpen.Length
         $end = Get-ScriptHoleEnd -Literal $Literal -Start $start
-        [pscustomobject]@{ Text = $Literal.Substring($start, $end - $start); LineOffset = $Literal.Substring(0, $start).Split([char]$script:lineBreak).Count - 1 }
-        $i = $end + 1
+        [pscustomobject]@{ Text = $Literal.Substring($start, $end - $start); LineOffset = $Literal.Remove($start).Split([char]$script:lineBreak).Count - $script:firstLineNumber }
+        $i = $end + $script:scriptHoleCloseWidth
     }
 }
 
 function Get-ScriptTokenText($Tokens, [int]$Index) {
-    if ($Index -ge 0 -and $Index -lt $Tokens.Text.Count) { return $Tokens.Text[$Index] }
+    if ($Index -ge $script:scriptFirstTokenIndex -and $Index -lt $Tokens.Text.Count) { return $Tokens.Text[$Index] }
     $null
 }
 
 function Test-ScriptStringCall($Tokens, [int]$Index) {
     $Tokens.Kind[$Index] -eq $script:scriptNameKind -and $Tokens.Text[$Index] -ceq $script:scriptStringFunction -and
-    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index + 1)) -eq $script:scriptOpenToken -and
-    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index + 2)) -eq $script:scriptCloseToken -and
-    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index - 1)) -ne $script:scriptDotToken
+    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index + $script:scriptAdjacentOffset)) -eq $script:scriptOpenToken -and
+    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index + $script:scriptCallCloseOffset)) -eq $script:scriptCloseToken -and
+    (Get-ScriptTokenText -Tokens $Tokens -Index ($Index - $script:scriptAdjacentOffset)) -ne $script:scriptDotToken
 }
 
 function Test-ScriptEmptyToken($Tokens, [int]$Index) {
     $kind = $Tokens.Kind[$Index]
-    if ($kind -eq $script:scriptStringKind -or $kind -eq $script:scriptTemplateKind) { return $Tokens.Text[$Index].Length -eq 2 }
+    if ($kind -eq $script:scriptStringKind -or $kind -eq $script:scriptTemplateKind) { return $Tokens.Text[$Index].Length -eq $script:scriptEmptyLiteralWidth }
     Test-ScriptStringCall -Tokens $Tokens -Index $Index
 }
 
 function Get-ScriptEmptyStart($Tokens, [int]$Index) {
-    if ((Test-ScriptStringCall -Tokens $Tokens -Index $Index) -and (Get-ScriptTokenText -Tokens $Tokens -Index ($Index - 1)) -ceq $script:scriptNewKeyword) { return $Index - 1 }
+    $before = $Index - $script:scriptAdjacentOffset
+    if ((Test-ScriptStringCall -Tokens $Tokens -Index $Index) -and (Get-ScriptTokenText -Tokens $Tokens -Index $before) -ceq $script:scriptNewKeyword) { return $before }
     $Index
 }
 
 function Get-ScriptEmptyAfter($Tokens, [int]$Index) {
-    if (Test-ScriptStringCall -Tokens $Tokens -Index $Index) { return $Index + 3 }
-    $Index + 1
+    if (Test-ScriptStringCall -Tokens $Tokens -Index $Index) { return $Index + $script:scriptCallAfterOffset }
+    $Index + $script:scriptAdjacentOffset
 }
 
 function Get-ScriptEnclosingCallee($Tokens, [int]$Index) {
-    $depth = 0
-    for ($i = $Index - 1; $i -ge 0; $i--) {
+    $depth = $script:balancedDepth
+    for ($i = $Index - $script:scriptAdjacentOffset; $i -ge $script:scriptFirstTokenIndex; $i--) {
         $text = $Tokens.Text[$i]
         if ($script:scriptClosers -contains $text) { $depth++; continue }
         if ($script:scriptOpeners -notcontains $text) { continue }
-        if ($depth -gt 0) { $depth--; continue }
-        if ($text -ne $script:scriptOpenToken -or $i -eq 0 -or $Tokens.Kind[$i - 1] -ne $script:scriptNameKind) { return $null }
-        if ($script:scriptNonCallees -ccontains $Tokens.Text[$i - 1]) { return $null }
-        return $Tokens.Text[$i - 1]
+        if ($depth -gt $script:balancedDepth) { $depth--; continue }
+        $callee = $i - $script:scriptAdjacentOffset
+        if ($text -ne $script:scriptOpenToken -or $i -eq $script:scriptFirstTokenIndex -or $Tokens.Kind[$callee] -ne $script:scriptNameKind) { return $null }
+        if ($script:scriptNonCallees -ccontains $Tokens.Text[$callee]) { return $null }
+        return $Tokens.Text[$callee]
     }
     $null
 }
 
 function Get-ScriptEmptyStringCategory($Tokens, [int]$Index) {
     $start = Get-ScriptEmptyStart -Tokens $Tokens -Index $Index
-    $previous = Get-ScriptTokenText -Tokens $Tokens -Index ($start - 1)
+    $previous = Get-ScriptTokenText -Tokens $Tokens -Index ($start - $script:scriptAdjacentOffset)
     $next = Get-ScriptTokenText -Tokens $Tokens -Index (Get-ScriptEmptyAfter -Tokens $Tokens -Index $Index)
     if ($script:scriptComparisons -contains $previous -or $script:scriptComparisons -contains $next -or $previous -ceq $script:scriptCaseKeyword) { return $null }
     if ($script:scriptReturnKeywords -ccontains $previous -or $previous -eq $script:scriptArrow) { return $script:returnsEmptyStringCategory }
@@ -142,7 +157,7 @@ function Get-ScriptEmptyStringCategory($Tokens, [int]$Index) {
 }
 
 function Get-ScriptTokenEmptyFinding($Tokens, [string[]]$Lines) {
-    for ($i = 0; $i -lt $Tokens.Text.Count; $i++) {
+    for ($i = $script:scriptFirstTokenIndex; $i -lt $Tokens.Text.Count; $i++) {
         $line = $Tokens.Line[$i]
         if ($Tokens.Kind[$i] -eq $script:scriptTemplateKind) {
             foreach ($hole in @(Get-ScriptTemplateHole -Literal $Tokens.Text[$i])) {
@@ -151,7 +166,7 @@ function Get-ScriptTokenEmptyFinding($Tokens, [string[]]$Lines) {
         }
         if (-not (Test-ScriptEmptyToken -Tokens $Tokens -Index $i)) { continue }
         $category = Get-ScriptEmptyStringCategory -Tokens $Tokens -Index $i
-        if ($category) { ConvertTo-EmptyStringFinding -Line $line -Raw $Lines[$line - 1] -Category $category }
+        if ($category) { ConvertTo-EmptyStringFinding -Line $line -Raw $Lines[$line - $script:firstLineNumber] -Category $category }
     }
 }
 

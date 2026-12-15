@@ -7,7 +7,7 @@ BeforeAll {
     $script:rel = Get-UppercaseToken
 
     function Get-SourceLine([string]$Source) { $Source -split '\r?\n' }
-    function Get-Found([string]$Source) { @(Get-PowerShellTestDataFinding -Lines (Get-SourceLine $Source) -RelPath $script:rel) }
+    function Get-Found([string]$Source, [switch]$Production) { @(Get-PowerShellTestDataFinding -Lines (Get-SourceLine $Source) -RelPath $script:rel -Production:$Production) }
     function Get-LineOf([string]$Source, [string]$Word) {
         $match, $null = @(Get-SourceLine $Source | Select-String -SimpleMatch $Word)
         $match.LineNumber
@@ -19,6 +19,79 @@ BeforeAll {
     function Get-NumberCategory([string]$Number) {
         $category, $null = Get-LiteralDisposition -literal $Number -isNumeric $true -relPath $script:rel
         $category
+    }
+}
+
+Describe 'Get-PowerShellTestDataFinding -Production' {
+    It 'must-fire: a quoted value a production function returns' {
+        $word = Get-LowercaseToken
+        $source = @"
+function Get-$(Get-UppercaseToken) {
+    '$word'
+}
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source $word)
+    }
+    It 'must-fire: a number a production function compares' {
+        $number = Get-GeneratedNumber
+        $source = @"
+function Test-$(Get-UppercaseToken)(`$value) {
+    `$value -gt $number
+}
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source "$number")
+    }
+    It 'must-fire: a script-scope assignment made inside a function defines no constant' {
+        $word = Get-LowercaseToken
+        $source = @"
+function Get-$(Get-UppercaseToken) {
+    `$script:held = '$word'
+}
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source $word)
+    }
+    It 'control: a script-scope constant definition holds its literals' {
+        $word, $number = (Get-LowercaseToken), (Get-GeneratedNumber)
+        $source = @"
+`$script:$(Get-LowercaseToken) = '$word'
+`$script:$(Get-LowercaseToken) = @($number, '$word')
+"@
+        Get-Found $source -Production | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a script-scope scriptblock is a function, not a constant' {
+        $word = Get-LowercaseToken
+        $source = @"
+`$script:$(Get-LowercaseToken) = {
+    '$word'
+}
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source $word)
+    }
+    It 'must-fire: a production here-string outside a constant is one literal' {
+        $word = Get-LowercaseToken
+        $hereStringOpen, $hereStringClose = "@'", "'@"
+        $source = @"
+function Get-$(Get-UppercaseToken) {
+    $hereStringOpen
+$word $(Get-LowercaseToken)
+$hereStringClose
+}
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source $hereStringOpen)
+    }
+    It 'control: a top-level assignment to a variable outside script scope defines no constant' {
+        $word = Get-LowercaseToken
+        $source = @"
+`$$(Get-LowercaseToken) = '$word'
+"@
+        (Get-Found $source -Production).Line | Should -Be @(Get-LineOf $source $word)
+    }
+    It 'control: a script-scope assignment in a test file is still test data' {
+        $word = Get-LowercaseToken
+        $source = @"
+`$script:$(Get-LowercaseToken) = '$word'
+"@
+        (Get-Found $source).Line | Should -Be @(Get-LineOf $source $word)
     }
 }
 

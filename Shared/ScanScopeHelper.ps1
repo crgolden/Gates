@@ -40,37 +40,68 @@ $script:walkerEnrollmentFile = 'enroll-passkey.ts'
 $script:specMarks = @('.spec', '.test')
 $script:testRunnerConfigs = @('playwright', 'vitest')
 $script:testRunnerConfigMark = '.config'
+$script:firstLineIndex = 0
+$script:firstLineNumber = 1
+$script:firstCharacterIndex = 0
+$script:firstItemIndex = 0
+$script:notFoundIndex = -1
+$script:noLinesCounted = 0
+$script:balancedDepth = 0
+$script:scanCSharpLanguage = 'CSharp'
+$script:scanAstroLanguage = 'Astro'
+$script:scanCssLanguage = 'Css'
+$script:scanPythonLanguage = 'Python'
+$script:scanShellLanguage = 'Shell'
+$script:scanYamlLanguage = 'Yaml'
+$script:scanTypeScriptLanguage = 'TypeScript'
+$script:scanJavaScriptLanguage = 'JavaScript'
+$script:scanPowerShellLanguage = 'PowerShell'
+$script:htmlExtension = '.html'
+$script:cshtmlExtension = '.cshtml'
+$script:razorExtension = '.razor'
+$script:csprojExtension = '.csproj'
+$script:editorConfigExtension = '.editorconfig'
+$script:scanCodeStyleCatalog = 'Code-style catalog'
+$script:scanProjectFilter = '*' + $script:csprojExtension
+$script:localRunInputPatterns = [string[]]@('gate.ps1', 'gate.steps.psd1', 'package.json', '*/package.json', 'angular.json', '*/angular.json')
+$script:scanAnyNamePrefix = '*'
+$script:scanAlternativeOpen = '(?:'
+$script:scanAlternativeSeparator = '|'
+$script:scanAlternativeClose = ')'
+$script:scanAreaPatternIndex = 0
+$script:scanAreaNameIndex = 1
+$script:scriptSpecTail = '\.[cm]?[jt]sx?$'
 
 function Join-ScanAlternative([string[]]$Literals) {
-    '(?:' + (@($Literals | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
+    $script:scanAlternativeOpen + (@($Literals | ForEach-Object { [regex]::Escape($_) }) -join $script:scanAlternativeSeparator) + $script:scanAlternativeClose
 }
 
 function Get-ScanExtensionMap {
     $map = @{
-        ($script:csharpSourceExtension) = 'CSharp'
-        ($script:astroExtension)        = 'Astro'
-        ($script:cssExtension)          = 'Css'
-        ($script:pythonModuleExtension) = 'Python'
-        ($script:shellExtension)        = 'Shell'
+        ($script:csharpSourceExtension) = $script:scanCSharpLanguage
+        ($script:astroExtension)        = $script:scanAstroLanguage
+        ($script:cssExtension)          = $script:scanCssLanguage
+        ($script:pythonModuleExtension) = $script:scanPythonLanguage
+        ($script:shellExtension)        = $script:scanShellLanguage
         ($script:sqlExtension)          = $script:sqlLanguage
-        ($script:yamlExtension)         = 'Yaml'
-        ($script:yamlLongExtension)     = 'Yaml'
+        ($script:yamlExtension)         = $script:scanYamlLanguage
+        ($script:yamlLongExtension)     = $script:scanYamlLanguage
     }
-    foreach ($extension in $script:typeScriptExtensions) { $map[$extension] = 'TypeScript' }
-    foreach ($extension in $script:javaScriptExtensions) { $map[$extension] = 'JavaScript' }
-    foreach ($extension in $script:powerShellExtensions) { $map[$extension] = 'PowerShell' }
+    foreach ($extension in $script:typeScriptExtensions) { $map[$extension] = $script:scanTypeScriptLanguage }
+    foreach ($extension in $script:javaScriptExtensions) { $map[$extension] = $script:scanJavaScriptLanguage }
+    foreach ($extension in $script:powerShellExtensions) { $map[$extension] = $script:scanPowerShellLanguage }
     return $map
 }
 
 function Get-MarkupScanExtension {
-    return @($script:cssExtension, '.html', '.cshtml', '.razor', $script:astroExtension)
+    return @($script:cssExtension, $script:htmlExtension, $script:cshtmlExtension, $script:razorExtension, $script:astroExtension)
 }
 
 function Get-CatalogScanExtension {
     param([Parameter(Mandatory)][ValidateSet('Code-style catalog', 'Comment catalog')][string]$Catalog)
 
     $extensions = @((Get-ScanExtensionMap).Keys)
-    if ($Catalog -eq 'Code-style catalog') { $extensions += Get-MarkupScanExtension }
+    if ($Catalog -eq $script:scanCodeStyleCatalog) { $extensions += Get-MarkupScanExtension }
     return [string[]]@($extensions | Sort-Object -Unique)
 }
 
@@ -88,18 +119,18 @@ function Test-CatalogScanFile {
 }
 
 function Get-ProjectFileFilter {
-    return '*.csproj'
+    return $script:scanProjectFilter
 }
 
 function Get-LocalRunInputPattern {
-    return [string[]]@('gate.ps1', 'gate.steps.psd1', 'package.json', '*/package.json', 'angular.json', '*/angular.json')
+    return $script:localRunInputPatterns
 }
 
 function Get-CatalogInputPattern {
     param([Parameter(Mandatory)][ValidateSet('Code-style catalog', 'Comment catalog')][string]$Catalog)
 
-    $files = if ($Catalog -eq 'Code-style catalog') { @(Get-ProjectFileFilter) + @(Get-LocalRunInputPattern) } else { @() }
-    return [string[]]@(@(Get-CatalogScanExtension -Catalog $Catalog | ForEach-Object { "*$_" }) + $files)
+    $files = if ($Catalog -eq $script:scanCodeStyleCatalog) { @(Get-ProjectFileFilter) + @(Get-LocalRunInputPattern) } else { @() }
+    return [string[]]@(@(Get-CatalogScanExtension -Catalog $Catalog | ForEach-Object { $script:scanAnyNamePrefix + $_ }) + $files)
 }
 
 $script:typeScriptTail = (Join-ScanAlternative $script:typeScriptExtensions) + '$'
@@ -122,7 +153,7 @@ function Get-ScanArea {
     param([Parameter(Mandatory)][string]$RelativePath)
 
     foreach ($area in $script:scanAreas) {
-        if ($RelativePath -match $area[0]) { return $area[1] }
+        if ($RelativePath -match $area[$script:scanAreaPatternIndex]) { return $area[$script:scanAreaNameIndex] }
     }
     return $script:scanProductionArea
 }
@@ -135,7 +166,7 @@ function Test-TestFileName([string]$Name, [string]$Extension, [string]$Area) {
         }
         $script:powerShellScriptExtension { return $Name -like "$script:harnessScriptPrefix*$script:powerShellScriptExtension" -or $Name -like "*$script:pesterSuiteMark$script:powerShellScriptExtension" }
         $script:csharpSourceExtension { return $Area -ne $script:scanProductionArea }
-        default { return $Name -match ((Join-ScanAlternative $script:specMarks) + '\.[cm]?[jt]sx?$') }
+        default { return $Name -match ((Join-ScanAlternative $script:specMarks) + $script:scriptSpecTail) }
     }
 }
 
@@ -176,7 +207,7 @@ function Test-UnderListedRoot([string]$Path, [object[]]$Listings) {
     [bool]@($Listings | Where-Object { $Path.StartsWith($_.Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }).Count
 }
 
-$script:repoCSharpInputExtensions = @($script:csharpSourceExtension, '.csproj', '.editorconfig')
+$script:repoCSharpInputExtensions = @($script:csharpSourceExtension, $script:csprojExtension, $script:editorConfigExtension)
 
 function Add-RepoCSharpScanPath {
     param([AllowNull()][Collections.Generic.HashSet[string]]$PathSet, [object[]]$Items)
@@ -185,7 +216,7 @@ function Add-RepoCSharpScanPath {
     $touched = @($PathSet | Where-Object { $script:repoCSharpInputExtensions -contains [IO.Path]::GetExtension($_).ToLowerInvariant() })
     $grown = [Collections.Generic.HashSet[string]]::new($PathSet, [StringComparer]::OrdinalIgnoreCase)
     if ($touched.Count) {
-        foreach ($item in $Items) { if ([IO.Path]::GetExtension($item.FullName) -ieq '.cs') { [void]$grown.Add($item.FullName) } }
+        foreach ($item in $Items) { if ([IO.Path]::GetExtension($item.FullName) -ieq $script:csharpSourceExtension) { [void]$grown.Add($item.FullName) } }
     }
     Write-Output -NoEnumerate -InputObject $grown
 }

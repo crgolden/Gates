@@ -29,6 +29,13 @@ $script:publishPassFormat = "'{0}' reached the CLI; the control without {1} stop
 $script:playwrightLocationLabel = 'Install location:'
 $script:playwrightCompleteMarker = 'INSTALLATION_COMPLETE'
 $script:playwrightInstalledDetail = "every browser this Playwright version needs is already installed ($($script:playwrightCompleteMarker) present)"
+$script:publishLineGap = '\s+'
+$script:publishLineTail = '.*$'
+$script:workflowRunPrefixFormat = '^\s*({0}\s*)?'
+$script:workflowWordSeparator = '\s+'
+$script:workflowLineBreak = "`n"
+$script:playwrightLocationFormat = '^\s*{0}\s*(\S.*?)\s*$'
+$script:playwrightLocationGroup = 1
 
 function Get-NodePackagePath([string]$Name) {
     $script:nodeModulesFolder + $script:nodePathSeparator + $Name
@@ -67,27 +74,28 @@ function Get-InstalledTopLevelPackage([string]$packageRoot) {
 }
 
 function Get-PublishLinePattern {
-    [regex]::Escape($script:publishCommand) + '\s+' + [regex]::Escape($script:publishAppOption)
+    [regex]::Escape($script:publishCommand) + $script:publishLineGap + [regex]::Escape($script:publishAppOption)
 }
 
 function Get-PublishCommandPrefix([string]$workflowText) {
     $published = Get-PublishLinePattern
-    $line = $workflowText -split "`n" | Where-Object { $_ -match $published } | Select-Object -First 1
+    $line, $null = @($workflowText -split $script:workflowLineBreak | Where-Object { $_ -match $published })
     if (-not $line) { return @() }
-    $before = ($line -replace ('^\s*(' + [regex]::Escape($script:workflowRunKey) + '\s*)?'), '') -replace ($published + '.*$'), ''
-    return @($before.Trim() -split '\s+' | Where-Object { $_ })
+    $before = ($line -replace ($script:workflowRunPrefixFormat -f [regex]::Escape($script:workflowRunKey)), [string]::Empty) -replace ($published + $script:publishLineTail), [string]::Empty
+    return @($before.Trim() -split $script:workflowWordSeparator | Where-Object { $_ })
 }
 
 function Invoke-PublishCommand([string[]]$prefix, [string]$app, [string]$workingDirectory, [string]$messagesPath, [switch]$withoutApp) {
     $appArguments = $withoutApp ? @() : @($script:publishAppOption, $app)
-    $arguments = @($prefix | Select-Object -Skip 1) + @($script:publishCommand) + $appArguments + @($messagesPath)
-    return (Invoke-GateCommandInFolder -Command $prefix[0] -Arguments $arguments -WorkingDirectory $workingDirectory -Environment @{ $script:publishRunIdVariable = $null }) -join $script:publishOutputJoin
+    $program, $programArguments = $prefix
+    $arguments = @($programArguments | Where-Object { $null -ne $_ }) + @($script:publishCommand) + $appArguments + @($messagesPath)
+    return (Invoke-GateCommandInFolder -Command $program -Arguments $arguments -WorkingDirectory $workingDirectory -Environment @{ $script:publishRunIdVariable = $null }) -join $script:publishOutputJoin
 }
 
 function Test-PublishCommandLine([string]$name, [string]$workflowPath, [string]$app, [string]$workingDirectory, [string]$messagesPath) {
     Use-GateModule $script:gateNodeModule
     $prefix = @(Get-PublishCommandPrefix -workflowText (Read-GateFileText -Path $workflowPath))
-    if ($prefix.Count -eq 0) { Stop-GateRun $name ($script:publishNoLineFormat -f $script:publishCommand, $script:publishAppOption, $workflowPath) }
+    if (-not $prefix.Count) { Stop-GateRun $name ($script:publishNoLineFormat -f $script:publishCommand, $script:publishAppOption, $workflowPath) }
     if (-not (Test-GatePath -Path (Join-Path $workingDirectory $messagesPath))) {
         Stop-GateRun $name ($script:publishNoMessagesFormat -f $messagesPath, $workingDirectory)
     }
@@ -103,10 +111,10 @@ function Test-PublishCommandLine([string]$name, [string]$workflowPath, [string]$
 }
 
 function Test-PlaywrightBrowsersInstalled([string[]]$dryRunLines) {
-    $pattern = '^\s*' + [regex]::Escape($script:playwrightLocationLabel) + '\s*(\S.*?)\s*$'
-    $locations = @($dryRunLines | ForEach-Object { if ($_ -match $pattern) { $Matches[1] } })
-    if ($locations.Count -eq 0) { return $false }
-    return @($locations | Where-Object { -not (Test-GateFile -Path (Join-Path $_ $script:playwrightCompleteMarker)) }).Count -eq 0
+    $pattern = [regex]::new(($script:playwrightLocationFormat -f [regex]::Escape($script:playwrightLocationLabel)), [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $locations = @($dryRunLines | ForEach-Object { $found = $pattern.Match($_); if ($found.Success) { $found.Groups[$script:playwrightLocationGroup].Value } })
+    if (-not $locations.Count) { return $false }
+    return -not @($locations | Where-Object { -not (Test-GateFile -Path (Join-Path $_ $script:playwrightCompleteMarker)) }).Count
 }
 
 function Install-PlaywrightBrowser([string]$name, [scriptblock]$dryRun, [scriptblock]$install) {

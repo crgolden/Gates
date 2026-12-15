@@ -2,8 +2,10 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$RepoPath)
 Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-$InformationPreference = 'Continue'
+$ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
+$InformationPreference = [Management.Automation.ActionPreference]::Continue
+$script:landingRefusedLine = 'NOT RECORDED: {0}'
+$script:landingRefusedExitCode = 1
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')
 . (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
@@ -22,7 +24,7 @@ $InformationPreference = 'Continue'
 
 $landed = Invoke-GateLanding -RepoPath ([IO.Path]::GetFullPath($RepoPath)) -Now ([DateTimeOffset]::UtcNow)
 if ($landed.Refusal) {
-    Write-Output "NOT RECORDED: $($landed.Refusal)"
-    exit 1
+    Write-Output ($script:landingRefusedLine -f $landed.Refusal)
+    exit $script:landingRefusedExitCode
 }
 Write-Output (Format-GateLandingLine -Record $landed.Record)

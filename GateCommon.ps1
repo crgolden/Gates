@@ -1,10 +1,13 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
-foreach ($libraryFile in Get-GateChildFile -Path $PSScriptRoot -Filter 'Gate*.ps1') {
+$script:libraryModuleFilter = 'Gate*.ps1'
+$script:libraryParseFailure = 'GATE: FAILED (the gate library does not load: {0}:{1} {2})'
+foreach ($libraryFile in Get-GateChildFile -Path $PSScriptRoot -Filter $script:libraryModuleFilter) {
     $parseErrors = $null
     $null = [Management.Automation.Language.Parser]::ParseInput((Read-GateFileText -Path $libraryFile), [ref]$null, [ref]$parseErrors)
     if ($parseErrors) {
-        throw "GATE: FAILED (the gate library does not load: $([IO.Path]::GetFileName($libraryFile)):$($parseErrors[0].Extent.StartLineNumber) $($parseErrors[0].Message))"
+        $firstError, $null = $parseErrors
+        throw ($script:libraryParseFailure -f [IO.Path]::GetFileName($libraryFile), $firstError.Extent.StartLineNumber, $firstError.Message)
     }
 }
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')

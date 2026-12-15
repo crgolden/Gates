@@ -43,6 +43,13 @@ $script:scriptsBlockPattern = '"' + [regex]::Escape($script:scriptsKey) + '"\s*:
 $script:ciScriptNamePattern = [regex]::Escape($script:ciScriptSuffix) + '$'
 $script:ciConfigurationPattern = [regex]::Escape($script:configurationOption) + '(?:=|\s+)' + [regex]::Escape($script:ciConfiguration) + '(?![\w-])'
 $script:angularCiPattern = '^\s*"' + [regex]::Escape($script:ciConfiguration) + '"\s*:\s*\{'
+$script:repoPathSeparators = [char[]]@('\', '/')
+$script:repoRootFileDepth = 2
+$script:scriptsBlockEndPattern = '^\s*\}'
+$script:packageScriptPattern = '^\s*"(?<name>(?:[^"\\]|\\.)*)"\s*:\s*"(?<command>(?:[^"\\]|\\.)*)"'
+$script:localRunValueGroup = 'value'
+$script:packageScriptNameGroup = 'name'
+$script:packageScriptCommandGroup = 'command'
 
 function Test-LocalRunFile([string]$Path) {
     $name = [IO.Path]::GetFileName($Path)
@@ -50,16 +57,16 @@ function Test-LocalRunFile([string]$Path) {
 }
 
 function Get-RunnerStrictnessCiLine([string[]]$Lines) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $code = ConvertTo-CommentStrippedLine -line $Lines[$i]
         if ($code -match $script:runnerStrictnessPattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:runnerKeyedOnCiCategory -Disposition $script:useConstantDisposition -Raw $Lines[$i]
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:runnerKeyedOnCiCategory -Disposition $script:useConstantDisposition -Raw $Lines[$i]
         }
     }
 }
 
 function Test-WorkflowPath([string]$RelPath) {
-    @($RelPath.Split([char[]]@('\', '/')) | Where-Object { $_ -eq $script:workflowFolder }).Count -gt 0
+    [bool]@($RelPath.Split($script:repoPathSeparators) | Where-Object { $_ -eq $script:workflowFolder }).Count
 }
 
 function ConvertTo-LocalRunFinding([int]$Line, [string]$Category, [string]$Disposition, [string]$Raw) {
@@ -67,61 +74,63 @@ function ConvertTo-LocalRunFinding([int]$Line, [string]$Category, [string]$Dispo
 }
 
 function Get-GateScriptCiLine([string[]]$Lines) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if ($line -match $script:commentedLinePattern) { continue }
+        $environment = [regex]::Match($line, $script:gateScriptEnvironmentPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
         if ($line -match $script:gateScriptCiPattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:gateSetsCiCategory -Disposition $script:removeDisposition -Raw $line
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:gateSetsCiCategory -Disposition $script:removeDisposition -Raw $line
         }
-        elseif ($line -match $script:gateScriptEnvironmentPattern -and $Matches['value'] -cnotmatch $script:developmentValuePattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:gateEnvironmentCategory -Disposition $script:useDevelopmentDisposition -Raw $line
+        elseif ($environment.Success -and $environment.Groups[$script:localRunValueGroup].Value -cnotmatch $script:developmentValuePattern) {
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:gateEnvironmentCategory -Disposition $script:useDevelopmentDisposition -Raw $line
         }
     }
 }
 
 function Get-GateManifestCiLine([string[]]$Lines) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if ($line -match $script:commentedLinePattern) { continue }
         if ($line -match $script:manifestCiPattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:gateSetsCiCategory -Disposition $script:removeDisposition -Raw $line
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:gateSetsCiCategory -Disposition $script:removeDisposition -Raw $line
         }
         $environment = [regex]::Matches($line, $script:manifestEnvironmentPattern)
-        if (@($environment | Where-Object { $_.Groups['value'].Value -cnotmatch $script:developmentValuePattern }).Count) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:gateEnvironmentCategory -Disposition $script:useDevelopmentDisposition -Raw $line
+        if (@($environment | Where-Object { $_.Groups[$script:localRunValueGroup].Value -cnotmatch $script:developmentValuePattern }).Count) {
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:gateEnvironmentCategory -Disposition $script:useDevelopmentDisposition -Raw $line
         }
     }
 }
 
 function Get-PackageScriptCiLine([string[]]$Lines) {
     $inScripts = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if (-not $inScripts) {
             $inScripts = $line -match $script:scriptsBlockPattern
             continue
         }
-        if ($line -match '^\s*\}') { $inScripts = $false; continue }
-        if ($line -notmatch '^\s*"(?<name>(?:[^"\\]|\\.)*)"\s*:\s*"(?<command>(?:[^"\\]|\\.)*)"') { continue }
-        if ($Matches['name'] -match $script:ciScriptNamePattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:scriptNamedCiCategory -Disposition $script:renameToE2eDisposition -Raw $line
+        if ($line -match $script:scriptsBlockEndPattern) { $inScripts = $false; continue }
+        $entry = [regex]::Match($line, $script:packageScriptPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if (-not $entry.Success) { continue }
+        if ($entry.Groups[$script:packageScriptNameGroup].Value -match $script:ciScriptNamePattern) {
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:scriptNamedCiCategory -Disposition $script:renameToE2eDisposition -Raw $line
         }
-        elseif ($Matches['command'] -match $script:ciConfigurationPattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:scriptRunsCiCategory -Disposition $script:useE2eConfigurationDisposition -Raw $line
+        elseif ($entry.Groups[$script:packageScriptCommandGroup].Value -match $script:ciConfigurationPattern) {
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:scriptRunsCiCategory -Disposition $script:useE2eConfigurationDisposition -Raw $line
         }
     }
 }
 
 function Get-AngularCiConfigurationLine([string[]]$Lines) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         if ($Lines[$i] -match $script:angularCiPattern) {
-            ConvertTo-LocalRunFinding -Line ($i + 1) -Category $script:angularCiCategory -Disposition $script:useE2eConfigurationDisposition -Raw $Lines[$i]
+            ConvertTo-LocalRunFinding -Line ($i + $script:firstLineNumber) -Category $script:angularCiCategory -Disposition $script:useE2eConfigurationDisposition -Raw $Lines[$i]
         }
     }
 }
 
 function Test-RepoRootFile([string]$RelPath) {
-    $RelPath.Split([char[]]@('\', '/')).Count -eq 2
+    $RelPath.Split($script:repoPathSeparators).Count -eq $script:repoRootFileDepth
 }
 
 function Get-LocalRunFileFinding([string]$RelPath, [string]$Name, [string[]]$Lines) {
@@ -136,6 +145,7 @@ function Get-LocalRunFinding([string]$Name, [string[]]$Lines, [bool]$AtRepoRoot)
     if ($Name -eq $script:angularManifestName) { Get-AngularCiConfigurationLine -Lines $Lines; return }
     if ($Name -match $script:runnerConfigPattern) { Get-RunnerStrictnessCiLine -Lines $Lines; return }
     if ($Name -eq $script:ciEnvironmentFileName) {
-        ConvertTo-LocalRunFinding -Line 1 -Category $script:environmentFileCiCategory -Disposition $script:useE2eEnvironmentDisposition -Raw $(if ($Lines.Count) { $Lines[0] } else { $Name })
+        $firstLine, $null = $Lines
+        ConvertTo-LocalRunFinding -Line $script:firstLineNumber -Category $script:environmentFileCiCategory -Disposition $script:useE2eEnvironmentDisposition -Raw $(if ($Lines.Count) { $firstLine } else { $Name })
     }
 }

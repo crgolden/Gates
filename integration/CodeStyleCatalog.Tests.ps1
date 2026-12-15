@@ -122,6 +122,6 @@ Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
         (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:machineBranchRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandFailed
     }
     It 'control: -Only naming a rule with no finding exits 0' {
-        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:testDataRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandSucceeded
+        (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:constantAliasRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandSucceeded
     }
 }

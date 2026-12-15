@@ -8,9 +8,15 @@ $script:hexTokenBytes = 16
 $script:hexDigitsPerByte = 2
 $script:largestBlankWidth = 8
 $script:blankCharacter = [char]0x20
+$script:hexTokenStart = 0
+$script:firstLetter = [int][char]'a'
+$script:letterAfterLast = [int][char]'z' + 1
+$script:firstTokenPosition = 1
+$script:smallestBlankWidth = 1
+$script:blankWidthAfterLargest = $script:largestBlankWidth + 1
 
 function Get-HexToken([int]$Length = $script:hexTokenBytes * $script:hexDigitsPerByte) {
-    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes([int][Math]::Ceiling($Length / $script:hexDigitsPerByte))).Substring(0, $Length)
+    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes([int][Math]::Ceiling($Length / $script:hexDigitsPerByte))).Substring($script:hexTokenStart, $Length)
 }
 
 function ConvertTo-FixtureJson([Parameter(ValueFromPipeline)]$InputObject) {
@@ -18,14 +24,14 @@ function ConvertTo-FixtureJson([Parameter(ValueFromPipeline)]$InputObject) {
 }
 
 function Get-LowercaseToken([int]$Length = $script:generatedTokenLength) {
-    -join (1..$Length | ForEach-Object { [char](Get-Random -Minimum ([int][char]'a') -Maximum ([int][char]'z' + 1)) })
+    -join ($script:firstTokenPosition..$Length | ForEach-Object { [char](Get-Random -Minimum $script:firstLetter -Maximum $script:letterAfterLast) })
 }
 
 function Get-UppercaseToken([int]$Length = $script:generatedTokenLength) {
     (Get-LowercaseToken -Length $Length).ToUpperInvariant()
 }
 
-function Get-BlankLine([int]$Width = (Get-Random -Minimum 1 -Maximum ($script:largestBlankWidth + 1))) {
+function Get-BlankLine([int]$Width = (Get-Random -Minimum $script:smallestBlankWidth -Maximum $script:blankWidthAfterLargest)) {
     [string]::new($script:blankCharacter, $Width)
 }
 

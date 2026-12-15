@@ -175,7 +175,7 @@ function Get-TimeoutFilePattern([string]$Extension) {
 
 function Test-BracketedMatch([string]$Code, [string]$Pattern, [int]$Depth) {
     foreach ($match in [regex]::Matches($Code, $Pattern)) {
-        if ($Depth + (Get-BracketBalance -Code $Code.Substring(0, $match.Index)) -gt 0) { return $true }
+        if ($Depth + (Get-BracketBalance -Code $Code.Remove($match.Index)) -gt $script:balancedDepth) { return $true }
     }
     $false
 }
@@ -197,11 +197,11 @@ function Get-TimeoutFileFinding([string[]]$Lines, [string]$Extension, [string]$A
     $patterns = Get-TimeoutFilePattern -Extension $Extension
     if (-not $patterns) { return }
     if (-not (Test-TextHoldsKeyword -Lines $Lines -Keywords $patterns.Keywords)) { return }
-    $depth = 0
+    $depth = $script:balancedDepth
     foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $code = Get-TimeoutCodeLine -Line $Lines[$i] -Extension $Extension
         $finding = Get-TimeoutLineFinding -Patterns $patterns -Code $code -Depth $depth
-        $depth = [Math]::Max(0, $depth + (Get-BracketBalance -Code $code))
-        if ($finding) { [pscustomobject]@{ Line = $i + 1; Raw = $Lines[$i].Trim(); Category = $finding.Category; Disposition = $finding.Disposition } }
+        $depth = [Math]::Max($script:balancedDepth, $depth + (Get-BracketBalance -Code $code))
+        if ($finding) { [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $Lines[$i].Trim(); Category = $finding.Category; Disposition = $finding.Disposition } }
     }
 }

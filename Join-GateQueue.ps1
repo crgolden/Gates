@@ -8,8 +8,13 @@ param(
     [switch] $Leave
 )
 Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-$InformationPreference = 'Continue'
+$ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
+$InformationPreference = [Management.Automation.ActionPreference]::Continue
+$script:queueLeftLine = 'GATE QUEUE: owner {0} left the queue'
+$script:queueRepoUnnamed = 'name the repo this session will gate: -Repo <Repo>'
+$script:queuePlaceLine = 'GATE QUEUE: owner {0} is number {1} for {2}'
+$script:queueRefusedExitCode = 1
+$script:queueUnnamedProcessId = 0
 . (Join-Path $PSScriptRoot 'GateOutput.ps1')
 . (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
@@ -18,24 +23,24 @@ $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'GateSettings.ps1')
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 if ([string]::IsNullOrWhiteSpace($SessionId)) { $SessionId = Get-GateOwner }
-if ($OwnerProcessId -le 0) { $OwnerProcessId = [int](Get-GateOwnerProcessId) }
+if ($OwnerProcessId -le $script:queueUnnamedProcessId) { $OwnerProcessId = [int](Get-GateOwnerProcessId) }
 
 if ($Leave) {
-    $queue = @(Get-GateQueue)
-    $wasHead = $queue.Count -and [string]::Equals([string]$queue[0].sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)
+    $head, $null = @(Get-GateQueue)
+    $wasHead = $null -ne $head -and [string]::Equals([string]$head.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)
     Remove-FromGateQueue -SessionId $SessionId
-    Write-Output "GATE QUEUE: owner $SessionId left the queue"
+    Write-Output ($script:queueLeftLine -f $SessionId)
     if ($wasHead -and -not (Get-GateSlotHolder)) { Write-GateQueueNext -From $SessionId }
 } elseif (-not $Show) {
-    if ([string]::IsNullOrWhiteSpace($Repo)) { throw 'name the repo this session will gate: -Repo <Repo>' }
+    if ([string]::IsNullOrWhiteSpace($Repo)) { throw $script:queueRepoUnnamed }
     $resolved = @(Resolve-GateQueueHead -Queue @(Get-GateQueue) -Now ([DateTimeOffset]::UtcNow) -Expiry (Get-GateQueueHeadExpiry))
     $refusal = Get-GateQueueJoinRefusal -Holder (Get-GateSlotHolder) -Queue $resolved -SessionId $SessionId
     if ($refusal) {
         Write-Output $refusal
-        exit 1
+        exit $script:queueRefusedExitCode
     }
     $place = Join-GateQueue -SessionId $SessionId -Repo $Repo -ProcessId $OwnerProcessId
-    Write-Output "GATE QUEUE: owner $SessionId is number $place for $Repo"
+    Write-Output ($script:queuePlaceLine -f $SessionId, $place, $Repo)
 }
 Write-Output (Format-GateSlotLine -Holder (Get-GateSlotHolder))
 Write-Output (Format-GateQueue -Entries @(Get-GateQueue))

@@ -27,6 +27,17 @@ $script:pathlibParentChain = 'Path\(\s*__file__\s*\)(?:\.(?:resolve|absolute)\(\
 $script:ownLocation = '\$PSScriptRoot|\$PSCommandPath|__file__|__dirname|import\.meta\.(?:url|dirname)|' + $script:shellOwnLocation
 $script:machineVariableAlternation = '(?:' + ($script:machineVariables -join '|') + ')'
 $script:machineRead = '\$env:' + $script:machineVariableAlternation + '\b|os\.environ(?:\.get)?\s*[\[(]\s*[''"]' + $script:machineVariableAlternation + '[''"]|os\.getenv\s*\(\s*[''"]' + $script:machineVariableAlternation + '[''"]|socket\.gethostname\s*\(|platform\.node\s*\(|getpass\.getuser\s*\(|Environment\.(?:MachineName|UserName|UserDomainName)\b|\bos\.(?:hostname|userInfo)\s*\(|process\.env\.' + $script:machineVariableAlternation + '\b'
+$script:powerShellParentCommand = 'Split-Path'
+$script:powerShellChainAnchorGroup = 'anchor'
+$script:powerShellCommandPathAnchor = '$PSCommandPath'
+$script:pythonParentCall = 'dirname'
+$script:pathlibParentsGroup = 'parents'
+$script:pathlibParentProperty = 'parent'
+$script:pathlibIndexGroup = 'index'
+$script:ownFolderStep = 1
+$script:noUpwardStep = 0
+$script:folderSeparators = [char[]]@('\', '/')
+$script:currentFolderMark = '.'
 $script:comparison = '\s-[ci]?(?:eq|ne|like|notlike|match|notmatch|in|notin|contains|notcontains)\b|[!=]==?|\bswitch\b|\bnot\s+in\b|\bin\s*[(\[{]|\.Equals\s*\(|\.(?:startsWith|StartsWith|endsWith|EndsWith|includes|Contains)\s*\('
 
 function Test-WhereItRunsCommentLine([string]$Line, [string]$Extension) {
@@ -37,46 +48,47 @@ function Test-WhereItRunsCommentLine([string]$Line, [string]$Extension) {
 function Get-UpwardStepCount([string]$Line) {
     $steps = [regex]::Matches($Line, $script:parentSegment).Count
     foreach ($chain in [regex]::Matches($Line, $script:powerShellParentChain)) {
-        $parents = [regex]::Matches($chain.Value, 'Split-Path').Count
-        $steps += if ($chain.Groups['anchor'].Value -eq '$PSCommandPath') { $parents - 1 } else { $parents }
+        $parents = [regex]::Matches($chain.Value, $script:powerShellParentCommand).Count
+        $steps += if ($chain.Groups[$script:powerShellChainAnchorGroup].Value -eq $script:powerShellCommandPathAnchor) { $parents - $script:ownFolderStep } else { $parents }
     }
     foreach ($chain in [regex]::Matches($Line, $script:pythonParentChain)) {
-        $steps += [regex]::Matches($chain.Value, 'dirname').Count - 1
+        $steps += [regex]::Matches($chain.Value, $script:pythonParentCall).Count - $script:ownFolderStep
     }
     foreach ($chain in [regex]::Matches($Line, $script:shellParentChain)) {
-        $steps += [regex]::Matches($chain.Value, $script:shellDirectoryCommand).Count - 1
+        $steps += [regex]::Matches($chain.Value, $script:shellDirectoryCommand).Count - $script:ownFolderStep
     }
     foreach ($chain in [regex]::Matches($Line, $script:pathlibParentChain)) {
-        $parents = [regex]::Matches($chain.Groups['parents'].Value, 'parent').Count
-        $steps += [math]::Max(0, $parents - 1)
-        if ($chain.Groups['index'].Success) { $steps += [int]$chain.Groups['index'].Value + [math]::Min(1, $parents) }
+        $parents = [regex]::Matches($chain.Groups[$script:pathlibParentsGroup].Value, $script:pathlibParentProperty).Count
+        $steps += [math]::Max($script:noUpwardStep, $parents - $script:ownFolderStep)
+        $index = $chain.Groups[$script:pathlibIndexGroup]
+        if ($index.Success) { $steps += [int]$index.Value + [math]::Min($script:ownFolderStep, $parents) }
     }
     return $steps
 }
 
 function Get-FolderDepth([string]$RelativeFolder) {
-    @($RelativeFolder.Split([char[]]@('\', '/')) | Where-Object { $_ -and $_ -ne '.' }).Count
+    @($RelativeFolder.Split($script:folderSeparators) | Where-Object { $_ -and $_ -ne $script:currentFolderMark }).Count
 }
 
 function Get-RepoClimbFinding([string[]]$Lines, [int]$Depth, [string]$Extension) {
     if ($script:repoClimbExtensions -notcontains $Extension) { return }
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if ((Test-WhereItRunsCommentLine -Line $line -Extension $Extension) -or $line -notmatch $script:ownLocation) { continue }
         if ((Get-UpwardStepCount -Line $line) -gt $Depth) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line.Trim(); Category = $script:repoClimbCategory; Disposition = $script:repoClimbDisposition }
+            [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $line.Trim(); Category = $script:repoClimbCategory; Disposition = $script:repoClimbDisposition }
         }
     }
 }
 
 function Get-MachineBranchFinding([string[]]$Lines, [string]$Extension) {
     if ($script:machineBranchExtensions -notcontains $Extension) { return }
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if (Test-WhereItRunsCommentLine -Line $line -Extension $Extension) { continue }
         $branches = if ($Extension -eq $script:shellExtension) { $line -cmatch $script:shellMachineRead -and $line -match $script:shellComparison } else { $line -match $script:machineRead -and $line -match $script:comparison }
         if ($branches) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line.Trim(); Category = $script:machineBranchCategory; Disposition = $script:machineBranchDisposition }
+            [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $line.Trim(); Category = $script:machineBranchCategory; Disposition = $script:machineBranchDisposition }
         }
     }
 }

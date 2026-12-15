@@ -10,11 +10,11 @@ BeforeAll {
 Describe 'GateRow' {
     It 'renders as the gate table line, with the step seconds when it has them' {
         $name, $verdict, $detail, $seconds = (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken), (Get-GeneratedNumber)
-        "$([GateRow]::new($name, $verdict, $detail, $seconds))" | Should -BeExactly ([GateRow]::RowFormat -f $name, $verdict, $detail, ([GateRow]::TimingFormat -f $seconds))
+        "$([GateRow]::new($name, $verdict, $detail, $seconds))" | Should -BeExactly ($script:gateRowFormat -f $name, $verdict, $detail, ($script:gateRowTimingFormat -f $seconds))
     }
     It 'control: a row with no seconds renders with no timing' {
         $name, $verdict, $detail = (Get-LowercaseToken), (Get-UppercaseToken), (Get-LowercaseToken)
-        "$([GateRow]::new($name, $verdict, $detail, $null))" | Should -BeExactly ([GateRow]::RowFormat -f $name, $verdict, $detail, $null)
+        "$([GateRow]::new($name, $verdict, $detail, $null))" | Should -BeExactly ($script:gateRowFormat -f $name, $verdict, $detail, $null)
     }
 }
 

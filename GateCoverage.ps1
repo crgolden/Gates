@@ -9,6 +9,8 @@ $script:sonarFileClose = '  </file>'
 $script:sonarCoverageClose = '</coverage>'
 $script:sonarCovered = 'true'
 $script:sonarUncovered = 'false'
+$script:coberturaClassPath = '//class'
+$script:coberturaLinePath = 'lines/line'
 
 function Get-CoberturaPath([string]$Report) {
     "$Report$script:coberturaSuffix"
@@ -17,7 +19,7 @@ function Get-CoberturaPath([string]$Report) {
 function Get-CoverageRelativePath([string]$Name, [string]$Source, [string]$Root) {
     $full = if ([IO.Path]::IsPathRooted($Name) -or -not $Source) { $Name } else { [IO.Path]::Combine($Source, $Name) }
     $full = [IO.Path]::GetFullPath($full)
-    $relative = if ($full.StartsWith($Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { $full.Substring($Root.Length + 1) } else { $full }
+    $relative = if ($full.StartsWith($Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { [IO.Path]::GetRelativePath($Root, $full) } else { $full }
     return $relative -replace '\\', '/'
 }
 
@@ -25,12 +27,12 @@ function ConvertTo-CoverageLineMap([string]$Cobertura, [string]$RepoRoot) {
     $root = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
     $files = [Collections.Generic.SortedDictionary[string, Collections.Generic.SortedDictionary[int, bool]]]::new([StringComparer]::Ordinal)
     $report = [xml]$Cobertura
-    $source = @($report.SelectNodes($script:coberturaSourcePath) | ForEach-Object { $_.InnerText } | Where-Object { $_ }) | Select-Object -First 1
-    foreach ($class in @($report.SelectNodes('//class'))) {
+    $source, $null = @($report.SelectNodes($script:coberturaSourcePath) | ForEach-Object { $_.InnerText } | Where-Object { $_ })
+    foreach ($class in @($report.SelectNodes($script:coberturaClassPath))) {
         $relative = Get-CoverageRelativePath -Name ([string]$class.filename) -Source ([string]$source) -Root $root
         if (-not $files.ContainsKey($relative)) { $files[$relative] = [Collections.Generic.SortedDictionary[int, bool]]::new() }
         $lines = $files[$relative]
-        foreach ($line in @($class.SelectNodes('lines/line'))) {
+        foreach ($line in @($class.SelectNodes($script:coberturaLinePath))) {
             $number = [int]$line.number
             $lines[$number] = ([long]$line.hits -gt $script:coberturaNoHits) -or ($lines.ContainsKey($number) -and $lines[$number])
         }

@@ -174,7 +174,7 @@ Describe 'The shared TypeScript generator is the testing entry of a scope the ne
         $client = Join-Path -Path $script:npmWorkspace -ChildPath $script:repo -AdditionalChildPath "$(Get-LowercaseToken).$(Get-LowercaseToken)"
         $routedUrl = [UriBuilder]::new([Uri]::UriSchemeHttps, (Get-LowercaseToken)).Uri
         $publicUrl = [UriBuilder]::new([Uri]::UriSchemeHttps, $script:publicNpmRegistry).Uri
-        $script:files[(Join-Path $client $script:npmrcFile)] = @("$script:routedScope`:$script:npmRegistryKey=$routedUrl", "$script:publicScope`:$script:npmRegistryKey=$publicUrl") -join "`n"
+        $script:files[(Join-Path $client $script:generatorNpmrcFile)] = @("$script:routedScope`:$script:generatorRegistryKey=$routedUrl", "$script:publicScope`:$script:generatorRegistryKey=$publicUrl") -join "`n"
         $script:specPath = Join-Path -Path $client -ChildPath (Get-LowercaseToken) -AdditionalChildPath "$(Get-LowercaseToken)$(Get-First $script:specMarks)$script:typeScriptExtension"
         $script:specRelative = [IO.Path]::GetRelativePath($script:npmWorkspace, $script:specPath)
     }
@@ -199,7 +199,7 @@ import {{ {0}, {1} as {2} }} from '{3}/{4}/{5}';
     }
 }
 
-Describe 'Invoke-TestDataFileScan sweeps TypeScript in the unit and e2e areas only' {
+Describe 'Invoke-TestDataFileScan sweeps TypeScript in every area but configuration' {
     BeforeAll {
         function Get-AreaRow([string]$Area) {
             $lines = @((@'
@@ -219,14 +219,14 @@ Describe 'Invoke-TestDataFileScan sweeps TypeScript in the unit and e2e areas on
     It 'control: the same line in a test config is configuration, not test data' {
         Get-AreaRow -Area $script:scanConfigArea | Should -BeNullOrEmpty
     }
-    It 'control: the same line in an integration test is outside the TypeScript sweep' {
-        Get-AreaRow -Area $script:scanIntegrationArea | Should -BeNullOrEmpty
+    It 'must-fire: the same line in an integration test' {
+        (Get-AreaRow -Area $script:scanIntegrationArea).Category | Should -Be $script:magicStringCategory
     }
-    It 'control: the same line in a test helper outside the tiers is outside the TypeScript sweep' {
-        Get-AreaRow -Area $script:scanOtherTestArea | Should -BeNullOrEmpty
+    It 'must-fire: the same line in a test helper outside the tiers' {
+        (Get-AreaRow -Area $script:scanOtherTestArea).Category | Should -Be $script:magicStringCategory
     }
-    It 'control: the same TypeScript line in production code is no test data' {
-        Get-AreaRow -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    It 'must-fire: the same TypeScript line in production code' {
+        (Get-AreaRow -Area $script:scanProductionArea).Category | Should -Be $script:magicStringCategory
     }
 }
 
@@ -342,7 +342,66 @@ def {0}{1}(monkeypatch):
     assert {0}.{1} == '{2}'
 '@ -f $script:pyModule, $script:pyConstant, $script:pyValue)) | Should -BeNullOrEmpty
     }
-    It 'control: the same Python line in production code is no test data' {
-        Get-PyRow -Lines @($script:pyTest, $script:pyAssert) -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    It 'must-fire: the same Python line in production code' {
+        (Get-PyRow -Lines @($script:pyTest, $script:pyAssert) -Area $script:scanProductionArea).Category | Should -Contain $script:magicStringCategory
+    }
+    It 'must-fire: a production number outside a constant definition' {
+        (Get-PyRow -Lines @($script:pyTest, (@'
+    return {0}
+'@ -f (Get-GeneratedNumber))) -Area $script:scanProductionArea).Category | Should -Be @($script:magicNumberCategory)
+    }
+    It 'control: a production module constant defines its literal' {
+        Get-PyRow -Lines ((@'
+{0} = "{1}"
+{0}_{0}: int = {2}
+'@ -f $script:pyConstant, $script:pyValue, (Get-GeneratedNumber)) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    }
+    It 'control: an indented class constant defines its literal' {
+        Get-PyRow -Lines ((@'
+class {0}:
+    {1} = "{2}"
+'@ -f $script:pyCall, $script:pyConstant, $script:pyValue) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a constant holding a lambda is a function, not a constant' {
+        (Get-PyRow -Lines ((@'
+{0} = lambda: "{1}"
+'@ -f $script:pyConstant, $script:pyValue) -split "`n") -Area $script:scanProductionArea).Category | Should -Be @($script:magicStringCategory)
+    }
+    It 'control: a production constant spanning bracketed lines defines every literal in it' {
+        Get-PyRow -Lines ((@'
+{0} = (
+    "{1}",
+    {2},
+)
+'@ -f $script:pyConstant, $script:pyValue, (Get-GeneratedNumber)) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    }
+    It 'control: a production constant holding a triple-quoted block defines its body' {
+        Get-PyRow -Lines ((@'
+{0} = """
+"{1}" {2}
+"""
+'@ -f $script:pyConstant, $script:pyValue, (Get-GeneratedNumber)) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    }
+    It 'must-fire: a production triple-quoted block outside a constant is one literal' {
+        $lines = (@'
+{0}("""
+{1} {1}
+""")
+'@ -f $script:pyCall, $script:pyValue) -split "`n"
+        (Get-PyRow -Lines $lines -Area $script:scanProductionArea).Line | Should -Be @($script:firstLineNumber)
+    }
+    It 'must-fire: the line after a production constant closes' {
+        $lines = (@'
+{0} = (
+    "{1}",
+)
+{2}("{1}")
+'@ -f $script:pyConstant, $script:pyValue, $script:pyCall) -split "`n"
+        (Get-PyRow -Lines $lines -Area $script:scanProductionArea).Line | Should -Be @($lines.Count)
+    }
+    It 'control: a constant definition in a test file is still test data' {
+        (Get-PyRow -Lines @((@'
+{0} = "{1}"
+'@ -f $script:pyConstant, $script:pyValue))).Category | Should -Contain $script:magicStringCategory
     }
 }

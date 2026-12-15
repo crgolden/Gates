@@ -64,10 +64,10 @@ function Test-LoggingMatch([string]$Code, [string]$Pattern, [bool]$Caseless) {
 }
 
 function Get-ScriptLoggingFinding([string[]]$Lines, [string]$Writes) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $code = ConvertTo-TsLiteralBlankedLine -line (ConvertTo-CommentStrippedLine -line $Lines[$i])
-        if ($code -cmatch $script:consoleCallPattern) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleCallCategory; continue }
-        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $false) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
+        if ($code -cmatch $script:consoleCallPattern) { ConvertTo-LoggingFinding -Line ($i + $script:firstLineNumber) -Raw $Lines[$i] -Category $script:consoleCallCategory; continue }
+        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $false) { ConvertTo-LoggingFinding -Line ($i + $script:firstLineNumber) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
     }
 }
 
@@ -75,8 +75,8 @@ function Get-HashLoggingFinding([string[]]$Lines, [string]$Extension, [string]$L
     $caseless = $script:powerShellExtensions -contains $Extension
     foreach ($i in @(Get-LaunchScanLineIndex -Extension $Extension -Lines $Lines)) {
         $code = ConvertTo-QuoteBlankedCodeLine -Line $Lines[$i] -CommentMark $script:hashCommentMark
-        if (Test-LoggingMatch -Code $code -Pattern $Logging -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:loggingCallCategory; continue }
-        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + 1) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
+        if (Test-LoggingMatch -Code $code -Pattern $Logging -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + $script:firstLineNumber) -Raw $Lines[$i] -Category $script:loggingCallCategory; continue }
+        if (Test-LoggingMatch -Code $code -Pattern $Writes -Caseless $caseless) { ConvertTo-LoggingFinding -Line ($i + $script:firstLineNumber) -Raw $Lines[$i] -Category $script:consoleWriteCategory -Disposition $script:consoleAdapterDisposition }
     }
 }
 

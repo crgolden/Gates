@@ -382,20 +382,35 @@ Describe 'Get-PowerShellTestDataRow' {
     }
 
     It 'must-row: a file the filter names, in a test area' {
-        Mock Test-TestDataArea { $true }
+        Mock Test-ProductionDataArea { $false }
         (Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @($script:extension)).Rule |
             Should -Be $script:testDataRule
     }
-    It 'control: a file the filter names, in the production area' {
-        Mock Test-TestDataArea { $false }
-        Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @($script:extension) | Should -BeNullOrEmpty
+    It 'must-row: a file the filter names, in the production area' {
+        Mock Test-ProductionDataArea { $true }
+        (Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @($script:extension)).Rule |
+            Should -Be $script:testDataRule
+    }
+    It 'must-hand: a production file to the finding as production' {
+        Mock Test-ProductionDataArea { $true }
+        $script:production = [Collections.Generic.List[bool]]::new()
+        Mock Get-PowerShellTestDataFinding { $script:production.Add([bool]$Production) }
+        $null = Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @($script:extension)
+        $script:production | Should -Be @($true)
+    }
+    It 'control: a test-area file reaches the finding as no production' {
+        Mock Test-ProductionDataArea { $false }
+        $script:production = [Collections.Generic.List[bool]]::new()
+        Mock Get-PowerShellTestDataFinding { $script:production.Add([bool]$Production) }
+        $null = Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @($script:extension)
+        $script:production | Should -Be @($false)
     }
     It 'control: a file the filter does not name' {
-        Mock Test-TestDataArea { $true }
+        Mock Test-ProductionDataArea { $false }
         Get-PowerShellTestDataRow -Entries @(Get-ProductionEntry -Extension $script:extension) -ReadLines $script:readLines -Extensions @() | Should -BeNullOrEmpty
     }
     It 'must-hand: the file''s path to the finding' {
-        Mock Test-TestDataArea { $true }
+        Mock Test-ProductionDataArea { $false }
         $entry = Get-ProductionEntry -Extension $script:extension
         $script:paths = [Collections.Generic.List[string]]::new()
         Mock Get-PowerShellTestDataFinding { $script:paths.Add($RelPath) }

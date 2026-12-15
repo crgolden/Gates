@@ -32,6 +32,23 @@ $script:componentInlineStylesCategory = 'component-inline-styles'
 $script:styleBlockCategoryFormat = 'style-block-{0}'
 $script:useUtilitiesDisposition = 'use-utilities'
 $script:moveToThemeDisposition = 'move-to-theme'
+$script:cssBlockGroup = 1
+$script:cssNameGroup = 1
+$script:cssLineSplit = "`r?`n"
+$script:cssLineBreak = "`n"
+$script:cssTextStart = 0
+$script:cssNoQuote = [char]0
+$script:cssCommentClose = '*/'
+$script:cssCommentMarkWidth = 2
+$script:cssCommentLastOffset = 1
+$script:cssDeclarationSeparator = ':'
+$script:cssDeclarationParts = 2
+$script:cssWhitespaceRun = '\s+'
+$script:cssSelectorSpacing = ' '
+$script:cssLastOffset = 1
+$script:cssNextCharacter = 1
+$script:cssNameIndex = 0
+$script:cssValueIndex = 1
 
 function Join-CssAlternative([string[]]$Words) {
     '(?:' + (@($Words | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
@@ -65,34 +82,35 @@ function Get-ComponentInlineStyleFinding([string]$Raw, [string]$Area) {
 
 function Get-MarkupStyleBlock([string]$Text) {
     foreach ($match in [regex]::Matches($Text, $script:styleBlockPattern)) {
-        [pscustomobject]@{ Css = $match.Groups[1].Value; FirstLine = $script:cssFirstLine + ([regex]::Matches($Text.Substring(0, $match.Groups[1].Index), "`n")).Count }
+        $body = $match.Groups[$script:cssBlockGroup]
+        [pscustomobject]@{ Css = $body.Value; FirstLine = $script:cssFirstLine + ([regex]::Matches($Text.Substring($script:cssTextStart, $body.Index), $script:cssLineBreak)).Count }
     }
 }
 
 function Get-StyleFileFinding([string]$Extension, [string]$Text) {
-    $lines = $Text -split "`r?`n"
+    $lines = $Text -split $script:cssLineSplit
     $css = $Extension -eq $script:cssExtension
     $blocks = if ($css) { @([pscustomobject]@{ Css = $Text; FirstLine = $script:cssFirstLine }) } else { @(Get-MarkupStyleBlock -Text $Text) }
     foreach ($block in $blocks) {
         foreach ($finding in @(Get-CssRuleFourteenRow -css $block.Css -firstLine $block.FirstLine)) {
             $category = if ($css) { $finding.Category } else { $script:styleBlockCategoryFormat -f $finding.Category }
-            [pscustomobject]@{ Line = $finding.Line; Category = $category; Disposition = $finding.Disposition; Raw = $lines[$finding.Line - 1] }
+            [pscustomobject]@{ Line = $finding.Line; Category = $category; Disposition = $finding.Disposition; Raw = $lines[$finding.Line - $script:firstLineNumber] }
         }
     }
     if ($css) { return }
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if (Test-StyleAttribute -Line $lines[$i]) { [pscustomobject]@{ Line = $i + 1; Category = $script:styleAttributeCategory; Disposition = $script:useUtilitiesDisposition; Raw = $lines[$i] } }
+    for ($i = $script:firstLineIndex; $i -lt $lines.Count; $i++) {
+        if (Test-StyleAttribute -Line $lines[$i]) { [pscustomobject]@{ Line = $i + $script:firstLineNumber; Category = $script:styleAttributeCategory; Disposition = $script:useUtilitiesDisposition; Raw = $lines[$i] } }
     }
 }
 
 function Split-CssSelectorList([string]$selector) {
     $parts = [Collections.Generic.List[string]]::new()
-    $depth = 0
+    $depth = $script:balancedDepth
     $current = [Text.StringBuilder]::new()
     foreach ($character in $selector.ToCharArray()) {
         if ($character -eq '(' -or $character -eq '[') { $depth++ }
         elseif ($character -eq ')' -or $character -eq ']') { $depth-- }
-        if ($character -eq ',' -and $depth -eq 0) {
+        if ($character -eq ',' -and $depth -eq $script:balancedDepth) {
             $parts.Add($current.ToString().Trim())
             [void]$current.Clear()
             continue
@@ -113,7 +131,7 @@ function Test-CssTypeSelectorList([string]$selector) {
 function Get-CssThemeNameSet([string]$css) {
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($block in [regex]::Matches($css, $script:themeBlockPattern)) {
-        foreach ($name in [regex]::Matches($block.Groups[1].Value, $script:themeNamePattern)) { [void]$names.Add($name.Groups[1].Value) }
+        foreach ($name in [regex]::Matches($block.Groups[$script:cssBlockGroup].Value, $script:themeNamePattern)) { [void]$names.Add($name.Groups[$script:cssNameGroup].Value) }
     }
     return , $names
 }
@@ -125,11 +143,11 @@ function Get-CssRuleFourteenRow([string]$css, [int]$firstLine) {
     $buffer = [Text.StringBuilder]::new()
     $line = $firstLine
     $statementLine = $firstLine
-    $quote = [char]0
-    for ($k = 0; $k -lt $css.Length; $k++) {
+    $quote = $script:cssNoQuote
+    for ($k = $script:cssTextStart; $k -lt $css.Length; $k++) {
         $character = $css[$k]
-        if ($character -eq "`n") { $line++ }
-        if ($quote -ne [char]0) {
+        if ($character -eq $script:cssLineBreak) { $line++ }
+        if ($quote -ne $script:cssNoQuote) {
             $quote = Step-CssQuoted -character $character -quote $quote -buffer $buffer
             continue
         }
@@ -140,7 +158,7 @@ function Get-CssRuleFourteenRow([string]$css, [int]$firstLine) {
             continue
         }
         if ($character -eq '"' -or $character -eq "'") { $quote = $character }
-        if ([string]::IsNullOrWhiteSpace($buffer.ToString()) -and $character -notmatch '\s') { $statementLine = $line }
+        if ([string]::IsNullOrWhiteSpace($buffer.ToString()) -and $character -notmatch $script:cssWhitespaceRun) { $statementLine = $line }
         foreach ($finding in @(Step-CssStructure -character $character -buffer $buffer -stack $stack -themeNames $themeNames -statementLine $statementLine)) { $found.Add($finding) }
     }
     return $found
@@ -148,23 +166,25 @@ function Get-CssRuleFourteenRow([string]$css, [int]$firstLine) {
 
 function Step-CssQuoted([char]$character, [char]$quote, [Text.StringBuilder]$buffer) {
     [void]$buffer.Append($character)
-    if ($character -eq $quote) { return [char]0 }
+    if ($character -eq $quote) { return $script:cssNoQuote }
     return $quote
 }
 
 function Test-CssCommentOpen([string]$css, [int]$k) {
-    return $css[$k] -eq '/' -and $k + 1 -lt $css.Length -and $css[$k + 1] -eq '*'
+    $next = $k + $script:cssNextCharacter
+    return $css[$k] -eq '/' -and $next -lt $css.Length -and $css[$next] -eq '*'
 }
 
 function Skip-CssComment([string]$css, [int]$k) {
-    $close = $css.IndexOf('*/', $k + 2)
-    if ($close -lt 0) { $close = $css.Length - 2 }
-    return @{ Last = $close + 1; Lines = ([regex]::Matches($css.Substring($k, $close + 2 - $k), "`n")).Count }
+    $close = $css.IndexOf($script:cssCommentClose, $k + $script:cssCommentMarkWidth)
+    if ($close -lt $script:cssTextStart) { $close = $css.Length - $script:cssCommentMarkWidth }
+    $end = $close + $script:cssCommentMarkWidth
+    return @{ Last = $close + $script:cssCommentLastOffset; Lines = ([regex]::Matches($css.Substring($k, $end - $k), $script:cssLineBreak)).Count }
 }
 
 function Step-CssStructure([char]$character, [Text.StringBuilder]$buffer, [Collections.Generic.List[string]]$stack, $themeNames, [int]$statementLine) {
     if ($character -eq '{') {
-        $stack.Add(($buffer.ToString().Trim() -replace '\s+', ' '))
+        $stack.Add(($buffer.ToString().Trim() -replace $script:cssWhitespaceRun, $script:cssSelectorSpacing))
         [void]$buffer.Clear()
         return
     }
@@ -174,17 +194,17 @@ function Step-CssStructure([char]$character, [Text.StringBuilder]$buffer, [Colle
     }
     Get-CssStatementFinding -statement $buffer.ToString().Trim() -at $statementLine -stack $stack -themeNames $themeNames
     [void]$buffer.Clear()
-    if ($character -eq '}' -and $stack.Count -gt 0) { $stack.RemoveAt($stack.Count - 1) }
+    if ($character -eq '}' -and $stack.Count) { $stack.RemoveAt($stack.Count - $script:cssLastOffset) }
 }
 
 function Get-CssStatementFinding([string]$statement, [int]$at, [Collections.Generic.List[string]]$stack, $themeNames) {
     if ([string]::IsNullOrWhiteSpace($statement)) { return }
-    if ($stack.Count -eq 0) {
+    if (-not $stack.Count) {
         if (-not $statement.StartsWith($script:atRuleMark)) { [pscustomobject]@{ Line = $at; Category = $script:authoredStatementCategory; Disposition = $script:useUtilitiesDisposition } }
         return
     }
     if ($stack | Where-Object { $_ -match $script:configurationBlockPattern }) { return }
-    $selector = $stack[$stack.Count - 1]
+    $selector = $stack[$stack.Count - $script:cssLastOffset]
     if ($statement.StartsWith($script:customPropertyMark)) {
         if (-not (Test-SchemeRebinding -statement $statement -selector $selector -stack $stack -themeNames $themeNames)) {
             [pscustomobject]@{ Line = $at; Category = $script:customPropertyCategory; Disposition = $script:moveToThemeDisposition }
@@ -199,8 +219,9 @@ function Get-CssStatementFinding([string]$statement, [int]$at, [Collections.Gene
 }
 
 function Test-SchemeRebinding([string]$statement, [string]$selector, [Collections.Generic.List[string]]$stack, $themeNames) {
-    $name = ($statement -split ':', 2)[0].Trim()
-    $value = if ($statement.Contains(':')) { ($statement -split ':', 2)[1].Trim() }
+    $parts = $statement -split $script:cssDeclarationSeparator, $script:cssDeclarationParts
+    $name = $parts[$script:cssNameIndex].Trim()
+    $value = if ($statement.Contains($script:cssDeclarationSeparator)) { $parts[$script:cssValueIndex].Trim() }
     $inScheme = $stack | Where-Object { $_ -match $script:schemeMedia }
     return [bool]($selector -eq $script:rootSelector -and $inScheme -and $themeNames.Contains($name) -and -not ($value -and $value.StartsWith($script:varFunction)))
 }

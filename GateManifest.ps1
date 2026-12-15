@@ -180,6 +180,27 @@ $script:probeRuleFailedLine = "PROBE: FAILED (rule '{0}' exit {1})"
 $script:probeBehindLine = 'PROBE: FAILED ({0})'
 $script:probeNoTargetLine = "PROBE: FAILED (a probe runs one test definition, named by the file it lives in: -Only '<a test file under {0}>::<test>')"
 $script:probeRootJoin = ' | '
+$script:soleStepKind = 1
+$script:soleStepName = 1
+$script:workflowItemPattern = '^(?<indent>\s*)-\s+(?<key>[\w-]+):\s*(?<value>.*)$'
+$script:workflowKeyPattern = '^(?<indent>\s+)(?<key>[\w-]+):\s*(?<value>.*)$'
+$script:workflowKeyIndent = 2
+$script:workflowIndentGroup = 'indent'
+$script:workflowKeyGroup = 'key'
+$script:workflowValueGroup = 'value'
+$script:workflowNameKey = 'name'
+$script:workflowStepRunKey = 'run'
+$script:workflowValueQuotes = [char[]]@("'", '"')
+$script:commandProgramCount = 1
+$script:gateManifestModule = 'GateManifest.ps1'
+$script:probePathSeparator = '/'
+$script:projectSegmentIndex = 0
+$script:probeTargetParts = 2
+$script:probeRuleIndex = 1
+$script:noCount = 0
+$script:countGroup = 1
+$script:optionAbsent = 0
+$script:optionValueOffset = 1
 
 function Read-GateManifest([string]$RepoPath) {
     $path = Join-Path $RepoPath $script:gateManifestFile
@@ -226,7 +247,7 @@ function Test-ManifestUsesPowerShellModule($Manifest) {
     if (@($Manifest.Steps | Where-Object { $null -ne $_.Pester -or $_.ScriptAnalyzer }).Count) { return $true }
     if ($Manifest.Probe -isnot [Collections.IDictionary]) { return $false }
     $roots = $Manifest.Probe.Roots
-    return $null -ne $roots -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count -gt 0
+    return $null -ne $roots -and @($roots.Values | Where-Object { [string]::Equals([string]$_, $script:pesterRunner, [StringComparison]::Ordinal) }).Count
 }
 
 function Get-ManifestStepKind($Step) {
@@ -244,7 +265,7 @@ function Get-ManifestStepProblem($Step, [string[]]$Names, $Manifest) {
     $problems = [Collections.Generic.List[string]]::new()
     foreach ($key in @($Step.Keys | Where-Object { $_ -notin $script:gateManifestStepKeys })) { $problems.Add(($script:manifestUnreadStepKey -f $name, $key)) }
     $kinds = @(Get-ManifestStepKind -Step $Step)
-    if ($kinds.Count -ne 1) {
+    if ($kinds.Count -ne $script:soleStepKind) {
         $found = if ($kinds.Count) { $kinds -join $script:manifestKindJoin } else { $script:manifestNoKind }
         $problems.Add(($script:manifestKindCount -f $name, ($script:gateManifestStepKinds -join $script:manifestListJoin), $found))
     }
@@ -350,9 +371,9 @@ function Get-GateManifestProblem($Manifest) {
     $steps = @($Manifest.Steps | Where-Object { $_ })
     if (-not $steps.Count) { $problems.Add($script:manifestNoSteps) }
     $names = @($steps | ForEach-Object { [string]$_.Name })
-    foreach ($group in @($names | Group-Object | Where-Object { $_.Count -gt 1 })) { $problems.Add(($script:manifestDuplicateStep -f $group.Name)) }
+    foreach ($group in @($names | Group-Object | Where-Object { $_.Count -gt $script:soleStepName })) { $problems.Add(($script:manifestDuplicateStep -f $group.Name)) }
     $reports = @($steps | Where-Object { $null -ne $_.Pester -and $_.Pester.Report } | ForEach-Object { [string]$_.Pester.Report })
-    foreach ($group in @($reports | Group-Object | Where-Object { $_.Count -gt 1 })) { $problems.Add(($script:manifestDuplicateReport -f $group.Name)) }
+    foreach ($group in @($reports | Group-Object | Where-Object { $_.Count -gt $script:soleStepName })) { $problems.Add(($script:manifestDuplicateReport -f $group.Name)) }
     foreach ($step in $steps) {
         foreach ($problem in @(Get-ManifestStepProblem -Step $step -Names $names -Manifest $Manifest)) { $problems.Add($problem) }
     }
@@ -363,16 +384,19 @@ function Get-WorkflowRunStepName([string]$Text) {
     $names = [Collections.Generic.List[string]]::new()
     $item = $null
     foreach ($line in @($Text -split "`r?`n")) {
-        if ($line -match '^(?<indent>\s*)-\s+(?<key>[\w-]+):\s*(?<value>.*)$') {
-            $item = @{ Indent = $Matches.indent.Length; Name = $null; Run = $false; Counted = $false }
-            $key, $value = $Matches.key, $Matches.value
+        $opened = [regex]::Match($line, $script:workflowItemPattern)
+        $nested = [regex]::Match($line, $script:workflowKeyPattern)
+        if ($opened.Success) {
+            $item = @{ Indent = $opened.Groups[$script:workflowIndentGroup].Length; Name = $null; Run = $false; Counted = $false }
+            $found = $opened
         }
-        elseif ($item -and $line -match '^(?<indent>\s+)(?<key>[\w-]+):\s*(?<value>.*)$' -and $Matches.indent.Length -eq $item.Indent + 2) {
-            $key, $value = $Matches.key, $Matches.value
+        elseif ($item -and $nested.Success -and $nested.Groups[$script:workflowIndentGroup].Length -eq $item.Indent + $script:workflowKeyIndent) {
+            $found = $nested
         }
         else { continue }
-        if ($key -ceq 'name') { $item.Name = $value.Trim().Trim("'", '"') }
-        if ($key -ceq 'run') { $item.Run = $true }
+        $key, $value = $found.Groups[$script:workflowKeyGroup].Value, $found.Groups[$script:workflowValueGroup].Value
+        if ($key -ceq $script:workflowNameKey) { $item.Name = $value.Trim().Trim($script:workflowValueQuotes) }
+        if ($key -ceq $script:workflowStepRunKey) { $item.Run = $true }
         if ($item.Name -and $item.Run -and -not $item.Counted) { $names.Add($item.Name); $item.Counted = $true }
     }
     return @($names)
@@ -544,7 +568,8 @@ function Complete-ManifestStep($Step, [hashtable]$Tokens) {
 }
 
 function Invoke-ManifestCommand([string[]]$Command, [string]$Folder, [hashtable]$Environment) {
-    Invoke-GateStreamedCommand -Command $Command[0] -Arguments @($Command | Select-Object -Skip 1) -WorkingDirectory $Folder -Environment $Environment
+    $program, $programArguments = $Command
+    Invoke-GateStreamedCommand -Command $program -Arguments @($programArguments | Where-Object { $null -ne $_ }) -WorkingDirectory $Folder -Environment $Environment
 }
 
 function Get-ManifestStepEnvironment($Step) {
@@ -559,7 +584,7 @@ function Get-ManifestStepEnvironment($Step) {
 
 function Invoke-ManifestStepBody($Step, [hashtable]$Tokens, [hashtable]$State) {
     $Step = Complete-GateManifestStep -Step $Step
-    Use-GateModule 'GateManifest.ps1'
+    Use-GateModule $script:gateManifestModule
     $name = [string]$Step.Name
     if (Test-ManifestKindStep -Step $Step) {
         Invoke-ManifestKindStep -Step $Step -Tokens $Tokens
@@ -617,7 +642,7 @@ function Invoke-ManifestTier([object[]]$Steps, [hashtable]$Tokens, [hashtable]$S
 
 function Get-ManifestProbeRoot($Probe, [string]$File) {
     $roots = $Probe.Roots
-    $root = @($roots.Keys | Where-Object { $_ -and $File.StartsWith([string]$_, [StringComparison]::Ordinal) }) | Select-Object -First 1
+    $root, $null = @($roots.Keys | Where-Object { $_ -and $File.StartsWith([string]$_, [StringComparison]::Ordinal) })
     return [pscustomobject]@{ Root = [string]$root; Runner = $(if ($root) { [string]$roots[$root] }) }
 }
 
@@ -629,7 +654,7 @@ function Test-ManifestProbeAccepted($Probe, [string]$Test, [string]$Project, [st
 
 function ConvertTo-CompiledProbeFile([string]$Path) {
     if (-not $Path.EndsWith($script:typeScriptSuffix, [StringComparison]::Ordinal)) { return $Path }
-    return $Path.Substring(0, $Path.Length - $script:typeScriptSuffix.Length) + $script:javaScriptSuffix
+    return $Path.Remove($Path.Length - $script:typeScriptSuffix.Length) + $script:javaScriptSuffix
 }
 
 function Get-ManifestProbeRunnerFile($Probe, [string]$File, [string]$Root, [string]$Runner) {
@@ -637,16 +662,17 @@ function Get-ManifestProbeRunnerFile($Probe, [string]$File, [string]$Root, [stri
     $compiled = Get-ManifestProbeKeyed -Table $Probe.Compiled -Key $Root
     if ($compiled) { return [string]$compiled + (ConvertTo-CompiledProbeFile -Path $File.Substring($Root.Length)) }
     $folder = ([string]$Probe.Folder).TrimEnd('/')
-    if ($folder -and $File.StartsWith("$folder/", [StringComparison]::Ordinal)) { return $File.Substring($folder.Length + 1) }
+    $prefix = $folder + $script:probePathSeparator
+    if ($folder -and $File.StartsWith($prefix, [StringComparison]::Ordinal)) { return $File.Substring($prefix.Length) }
     return $File
 }
 
 function Get-ManifestProbeTarget($Manifest, [string]$RepoPath, [string]$Only) {
     $Manifest = Complete-GateManifest -Manifest $Manifest
-    $file, $test = $Only -split $script:probeTestSeparator, 2
+    $file, $test = $Only -split $script:probeTestSeparator, $script:probeTargetParts
     $file = "$file".Trim().Replace('\', '/')
     $test = "$test".Trim()
-    $project = $file.Split('/')[0]
+    $project = $file.Split($script:probePathSeparator)[$script:projectSegmentIndex]
     $probeRoot = Get-ManifestProbeRoot -Probe $Manifest.Probe -File $file
     $root, $runner = $probeRoot.Root, $probeRoot.Runner
     if (-not (Test-ManifestProbeAccepted -Probe $Manifest.Probe -Test $test -Project $project -Runner $runner)) { return $null }
@@ -679,15 +705,14 @@ function Get-PytestProbeCount([string]$Report) {
 
 function Get-TapProbeCount([string]$Report) {
     $text = Read-GateFileText -Path $Report
-    $failed = 0
-    foreach ($label in $script:tapFailLabels) { $failed += Get-TapCount -Text $text -Label $label }
+    $failed = [Linq.Enumerable]::Sum([int[]]@($script:tapFailLabels | ForEach-Object { Get-TapCount -Text $text -Label $_ }))
     return @((Get-TapCount -Text $text -Label $script:tapPassLabel), $failed)
 }
 
 function Get-TapCount([string]$Text, [string]$Label) {
     $found = [regex]::Match($Text, ($script:tapCountPattern -f [regex]::Escape($Label)))
-    if ($found.Success) { return [int]$found.Groups[1].Value }
-    return 0
+    if ($found.Success) { return [int]$found.Groups[$script:countGroup].Value }
+    return $script:noCount
 }
 
 function Get-NodeProbeVerdict([string]$Report, [string]$Runner, $ExitCode, [string]$Only) {
@@ -696,7 +721,7 @@ function Get-NodeProbeVerdict([string]$Report, [string]$Runner, $ExitCode, [stri
     elseif ([string]::Equals($Runner, $script:nodeRunner, [StringComparison]::Ordinal)) { Get-TapProbeCount -Report $Report }
     elseif ([string]::Equals($Runner, $script:vitestRunner, [StringComparison]::Ordinal)) { $document = Read-GateFileText -Path $Report | ConvertFrom-Json; [int]$document.numPassedTests, [int]$document.numFailedTests }
     else { $document = Read-GateFileText -Path $Report | ConvertFrom-Json; [int]$document.stats.expected, [int]$document.stats.unexpected }
-    if ($ExitCode -ne $script:commandSucceeded -or $passed -lt $script:probeLeastRun -or $failed -ne 0) {
+    if ($ExitCode -ne $script:commandSucceeded -or $passed -lt $script:probeLeastRun -or $failed -ne $script:noCount) {
         return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeCountLine -f $Only, $passed, $failed, $ExitCode) }
     }
     return [pscustomobject]@{ Code = $script:commandSucceeded; Line = $script:probeNodePassedLine }
@@ -731,7 +756,8 @@ function Invoke-ManifestNodeProbe($Manifest, [string]$RepoPath, $Target, [string
 
 function Get-ManifestProbeLintFailure($Manifest, [string]$RepoPath, $Target) {
     $Manifest = Complete-GateManifest -Manifest $Manifest
-    $analyzer = [string](Get-GateDependency | Where-Object name -EQ $script:analyzerModule | Select-Object -First 1 | ForEach-Object version)
+    $pin, $null = @(Get-GateDependency | Where-Object name -EQ $script:analyzerModule)
+    $analyzer = if ($pin) { [string]$pin.version }
     $settings = Join-Path $RepoPath $script:gateManifestAnalyzerSettings
     $typeChecked = if (Test-ManifestTypeChecked -Manifest $Manifest) { $RepoPath }
     return Get-ProbeLintFailure -file (Join-Path $RepoPath $Target.File) -analyzerVersion $analyzer -analyzerSettings $(if (Test-GateFile -Path $settings) { $settings }) -typeCheckFolder $typeChecked
@@ -742,7 +768,8 @@ function Test-ManifestTypeChecked($Manifest) {
     foreach ($step in @($Manifest.Steps | Where-Object { $_ })) {
         $run = [string[]]@($step.Run)
         $option = [array]::IndexOf($run, $script:pythonModuleOption)
-        if ($option -ge 0 -and $option + 1 -lt $run.Count -and [string]::Equals($run[$option + 1], $script:typeCheckModule, [StringComparison]::Ordinal)) { return $true }
+        $module = $option + $script:optionValueOffset
+        if ($option -ge $script:optionAbsent -and $module -lt $run.Count -and [string]::Equals($run[$module], $script:typeCheckModule, [StringComparison]::Ordinal)) { return $true }
     }
     return $false
 }
@@ -780,23 +807,24 @@ function Get-DotnetProbeVerdict([string]$Trx, $ExitCode, [string]$Only) {
     if (-not (Test-GateFile -Path $Trx)) { return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeNoTrxLine -f $ExitCode) } }
     [xml]$document = Read-GateFileText -Path $Trx
     $counters = $document.TestRun.ResultSummary.Counters
-    if ($ExitCode -ne $script:commandSucceeded -or [int]$counters.executed -lt $script:probeLeastRun -or [int]$counters.failed -ne 0) {
+    if ($ExitCode -ne $script:commandSucceeded -or [int]$counters.executed -lt $script:probeLeastRun -or [int]$counters.failed -ne $script:noCount) {
         return [pscustomobject]@{ Code = $script:commandFailed; Line = ($script:probeExecutedLine -f $Only, $counters.executed, $counters.failed, $ExitCode) }
     }
     return [pscustomobject]@{ Code = $script:commandSucceeded; Line = $script:probeOnePassedLine }
 }
 
 function Get-ManifestCatalogProbeScript([string]$Only, [string]$LibraryRoot = $PSScriptRoot) {
-    $file, $rule = $Only -split $script:probeTestSeparator, 2
+    $file, $rule = $Only -split $script:probeTestSeparator, $script:probeTargetParts
     if ([string]::IsNullOrWhiteSpace($rule)) { return $null }
     $named = "$file".Trim().Replace('\', '/')
     $catalogs = Get-GateCatalogScriptMap
-    return @($catalogs.Values | Where-Object { [string]::Equals([IO.Path]::GetRelativePath($LibraryRoot, $_).Replace('\', '/'), $named, [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+    $found, $null = @($catalogs.Values | Where-Object { [string]::Equals([IO.Path]::GetRelativePath($LibraryRoot, $_).Replace('\', '/'), $named, [StringComparison]::OrdinalIgnoreCase) })
+    return $found
 }
 
 function Invoke-ManifestCatalogProbe($Manifest, [string]$RepoPath, [string]$Script, [string]$Only) {
     $Manifest = Complete-GateManifest -Manifest $Manifest
-    $rule = ($Only -split $script:probeTestSeparator, 2)[1].Trim()
+    $rule = ($Only -split $script:probeTestSeparator, $script:probeTargetParts)[$script:probeRuleIndex].Trim()
     $output = Get-GateOutputDirectory $Manifest.Repo
     Publish-GateLine -Text ($script:probeRunningRuleLine -f $rule, [IO.Path]::GetFileName($Script), $Manifest.Repo)
     $command = @($script:childPowerShell) + $script:childPowerShellFileArguments + @($Script, $script:repoPathOption, $RepoPath, $script:repoOption, $Manifest.Repo, $script:outputPathOption, (Join-Path $output $script:probeCatalogFile), $script:onlyOption, $rule)

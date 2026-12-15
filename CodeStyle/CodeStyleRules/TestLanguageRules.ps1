@@ -21,6 +21,12 @@ $script:fileNameProperty = 'FileName'
 $script:integrationEntryCrossings = 2
 $script:testLanguageCategory = 'test-launches-another-language'
 $script:rewriteDispositionFormat = 'rewrite-in-{0}'
+$script:singleLaunch = 1
+$script:noLaunch = 0
+$script:launchCommentIndent = '^\s*'
+$script:quotedLineStart = '^\s*["'']'
+$script:hereStringClose = '^[''"]@'
+$script:hereStringOpen = '@[''"]\s*$'
 
 function Join-LaunchAlternative([string[]]$Words) {
     '(?:' + (@($Words | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
@@ -67,14 +73,14 @@ function Get-TestLanguageCode([string]$Extension, [string]$Line) {
     return $Line
 }
 
-function Select-TestLanguageViolation([string]$Area, [object[]]$Findings, [string]$Extension, [int]$Launches = 1) {
-    if ($Extension -eq $script:pythonModuleExtension -and $Launches -eq 0) { return }
+function Select-TestLanguageViolation([string]$Area, [object[]]$Findings, [string]$Extension, [int]$Launches = $script:singleLaunch) {
+    if ($Extension -eq $script:pythonModuleExtension -and $Launches -eq $script:noLaunch) { return }
     if ($Area -eq $script:scanIntegrationArea -and @($Findings).Count -le $script:integrationEntryCrossings) { return }
     $Findings
 }
 
 function Get-TestLanguageFileFinding([string]$Extension, [string]$Area, [string[]]$Lines) {
-    $launches = if (Test-ProcessLaunchExtension -Extension $Extension) { @(Get-ProcessLaunchLine -Extension $Extension -Lines $Lines).Count } else { 1 }
+    $launches = if (Test-ProcessLaunchExtension -Extension $Extension) { @(Get-ProcessLaunchLine -Extension $Extension -Lines $Lines).Count } else { $script:singleLaunch }
     foreach ($finding in @(Select-TestLanguageViolation -Area $Area -Findings @(Get-TestLanguageLaunchLine -Extension $Extension -Lines $Lines) -Extension $Extension -Launches $launches)) {
         [pscustomobject]@{ Line = $finding.Line; Raw = $finding.Raw; Category = $script:testLanguageCategory; Disposition = ($script:rewriteDispositionFormat -f $finding.Language) }
     }
@@ -83,22 +89,22 @@ function Get-TestLanguageFileFinding([string]$Extension, [string]$Area, [string[
 function Get-TestLanguageLaunchLine([string]$Extension, [string[]]$Lines) {
     $launch = $script:testLanguageLaunch[$Extension]
     $mark = if ($script:hashCommentExtensions -contains $Extension) { $script:hashCommentMark } else { $script:slashCommentMark }
-    $comment = '^\s*' + [regex]::Escape($mark)
+    $comment = $script:launchCommentIndent + [regex]::Escape($mark)
     foreach ($i in @(Get-OutsideHereStringIndex -Extension $Extension -Lines $Lines)) {
         $line = $Lines[$i]
-        if ($line -match $comment -or $line -match '^\s*["'']') { continue }
+        if ($line -match $comment -or $line -match $script:quotedLineStart) { continue }
         if ((Get-TestLanguageCode -Extension $Extension -Line $line) -match $launch.Pattern) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line; Language = $launch.Language }
+            [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $line; Language = $launch.Language }
         }
     }
 }
 
 function Get-OutsideHereStringIndex([string]$Extension, [string[]]$Lines) {
     $inHereString = $false
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         if ($Extension -ne $script:powerShellScriptExtension) { $i; continue }
-        if ($inHereString) { $inHereString = $Lines[$i] -notmatch '^[''"]@'; continue }
-        if ($Lines[$i] -match '@[''"]\s*$') { $inHereString = $true; continue }
+        if ($inHereString) { $inHereString = $Lines[$i] -notmatch $script:hereStringClose; continue }
+        if ($Lines[$i] -match $script:hereStringOpen) { $inHereString = $true; continue }
         $i
     }
 }

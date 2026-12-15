@@ -1,4 +1,14 @@
 Set-StrictMode -Version Latest
+$script:emptyFileLength = 0
+$script:lockedRegionStart = 0
+$script:lockedRegionLength = 1
+$script:removeFileAction = 'Remove file'
+$script:removePathAction = 'Remove'
+$script:createDirectoryAction = 'Create directory'
+$script:clearDirectoryAction = 'Clear directory'
+$script:treeRemovalWarning = 'Remove-GateTree {0}: {1}'
+$script:gateTreeRemovalType = 'GateTreeRemoval'
+
 function Test-GateFile([string]$Path) {
     Test-Path -LiteralPath $Path -PathType Leaf
 }
@@ -60,8 +70,8 @@ function Write-GateFileText {
 function Write-GateFileInPlace([string]$Path, [byte[]]$Bytes) {
     $stream = [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::Read)
     try {
-        $stream.SetLength(0)
-        $stream.Write($Bytes, 0, $Bytes.Length)
+        $stream.SetLength($script:emptyFileLength)
+        $stream.Write($Bytes, $script:emptyFileLength, $Bytes.Length)
     }
     finally { $stream.Dispose() }
 }
@@ -71,12 +81,11 @@ function Open-GateLockFile([string]$Path) {
 }
 
 function Lock-GateFile($Stream) {
-    $Stream.Lock(0, 1)
+    $Stream.Lock($script:lockedRegionStart, $script:lockedRegionLength)
 }
 
-function Wait-GateFileLock($Stream) {
-    if (-not ('GateFileLock' -as [type])) {
-        Add-Type -TypeDefinition @'
+$script:gateFileLockType = 'GateFileLock'
+$script:gateFileLockSource = @'
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -94,12 +103,15 @@ public static class GateFileLock {
     }
 }
 '@
-    }
+
+function Wait-GateFileLock($Stream) {
+    if (-not ($script:gateFileLockType -as [type])) { Add-Type -TypeDefinition $script:gateFileLockSource }
     [GateFileLock]::Take($Stream)
 }
 
 function Get-GateChildName([string]$Path, [string]$Filter) {
-    (Get-ChildItem -LiteralPath $Path -Filter $Filter -Force -ErrorAction SilentlyContinue | Select-Object -First 1).Name
+    $child, $null = @(Get-ChildItem -LiteralPath $Path -Filter $Filter -Force -ErrorAction SilentlyContinue)
+    if ($child) { $child.Name }
 }
 
 function Copy-GateFile([string]$Path, [string]$Destination) {
@@ -117,19 +129,19 @@ function Move-GateFileOver([string]$Path, [string]$Destination) {
 function Remove-GateFile {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Path)
-    if ($PSCmdlet.ShouldProcess($Path, 'Remove file')) { Remove-Item -LiteralPath $Path }
+    if ($PSCmdlet.ShouldProcess($Path, $script:removeFileAction)) { Remove-Item -LiteralPath $Path }
 }
 
 function Remove-GatePath {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Path)
-    if ($PSCmdlet.ShouldProcess($Path, 'Remove')) { Remove-Item -LiteralPath $Path -Recurse -Force }
+    if ($PSCmdlet.ShouldProcess($Path, $script:removePathAction)) { Remove-Item -LiteralPath $Path -Recurse -Force }
 }
 
 function New-GateDirectory {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Path)
-    if ($PSCmdlet.ShouldProcess($Path, 'Create directory')) { New-Item -ItemType Directory -Force -Path $Path | Out-Null }
+    if ($PSCmdlet.ShouldProcess($Path, $script:createDirectoryAction)) { New-Item -ItemType Directory -Force -Path $Path | Out-Null }
 }
 
 function Get-GateChildDirectory([string]$Path, [switch]$Hidden) {
@@ -164,12 +176,7 @@ function Find-GateFile([string]$Root, [string[]]$Include) {
     @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include $Include -ErrorAction SilentlyContinue | ForEach-Object FullName)
 }
 
-function Remove-GateTree {
-    [OutputType([object[]])]
-    [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Path)
-    if (-not ('GateTreeRemoval' -as [type])) {
-        Add-Type -TypeDefinition @'
+$script:gateTreeRemovalSource = @'
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -206,10 +213,15 @@ public static class GateTreeRemoval {
     }
 }
 '@
-    }
+
+function Remove-GateTree {
+    [OutputType([object[]])]
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Path)
+    if (-not ($script:gateTreeRemovalType -as [type])) { Add-Type -TypeDefinition $script:gateTreeRemovalSource }
     if (-not (Test-Path -LiteralPath $Path)) { return @() }
-    if (-not $PSCmdlet.ShouldProcess($Path, 'Remove')) { return @() }
-    try { [GateTreeRemoval]::Remove($Path) } catch { Write-Warning "Remove-GateTree ${Path}: $($_.Exception.Message)" }
+    if (-not $PSCmdlet.ShouldProcess($Path, $script:removePathAction)) { return @() }
+    try { [GateTreeRemoval]::Remove($Path) } catch { Write-Warning ($script:treeRemovalWarning -f $Path, $_.Exception.Message) }
     if (-not (Test-Path -LiteralPath $Path)) { return @() }
     return @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($Path)
 }
@@ -217,7 +229,7 @@ public static class GateTreeRemoval {
 function Clear-GateDirectory {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Path)
-    if ($PSCmdlet.ShouldProcess($Path, 'Clear directory')) {
+    if ($PSCmdlet.ShouldProcess($Path, $script:clearDirectoryAction)) {
         Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Ignore
         New-Item -ItemType Directory -Force -Path $Path | Out-Null
     }

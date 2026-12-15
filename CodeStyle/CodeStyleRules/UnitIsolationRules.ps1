@@ -116,7 +116,20 @@ $script:powerShellPureConstructors = @('System.Security.AccessControl.DirectoryS
 $script:powerShellConstructorMember = 'new'
 $script:powerShellNewObjectArgumentParameter = 'ArgumentList'
 $script:powerShellMemberSeparator = '::'
-$script:powerShellMixedTypes = @(@($script:powerShellPureMembers | ForEach-Object { ($_ -split [regex]::Escape($script:powerShellMemberSeparator))[0] }) + $script:powerShellPureConstructors | Sort-Object -Unique)
+$script:isolationTypeIndex = 0
+$script:isolationMockCommand = 'Mock'
+$script:isolationCommandNameIndex = 0
+$script:isolationMockNameCount = 1
+$script:isolationCallFormat = '& {0}'
+$script:isolationNewObjectFormat = '{0} {1}'
+$script:isolationStaticFormat = '[{0}]{1}{2}'
+$script:isolationCastFormat = '[{0}]'
+$script:isolationScriptLeafPattern = '\.ps1$'
+$script:isolationPathSplit = '[\\/]'
+$script:isolationTextJoin = "`n"
+$script:isolationCommandMark = '-'
+$script:pythonTrailingComment = '#.*$'
+$script:powerShellMixedTypes = @(@($script:powerShellPureMembers | ForEach-Object { ($_ -split [regex]::Escape($script:powerShellMemberSeparator))[$script:isolationTypeIndex] }) + $script:powerShellPureConstructors | Sort-Object -Unique)
 $script:powerShellIoParameterCommands = @($script:powerShellPureCommandIoParameters.Keys | Sort-Object)
 $script:powerShellPlainPureCommands = @($script:powerShellPureCommands | Where-Object { $script:powerShellIoParameterCommands -notcontains $_ -and $_ -ne $script:powerShellNewObjectCommand })
 
@@ -125,7 +138,7 @@ function Test-PythonAdapterFile([string]$Name) {
 }
 
 function Test-TypeScriptAdapterFile([string]$Name) {
-    @($script:scriptExtensions | Where-Object { $Name.EndsWith("$script:typeScriptAdapterMark$_", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    [bool]@($script:scriptExtensions | Where-Object { $Name.EndsWith($script:typeScriptAdapterMark + $_, [StringComparison]::OrdinalIgnoreCase) }).Count
 }
 
 function Test-PowerShellAdapterFile([string]$Name, [string]$RelPath) {
@@ -133,11 +146,11 @@ function Test-PowerShellAdapterFile([string]$Name, [string]$RelPath) {
 }
 
 function Test-PowerShellNativeName([string]$Name) {
-    $Name -notmatch '-' -and $script:powerShellPureAliases -notcontains $Name -and $script:pesterKeywords -notcontains $Name
+    $Name -notmatch $script:isolationCommandMark -and $script:powerShellPureAliases -notcontains $Name -and $script:pesterKeywords -notcontains $Name
 }
 
 function Test-PowerShellExternalCommandName([string]$Name) {
-    $Name -match '-' -and $script:powerShellPureCommands -notcontains $Name -and $script:pesterCommands -notcontains $Name
+    $Name -match $script:isolationCommandMark -and $script:powerShellPureCommands -notcontains $Name -and $script:pesterCommands -notcontains $Name
 }
 
 function Test-PowerShellIoCommandName([string]$Name, [Collections.Generic.HashSet[string]]$Names) {
@@ -151,12 +164,12 @@ function Get-PowerShellBoundParameter([System.Management.Automation.Language.Com
 }
 
 function Test-PowerShellSplatted([System.Management.Automation.Language.CommandAst]$Node) {
-    @($Node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted }).Count -gt 0
+    [bool]@($Node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted }).Count
 }
 
 function Test-PowerShellIoParameterNamed([System.Management.Automation.Language.CommandAst]$Node, [string[]]$Parameters, [string[]]$Bound) {
     foreach ($element in @($Node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $Bound -notcontains $_.ParameterName })) {
-        if (@($Parameters | Where-Object { $_.StartsWith($element.ParameterName, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $true }
+        if (@($Parameters | Where-Object { $_.StartsWith($element.ParameterName, [StringComparison]::OrdinalIgnoreCase) }).Count) { return $true }
     }
     return $false
 }
@@ -167,7 +180,7 @@ function Test-PowerShellIoParameter([System.Management.Automation.Language.Comma
     $bound = Get-PowerShellBoundParameter -Node $Node
     if ($null -eq $bound) { return $true }
     $parameters = $script:powerShellPureCommandIoParameters[$Name]
-    if (@($parameters | Where-Object { $bound.ContainsKey($_) }).Count -gt 0) { return $true }
+    if (@($parameters | Where-Object { $bound.ContainsKey($_) }).Count) { return $true }
     Test-PowerShellIoParameterNamed -Node $Node -Parameters $parameters -Bound @($bound.Keys)
 }
 
@@ -224,7 +237,7 @@ function Test-PowerShellPureType([string]$Key, [string]$Member, [Collections.Gen
 }
 
 function Test-PowerShellMixedType([string]$Key) {
-    @(Get-PowerShellTypeCandidate -Key $Key | Where-Object { $script:powerShellMixedTypes -contains $_ }).Count -gt 0
+    [bool]@(Get-PowerShellTypeCandidate -Key $Key | Where-Object { $script:powerShellMixedTypes -contains $_ }).Count
 }
 
 function Get-PowerShellMemberRoot([System.Management.Automation.Language.Ast]$Node) {
@@ -234,13 +247,13 @@ function Get-PowerShellMemberRoot([System.Management.Automation.Language.Ast]$No
 }
 
 function Get-PowerShellCallOperatorIoName([System.Management.Automation.Language.CommandAst]$Node) {
-    $target = $Node.CommandElements[0]
+    $target = $Node.CommandElements[$script:isolationCommandNameIndex]
     $computed = $target -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -or
         $target -is [System.Management.Automation.Language.VariableExpressionAst] -or
         $target -is [System.Management.Automation.Language.IndexExpressionAst] -or
         ($target -is [System.Management.Automation.Language.MemberExpressionAst] -and
             (Get-PowerShellMemberRoot -Node $target) -is [System.Management.Automation.Language.VariableExpressionAst])
-    return $(if ($computed) { $null } else { "& $($target.Extent.Text)" })
+    return $(if ($computed) { $null } else { $script:isolationCallFormat -f $target.Extent.Text })
 }
 
 function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.CommandAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
@@ -252,12 +265,12 @@ function Get-PowerShellNewObjectIoName([System.Management.Automation.Language.Co
     $resolved = $written -as [type]
     $key = if ($resolved) { ConvertTo-PowerShellTypeKey -Type $resolved } else { $written }
     $argumentFree = -not $bound.ContainsKey($script:powerShellNewObjectArgumentParameter)
-    return $(if (Test-PowerShellPureType -Key $key -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "$script:powerShellNewObjectCommand $written" })
+    return $(if (Test-PowerShellPureType -Key $key -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { $script:isolationNewObjectFormat -f $script:powerShellNewObjectCommand, $written })
 }
 
 function Get-PowerShellCommandIoName([System.Management.Automation.Language.CommandAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
-    if ($Node.InvocationOperator -eq 'Dot') { return $null }
-    if ($Node.InvocationOperator -eq 'Ampersand') { return Get-PowerShellCallOperatorIoName -Node $Node }
+    if ($Node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot) { return $null }
+    if ($Node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Ampersand) { return Get-PowerShellCallOperatorIoName -Node $Node }
     $name = $Node.GetCommandName()
     if (-not $name -or $Names.Contains($name)) { return $null }
     if (Test-PowerShellIoCommandName -Name $name -Names $Names) { return $name }
@@ -271,12 +284,12 @@ function Get-PowerShellStaticIoName([System.Management.Automation.Language.Membe
     if ($Node.Expression -isnot [System.Management.Automation.Language.TypeExpressionAst] -or -not $member) { return "$($Node.Expression.Extent.Text)$script:powerShellMemberSeparator" }
     $key = Get-PowerShellTypeKey -TypeName $Node.Expression.TypeName
     $argumentFree = $member -eq $script:powerShellConstructorMember -and $Node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and -not $Node.Arguments
-    return $(if (Test-PowerShellPureType -Key $key -Member $member -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { "[$key]$script:powerShellMemberSeparator$member" })
+    return $(if (Test-PowerShellPureType -Key $key -Member $member -Names $Names -ArgumentFreeConstructor $argumentFree) { $null } else { $script:isolationStaticFormat -f $key, $script:powerShellMemberSeparator, $member })
 }
 
 function Get-PowerShellCastIoName([System.Management.Automation.Language.ConvertExpressionAst]$Node, [Collections.Generic.HashSet[string]]$Names) {
     $key = Get-PowerShellTypeKey -TypeName $Node.Type.TypeName
-    return $(if ((Test-PowerShellPureType -Key $key -Names $Names) -or (Test-PowerShellMixedType -Key $key)) { $null } else { "[$key]" })
+    return $(if ((Test-PowerShellPureType -Key $key -Names $Names) -or (Test-PowerShellMixedType -Key $key)) { $null } else { $script:isolationCastFormat -f $key })
 }
 
 function Get-PowerShellIoName([System.Management.Automation.Language.Ast]$Node, [Collections.Generic.HashSet[string]]$Names) {
@@ -290,12 +303,11 @@ function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind, [string[]]$Rep
     $ast = ConvertTo-PowerShellAst -Lines $Lines
     $names = ConvertTo-PowerShellNameSet -Names (@(Get-PowerShellDefinedName -Ast $ast) + @($RepoNames))
     $seen = @{}
-    foreach ($mock in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Mock' }, $true)) {
-        $target = $mock.CommandElements | Select-Object -Skip 1 | Where-Object {
-                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | Select-Object -First 1
+    foreach ($mock in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $script:isolationMockCommand }, $true)) {
+        $target = Get-PowerShellMockName -Command $mock
         if ($target -and (Test-PowerShellIoCommandName -Name $target.Value -Names $names)) {
             $seen[$mock.Extent.StartLineNumber] = $true
-            [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - 1].Trim(); Category = $script:mockIoCheck.Category; Disposition = $script:mockIoCheck.Disposition }
+            [pscustomobject]@{ Line = $mock.Extent.StartLineNumber; Raw = $Lines[$mock.Extent.StartLineNumber - $script:firstLineNumber].Trim(); Category = $script:mockIoCheck.Category; Disposition = $script:mockIoCheck.Disposition }
         }
     }
     $verdict = if ($Kind -eq $script:powerShellUnitTestKind) { $script:unitTestIoCheck } else { $script:logicIoCheck }
@@ -307,12 +319,19 @@ function Get-PowerShellIoFinding([string[]]$Lines, [string]$Kind, [string[]]$Rep
         $line = $node.Extent.StartLineNumber
         if ($seen.ContainsKey($line)) { continue }
         $seen[$line] = $true
-        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - 1].Trim(); Category = $verdict.Category; Disposition = $verdict.Disposition }
+        [pscustomobject]@{ Line = $line; Raw = $Lines[$line - $script:firstLineNumber].Trim(); Category = $verdict.Category; Disposition = $verdict.Disposition }
     }
 }
 
+function Get-PowerShellMockName([System.Management.Automation.Language.CommandAst]$Command) {
+    $named = @($Command.CommandElements | Select-Object -Skip $script:isolationMockNameCount | Where-Object {
+            $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] })
+    $first, $null = $named
+    $first
+}
+
 function ConvertTo-PowerShellAst([string[]]$Lines) {
-    [System.Management.Automation.Language.Parser]::ParseInput(($Lines -join "`n"), [ref]$null, [ref]$null)
+    [System.Management.Automation.Language.Parser]::ParseInput(($Lines -join $script:isolationTextJoin), [ref]$null, [ref]$null)
 }
 
 function Get-PowerShellCommandAst([System.Management.Automation.Language.Ast]$Ast) {
@@ -327,9 +346,10 @@ function Get-PowerShellDotSource([string[]]$Lines) {
 
 function Get-PowerShellParsedDotSource([string[]]$Lines) {
     foreach ($command in @(Get-PowerShellCommandAst -Ast (ConvertTo-PowerShellAst -Lines $Lines))) {
-        if ($command.InvocationOperator -ne 'Dot') { continue }
-        $leaf = $command.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
-                Where-Object { $_.Value -match '\.ps1$' } | ForEach-Object { ($_.Value -split '[\\/]')[-1] } | Select-Object -Last 1
+        if ($command.InvocationOperator -ne [Management.Automation.Language.TokenKind]::Dot) { continue }
+        $leaves = @($command.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
+                Where-Object { $_.Value -match $script:isolationScriptLeafPattern } | ForEach-Object { [Linq.Enumerable]::Last([string[]]($_.Value -split $script:isolationPathSplit)) })
+        $leaf = if ($leaves.Count) { [Linq.Enumerable]::Last([string[]]$leaves) }
         if ($leaf) { [pscustomobject]@{ Name = $leaf; Line = $command.Extent.StartLineNumber } }
     }
 }
@@ -339,15 +359,14 @@ function Get-PowerShellFunctionName([System.Management.Automation.Language.Ast]$
 }
 
 function Get-PowerShellMockTarget([System.Management.Automation.Language.Ast]$Ast) {
-    foreach ($command in @(Get-PowerShellCommandAst -Ast $Ast | Where-Object { $_.GetCommandName() -eq 'Mock' })) {
-        $target = $command.CommandElements | Select-Object -Skip 1 | Where-Object {
-                $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] } | Select-Object -First 1
+    foreach ($command in @(Get-PowerShellCommandAst -Ast $Ast | Where-Object { $_.GetCommandName() -eq $script:isolationMockCommand })) {
+        $target = Get-PowerShellMockName -Command $command
         if ($target) { $target.Value }
     }
 }
 
 function Add-PowerShellCalledName($Called, [System.Management.Automation.Language.Ast]$Ast) {
-    foreach ($name in @(Get-PowerShellCommandAst -Ast $Ast | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -ne 'Mock' })) {
+    foreach ($name in @(Get-PowerShellCommandAst -Ast $Ast | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -ne $script:isolationMockCommand })) {
         [void]$Called.Add($name)
     }
 }
@@ -427,7 +446,7 @@ function Get-UnitIsolationKind([string]$Extension, [string]$Name, [string]$Area,
 
 function Get-UnitIsolationCodeLineIndex([string]$Kind, [string[]]$Lines) {
     if ($Kind.StartsWith($script:pythonKindPrefix)) { return Get-PythonCodeLineIndex -Lines $Lines }
-    for ($i = 0; $i -lt $Lines.Count; $i++) { $i }
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) { $i }
 }
 
 $script:escapeHatchCheck = @{ Category = 'escape-hatch-outside-adapter'; Disposition = 'move-to-an-adapter' }
@@ -458,7 +477,7 @@ function Get-UnitIsolationCheck([string]$Kind) {
 
 function Get-UnitIsolationCode([string]$Kind, [string]$Line) {
     $code = ConvertTo-StringBlankedLine -Line $Line
-    if ($Kind.StartsWith($script:pythonKindPrefix)) { $code = $code -replace '#.*$', '' }
+    if ($Kind.StartsWith($script:pythonKindPrefix)) { $code = $code -replace $script:pythonTrailingComment, [string]::Empty }
     $code
 }
 
@@ -467,7 +486,7 @@ function Get-UnitIsolationLine([string]$Kind, [string[]]$Lines, [string[]]$RepoN
     $checks = @(Get-UnitIsolationCheck -Kind $Kind)
     if (-not $checks.Count) { return }
     if (-not (Test-TextHoldsKeyword -Lines $Lines -Keywords @($checks | ForEach-Object Keywords))) { return }
-    $comment = if ($Kind.StartsWith($script:pythonKindPrefix)) { '^\s*#' } else { '^\s*//' }
+    $comment = if ($Kind.StartsWith($script:pythonKindPrefix)) { $script:pythonCommentLine } else { $script:slashCommentLine }
     foreach ($index in @(Get-UnitIsolationCodeLineIndex -Kind $Kind -Lines $Lines)) {
         $line = $Lines[$index]
         if ($line -match $comment) { continue }
@@ -479,7 +498,7 @@ function Get-UnitIsolationCheckFinding($Checks, [int]$Index, [string]$Line, [str
     foreach ($check in $Checks) {
         $text = if ($check.InStrings) { $Line } else { $Code }
         if ($text -match $check.Pattern) {
-            [pscustomobject]@{ Line = $Index + 1; Raw = $Line.Trim(); Category = $check.Category; Disposition = $check.Disposition }
+            [pscustomobject]@{ Line = $Index + $script:firstLineNumber; Raw = $Line.Trim(); Category = $check.Category; Disposition = $check.Disposition }
         }
     }
 }

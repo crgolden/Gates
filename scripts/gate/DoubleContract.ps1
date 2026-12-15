@@ -23,18 +23,18 @@ function Get-ContractReport([Collections.IDictionary]$RealSources, [Collections.
         foreach ($name in $defined.Keys) { $real[$name] = [pscustomobject]@{ File = Split-Path -Leaf $file; Parameters = $defined[$name] } }
     }
     $problems = [Collections.Generic.List[string]]::new()
-    $checked = 0
+    $checked = [Collections.Generic.List[string]]::new()
     foreach ($file in $StandInSources.Keys) {
         $defined = Get-DefinedFunctionTable $StandInSources[$file]
         foreach ($name in $defined.Keys) {
             if (-not $real.ContainsKey($name)) { continue }
-            $checked++
+            $checked.Add($name)
             $wanted = $real[$name].Parameters -join $script:doubleParameterJoin
             $got = $defined[$name] -join $script:doubleParameterJoin
             if ($wanted -cne $got) { $problems.Add(($script:doubleContractProblem -f (Split-Path -Leaf $file), $name, $got, $real[$name].File, $wanted)) }
         }
     }
-    return [pscustomobject]@{ Problems = @($problems); Checked = $checked }
+    return [pscustomobject]@{ Problems = @($problems); Checked = $checked.Count }
 }
 
 function Select-GateModule([string[]]$Names) {

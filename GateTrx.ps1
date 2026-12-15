@@ -22,10 +22,10 @@ function Test-Trx([string]$name, [string]$trx, [int]$exit, [int]$floor) {
     Use-GateModule $script:gateTrxModule
     if (-not (Test-GateFile -Path $trx)) { Stop-GateRun $name ($script:trxMissing -f $exit) }
     [xml]$doc = Read-GateFileText -Path $trx
-    $c = @($doc.GetElementsByTagName($script:trxCountersElement)) | Select-Object -First 1
+    $c, $null = @($doc.GetElementsByTagName($script:trxCountersElement))
     $executed, $failed, $notExecuted = @($script:trxExecutedAttribute, $script:trxFailedAttribute, $script:trxNotExecutedAttribute | ForEach-Object { [int]$(if ($null -ne $c) { $c.GetAttribute($_) }) })
     $detail = $script:trxDetail -f $executed, $floor, $failed, $notExecuted, $exit
-    if ($exit -ne $script:commandSucceeded -or $failed -ne 0 -or $notExecuted -ne 0 -or $executed -lt $floor) {
+    if ($exit -ne $script:commandSucceeded -or $failed -or $notExecuted -or $executed -lt $floor) {
         @($doc.GetElementsByTagName($script:trxResultElement)) | Where-Object { $_.GetAttribute($script:trxOutcomeAttribute) -ne $script:trxPassedOutcome } |
             ForEach-Object { Publish-GateLine -Text (Format-TrxFailure -Result $_) }
         Stop-GateRun $name $detail

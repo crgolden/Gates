@@ -10,7 +10,9 @@ param(
     [switch]$Isolated
 )
 Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
+$script:pesterProbeLabel = 'PROBE'
+$script:pesterUnitsLabel = 'UNITS'
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
 . (Join-Path $PSScriptRoot 'GateGitIO.ps1')
@@ -24,6 +26,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GatePesterSuites.ps1')
 $suites = if ($OnlyFile) { @(Join-Path $RepoPath $OnlyFile) } else { @(Get-GatePesterSuiteFile -RepoPath $RepoPath -Paths ($Paths -split ',')) }
 $sources = if ($Only -or -not $Coverage) { @() } else { @(Get-GatePesterCoverageFile -RepoPath $RepoPath -Patterns ($Coverage -split ',')) }
-$result = Invoke-GatePesterSuite -Suites $suites -Label $(if ($Only) { 'PROBE' } else { 'UNITS' }) -Only $Only -CoveragePaths $sources -CoverageReport $Report -Throttle $Throttle -RepoRoot $RepoPath -Sequential:$Sequential -Isolated:$Isolated
+$result = Invoke-GatePesterSuite -Suites $suites -Label $(if ($Only) { $script:pesterProbeLabel } else { $script:pesterUnitsLabel }) -Only $Only -CoveragePaths $sources -CoverageReport $Report -Throttle $Throttle -RepoRoot $RepoPath -Sequential:$Sequential -Isolated:$Isolated
 Show-GatePesterResult -Result $result
 exit $result.ExitCode

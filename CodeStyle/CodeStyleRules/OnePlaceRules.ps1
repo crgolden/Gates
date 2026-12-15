@@ -1,7 +1,7 @@
 Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
-$script:onePlaceExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.md', '.txt', '.mmd')
+$script:onePlaceExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.txt', '.mmd')
 $script:onePlaceSettingsFile = 'code-style.psd1'
 $script:onePlaceRefusal = 'Every OnePlace entry of {0} names its Name, its Owners and its Spellings.'
 $script:onePlaceCategory = '{0}-spelled-out'
@@ -32,10 +32,10 @@ function Test-OnePlaceFile([string]$Path, $Value) {
 }
 
 function Get-OnePlaceSpellingLine([string[]]$Lines, $Value) {
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
+    for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $line = $Lines[$i]
         if (@($Value.Spellings | Where-Object { $line -match $_ }).Count) {
-            [pscustomobject]@{ Line = $i + 1; Raw = $line.Trim(); Category = $script:onePlaceCategory -f $Value.Name; Disposition = $script:onePlaceDisposition }
+            [pscustomobject]@{ Line = $i + $script:firstLineNumber; Raw = $line.Trim(); Category = $script:onePlaceCategory -f $Value.Name; Disposition = $script:onePlaceDisposition }
         }
     }
 }

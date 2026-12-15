@@ -45,14 +45,28 @@ $script:powerShellComparisonOperators = @('Ieq', 'Ine', 'Ceq', 'Cne', 'Equals')
 $script:powerShellSeparatorParameters = @('Separator', 'Delimiter')
 $script:powerShellStringTypes = @('string', 'System.String')
 $script:powerShellEmptyMember = 'Empty'
+$script:pythonTripleGroup = 'tq'
+$script:pythonSingleGroup = 'sq'
+$script:pythonPrefixGroup = 'prefix'
+$script:pyEmptyQuotePair = 2
+$script:pyEmptyAdjacentOffset = 1
+$script:pyEmptyCallClose = 2
+$script:pyEmptyCallAfter = 3
+$script:pyEmptyKeywordGap = 2
+$script:pyEmptyLambdaGap = 2
+$script:pyEmptyFirstToken = 0
+$script:pyEmptyBraceEscape = 2
+$script:pyEmptyNoOffset = 0
+$script:pyEmptyPrefixPattern = '^[rRuUfFbB]{0,2}'
 
 function ConvertTo-EmptyStringFinding([int]$Line, [string]$Raw, [string]$Category) {
     [pscustomobject]@{ Line = $Line; Raw = $Raw.Trim(); Category = $Category; Disposition = $script:useNullDisposition }
 }
 
 function Test-PythonEmptyLiteral($Match) {
-    $quote = if ($Match.Groups['tq'].Success) { $Match.Groups['tq'].Value } else { $Match.Groups['sq'].Value }
-    $Match.Groups['string'].Length -eq $Match.Groups['prefix'].Length + 2 * $quote.Length
+    $triple = $Match.Groups[$script:pythonTripleGroup]
+    $quote = if ($triple.Success) { $triple.Value } else { $Match.Groups[$script:pythonSingleGroup].Value }
+    $Match.Groups[$script:pythonStringKind].Length -eq $Match.Groups[$script:pythonPrefixGroup].Length + $script:pyEmptyQuotePair * $quote.Length
 }
 
 function Get-PythonToken([string]$Text) {
@@ -63,14 +77,14 @@ function Get-PythonToken([string]$Text) {
         Empty      = [Collections.Generic.List[bool]]::new()
         Candidates = [Collections.Generic.List[int]]::new()
     }
-    $line = 1
-    $depth = 0
+    $line = $script:firstLineNumber
+    $depth = $script:balancedDepth
     foreach ($match in $script:pythonTokenPattern.Matches($Text)) {
         $groups = $match.Groups
         $value = $match.Value
         if ($groups[$script:pythonNewlineKind].Success) {
             $line++
-            if ($depth -gt 0) { continue }
+            if ($depth -gt $script:balancedDepth) { continue }
             $kind = $script:pythonNewlineKind
         }
         elseif ($groups[$script:pythonCommentKind].Success) { continue }
@@ -81,7 +95,7 @@ function Get-PythonToken([string]$Text) {
         $empty = $false
         $candidate = $false
         if ($kind -eq $script:pythonStringKind) {
-            $prefix = $groups['prefix'].Value.ToLowerInvariant()
+            $prefix = $groups[$script:pythonPrefixGroup].Value.ToLowerInvariant()
             if ($prefix.Contains($script:pythonBytesPrefix)) { $kind = $script:pythonBytesKind }
             else {
                 $empty = Test-PythonEmptyLiteral $match
@@ -90,52 +104,53 @@ function Get-PythonToken([string]$Text) {
         }
         elseif ($kind -eq $script:pythonOperatorKind) {
             if ($script:pythonOpeners -contains $value) { $depth++ }
-            elseif ($script:pythonClosers -contains $value) { $depth = [Math]::Max(0, $depth - 1) }
+            elseif ($script:pythonClosers -contains $value) { $depth = [Math]::Max($script:balancedDepth, $depth - $script:pyEmptyAdjacentOffset) }
         }
         elseif ($kind -eq $script:pythonNameKind) { $candidate = $value -ceq $script:pythonStrFunction }
         if ($candidate) { $tokens.Candidates.Add($tokens.Text.Count) }
         $tokens.Kind.Add($kind)
         $tokens.Text.Add($value)
-        $tokens.Line.Add($(if ($kind -eq $script:pythonNewlineKind) { $line - 1 } else { $line }))
+        $tokens.Line.Add($(if ($kind -eq $script:pythonNewlineKind) { $line - $script:pyEmptyAdjacentOffset } else { $line }))
         $tokens.Empty.Add($empty)
-        if ($kind -eq $script:pythonStringKind -or $kind -eq $script:pythonBytesKind) { $line += ($value.Split([char]$script:lineBreak).Count - 1) }
+        if ($kind -eq $script:pythonStringKind -or $kind -eq $script:pythonBytesKind) { $line += ($value.Split([char]$script:lineBreak).Count - $script:pyEmptyAdjacentOffset) }
     }
     $tokens
 }
 
 function Get-PythonTokenText($Tokens, [int]$Index) {
-    if ($Index -ge 0 -and $Index -lt $Tokens.Text.Count) { return $Tokens.Text[$Index] }
+    if ($Index -ge $script:pyEmptyFirstToken -and $Index -lt $Tokens.Text.Count) { return $Tokens.Text[$Index] }
     $null
 }
 
 function Test-PythonEmptyToken($Tokens, [int]$Index) {
     if ($Tokens.Kind[$Index] -eq $script:pythonStringKind) { return $Tokens.Empty[$Index] }
     $Tokens.Kind[$Index] -eq $script:pythonNameKind -and $Tokens.Text[$Index] -ceq $script:pythonStrFunction -and
-    (Get-PythonTokenText -Tokens $Tokens -Index ($Index + 1)) -eq $script:pythonOpenToken -and
-    (Get-PythonTokenText -Tokens $Tokens -Index ($Index + 2)) -eq $script:pythonCloseToken -and
-    (Get-PythonTokenText -Tokens $Tokens -Index ($Index - 1)) -ne $script:pythonDotToken
+    (Get-PythonTokenText -Tokens $Tokens -Index ($Index + $script:pyEmptyAdjacentOffset)) -eq $script:pythonOpenToken -and
+    (Get-PythonTokenText -Tokens $Tokens -Index ($Index + $script:pyEmptyCallClose)) -eq $script:pythonCloseToken -and
+    (Get-PythonTokenText -Tokens $Tokens -Index ($Index - $script:pyEmptyAdjacentOffset)) -ne $script:pythonDotToken
 }
 
 function Get-PythonEnclosingCall($Tokens, [int]$Index) {
-    $depth = 0
-    for ($i = $Index - 1; $i -ge 0; $i--) {
+    $depth = $script:balancedDepth
+    for ($i = $Index - $script:pyEmptyAdjacentOffset; $i -ge $script:pyEmptyFirstToken; $i--) {
         $kind = $Tokens.Kind[$i]
         if ($kind -eq $script:pythonNewlineKind) { return $null }
         if ($kind -ne $script:pythonOperatorKind) { continue }
         $text = $Tokens.Text[$i]
         if ($script:pythonClosers -contains $text) { $depth++; continue }
         if ($script:pythonOpeners -notcontains $text) { continue }
-        if ($depth -gt 0) { $depth--; continue }
-        $named = $text -eq $script:pythonOpenToken -and $i -gt 0 -and $Tokens.Kind[$i - 1] -eq $script:pythonNameKind -and
-        $script:pythonNonCalleeKeywords -cnotcontains $Tokens.Text[$i - 1]
+        if ($depth -gt $script:balancedDepth) { $depth--; continue }
+        $callee = $i - $script:pyEmptyAdjacentOffset
+        $named = $text -eq $script:pythonOpenToken -and $i -gt $script:pyEmptyFirstToken -and $Tokens.Kind[$callee] -eq $script:pythonNameKind -and
+        $script:pythonNonCalleeKeywords -cnotcontains $Tokens.Text[$callee]
         if (-not $named) { return [pscustomobject]@{ Callee = $null; IsDef = $false } }
-        return [pscustomobject]@{ Callee = $Tokens.Text[$i - 1]; IsDef = $i -gt 1 -and $Tokens.Text[$i - 2] -ceq $script:pythonDefKeyword }
+        return [pscustomobject]@{ Callee = $Tokens.Text[$callee]; IsDef = $callee -gt $script:pyEmptyFirstToken -and $Tokens.Text[$callee - $script:pyEmptyAdjacentOffset] -ceq $script:pythonDefKeyword }
     }
     $null
 }
 
 function Test-PythonLambdaBody($Tokens, [int]$Index) {
-    for ($i = $Index - 2; $i -ge 0; $i--) {
+    for ($i = $Index - $script:pyEmptyLambdaGap; $i -ge $script:pyEmptyFirstToken; $i--) {
         if ($Tokens.Kind[$i] -eq $script:pythonNewlineKind -or $Tokens.Text[$i] -eq $script:pythonColonToken) { return $false }
         if ($Tokens.Text[$i] -ceq $script:pythonLambdaKeyword) { return $true }
     }
@@ -143,10 +158,10 @@ function Test-PythonLambdaBody($Tokens, [int]$Index) {
 }
 
 function Get-PythonEmptyStringCategory($Tokens, [int]$Index) {
-    $after = if ($Tokens.Kind[$Index] -eq $script:pythonStringKind) { $Index + 1 } else { $Index + 3 }
+    $after = if ($Tokens.Kind[$Index] -eq $script:pythonStringKind) { $Index + $script:pyEmptyAdjacentOffset } else { $Index + $script:pyEmptyCallAfter }
     $next = Get-PythonTokenText -Tokens $Tokens -Index $after
-    $previous = Get-PythonTokenText -Tokens $Tokens -Index ($Index - 1)
-    if ($next -eq $script:pythonDotToken -and (Get-PythonTokenText -Tokens $Tokens -Index ($after + 1)) -ceq $script:pythonJoinCallee) { return $null }
+    $previous = Get-PythonTokenText -Tokens $Tokens -Index ($Index - $script:pyEmptyAdjacentOffset)
+    if ($next -eq $script:pythonDotToken -and (Get-PythonTokenText -Tokens $Tokens -Index ($after + $script:pyEmptyAdjacentOffset)) -ceq $script:pythonJoinCallee) { return $null }
     if ($script:pythonComparisons -contains $previous -or $script:pythonComparisons -contains $next) { return $null }
     if ($script:pythonReturnKeywords -ccontains $previous) { return $script:returnsEmptyStringCategory }
     if ($script:pythonCoalesceKeywords -ccontains $previous) { return $script:nullCoalesceToEmptyCategory }
@@ -156,7 +171,7 @@ function Get-PythonEmptyStringCategory($Tokens, [int]$Index) {
     $called = $call -and $call.Callee
     if ($previous -eq $script:pythonAssignToken) {
         if (-not $called -or $call.IsDef) { return $script:assignedEmptyStringCategory }
-        $keyword = Get-PythonTokenText -Tokens $Tokens -Index ($Index - 2)
+        $keyword = Get-PythonTokenText -Tokens $Tokens -Index ($Index - $script:pyEmptyKeywordGap)
         if ($call.Callee -ceq $script:pythonPrintCallee -and $script:pythonSeparatorKeywords -ccontains $keyword) { return $null }
         return $script:emptyStringArgumentCategory
     }
@@ -181,16 +196,16 @@ function Get-PythonFormatField([string]$Literal, [string]$Prefix) {
     $i = $start
     while ($i -lt $Literal.Length) {
         if ($Literal[$i] -ne $script:pythonFieldOpen) { $i++; continue }
-        if ($i + 1 -lt $Literal.Length -and $Literal[$i + 1] -eq $script:pythonFieldOpen) { $i += 2; continue }
-        $depth = 0
+        $field = $i + $script:pyEmptyAdjacentOffset
+        if ($field -lt $Literal.Length -and $Literal[$field] -eq $script:pythonFieldOpen) { $i += $script:pyEmptyBraceEscape; continue }
+        $depth = $script:balancedDepth
         $inQuote = $null
-        $field = $i + 1
         $end = $null
         for ($j = $field; $j -lt $Literal.Length; $j++) {
             $c = $Literal[$j]
             if ($inQuote) { if ($c -eq $inQuote) { $inQuote = $null }; continue }
             if ($script:pythonQuotes -contains $c) { $inQuote = $c; continue }
-            if ($depth -eq 0 -and ($c -eq $script:pythonFieldClose -or ($script:pythonFieldEnds -contains $c -and $Literal[$j + 1] -ne [char]$script:pythonAssignToken))) {
+            if ($depth -eq $script:balancedDepth -and ($c -eq $script:pythonFieldClose -or ($script:pythonFieldEnds -contains $c -and $Literal[$j + $script:pyEmptyAdjacentOffset] -ne [char]$script:pythonAssignToken))) {
                 if ($null -eq $end) { $end = $j }
                 if ($c -eq $script:pythonFieldClose) { break }
                 continue
@@ -198,14 +213,14 @@ function Get-PythonFormatField([string]$Literal, [string]$Prefix) {
             if ($script:pythonFieldNesting.ContainsKey($c)) { $depth += $script:pythonFieldNesting[$c] }
         }
         if ($null -ne $end) {
-            [pscustomobject]@{ Text = $Literal.Substring($field, $end - $field); LineOffset = ($Literal.Substring(0, $field).Split([char]$script:lineBreak).Count - 1) }
+            [pscustomobject]@{ Text = $Literal.Substring($field, $end - $field); LineOffset = ($Literal.Remove($field).Split([char]$script:lineBreak).Count - $script:pyEmptyAdjacentOffset) }
         }
-        $i = [Math]::Max($j, $i + 1) + 1
+        $i = [Math]::Max($j, $field) + $script:pyEmptyAdjacentOffset
     }
 }
 
 function Get-PythonFormatPrefix([string]$Literal) {
-    $match = [regex]::Match($Literal, '^[rRuUfFbB]{0,2}')
+    $match = [regex]::Match($Literal, $script:pyEmptyPrefixPattern)
     $match.Value
 }
 
@@ -216,13 +231,13 @@ function Get-PythonTokenEmptyFinding($Tokens, [string[]]$Lines, [int]$LineOffset
             $prefix = Get-PythonFormatPrefix $Tokens.Text[$i]
             if ($prefix.ToLowerInvariant().Contains($script:pythonFormatPrefix)) {
                 foreach ($field in @(Get-PythonFormatField -Literal $Tokens.Text[$i] -Prefix $prefix)) {
-                    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text $field.Text) -Lines $Lines -LineOffset ($line - 1 + $field.LineOffset)
+                    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text $field.Text) -Lines $Lines -LineOffset ($line - $script:firstLineNumber + $field.LineOffset)
                 }
             }
         }
         if (-not (Test-PythonEmptyToken -Tokens $Tokens -Index $i)) { continue }
         $category = Get-PythonEmptyStringCategory -Tokens $Tokens -Index $i
-        if ($category) { ConvertTo-EmptyStringFinding -Line $line -Raw $Lines[$line - 1] -Category $category }
+        if ($category) { ConvertTo-EmptyStringFinding -Line $line -Raw $Lines[$line - $script:firstLineNumber] -Category $category }
     }
 }
 
@@ -231,14 +246,14 @@ $script:pythonEmptyCandidate = [regex]::new('''''|""|\bstr\s*\((?:\s|\\|#[^\n]*)
 function Get-PythonEmptyStringFinding([string[]]$Lines) {
     $text = $Lines -join $script:lineBreak
     if (-not $script:pythonEmptyCandidate.IsMatch($text)) { return }
-    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text $text) -Lines $Lines -LineOffset 0
+    Get-PythonTokenEmptyFinding -Tokens (Get-PythonToken -Text $text) -Lines $Lines -LineOffset $script:pyEmptyNoOffset
 }
 
 function Test-PowerShellEmptyNode($Node) {
     if ($Node -is [Management.Automation.Language.StringConstantExpressionAst]) {
-        return $Node.Value.Length -eq 0 -and $Node.StringConstantType -ne [Management.Automation.Language.StringConstantType]::BareWord
+        return -not $Node.Value.Length -and $Node.StringConstantType -ne [Management.Automation.Language.StringConstantType]::BareWord
     }
-    if ($Node -is [Management.Automation.Language.ExpandableStringExpressionAst]) { return $Node.Value.Length -eq 0 }
+    if ($Node -is [Management.Automation.Language.ExpandableStringExpressionAst]) { return -not $Node.Value.Length }
     if ($Node -is [Management.Automation.Language.MemberExpressionAst] -and $Node.Static -and $Node.Expression -is [Management.Automation.Language.TypeExpressionAst]) {
         return $script:powerShellStringTypes -contains $Node.Expression.TypeName.FullName -and $Node.Member.Value -eq $script:powerShellEmptyMember
     }
@@ -247,8 +262,8 @@ function Test-PowerShellEmptyNode($Node) {
 
 function Get-PowerShellParameterBefore($Command, $Node) {
     $elements = @($Command.CommandElements)
-    $at = [Array]::IndexOf($elements, $Node)
-    if ($at -gt 0 -and $elements[$at - 1] -is [Management.Automation.Language.CommandParameterAst]) { return $elements[$at - 1].ParameterName }
+    $before = [Array]::IndexOf($elements, $Node) - $script:pyEmptyAdjacentOffset
+    if ($before -ge $script:pyEmptyFirstToken -and $elements[$before] -is [Management.Automation.Language.CommandParameterAst]) { return $elements[$before].ParameterName }
     $null
 }
 
@@ -294,7 +309,7 @@ function Get-PowerShellEmptyStringFinding([string[]]$Lines) {
     $tree = [Management.Automation.Language.Parser]::ParseInput(($Lines -join $script:lineBreak), [ref]$null, [ref]$null)
     foreach ($node in @($tree.FindAll({ param($found) Test-PowerShellEmptyNode $found }, $true))) {
         $category = Get-PowerShellEmptyStringCategory -Node $node
-        if ($category) { ConvertTo-EmptyStringFinding -Line $node.Extent.StartLineNumber -Raw $Lines[$node.Extent.StartLineNumber - 1] -Category $category }
+        if ($category) { ConvertTo-EmptyStringFinding -Line $node.Extent.StartLineNumber -Raw $Lines[$node.Extent.StartLineNumber - $script:firstLineNumber] -Category $category }
     }
 }
 

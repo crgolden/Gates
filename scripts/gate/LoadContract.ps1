@@ -2,12 +2,16 @@ Set-StrictMode -Version Latest
 $script:dotSourcedSuffix = '.ps1'
 $script:dotSourcedFile = [regex]::new('(?:^|[\\/])([\w.-]+' + [regex]::Escape($script:dotSourcedSuffix) + ')$')
 $script:missingCallLine = '{0}: {1}'
+$script:dotSourceGroup = 1
+$script:scriptScopeSeparator = ':'
+$script:scriptScopeParts = 2
+$script:soleOwnerCount = 1
 
 function Get-DotSourced($Ast) {
-    foreach ($command in $Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Dot' }, $true)) {
+    foreach ($command in $Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }, $true)) {
         foreach ($string in $command.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -or $n -is [Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) {
             $match = $script:dotSourcedFile.Match($string.Value)
-            if ($match.Success) { $match.Groups[1].Value }
+            if ($match.Success) { $match.Groups[$script:dotSourceGroup].Value }
         }
     }
 }
@@ -16,7 +20,8 @@ function Get-TopLevelScriptName($Ast) {
     foreach ($statement in @($Ast.EndBlock.Statements)) {
         $target = if ($statement -is [Management.Automation.Language.AssignmentStatementAst]) { $statement.Left }
         if ($target -is [Management.Automation.Language.VariableExpressionAst] -and $target.VariablePath.IsScript) {
-            ($target.VariablePath.UserPath -split ':', 2)[1]
+            $null, $name = $target.VariablePath.UserPath -split $script:scriptScopeSeparator, $script:scriptScopeParts
+            $name
         }
     }
 }
@@ -64,7 +69,7 @@ function Get-SharedScriptName([Collections.IDictionary]$Parsed) {
     $shared = [Collections.Generic.SortedDictionary[string, Collections.Generic.SortedSet[string]]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($path in $Parsed.Keys) {
         $owners = Get-ScopeNameOwner -Scope (Get-LoadScope -Path $path -Parsed $Parsed -ByLeaf $byLeaf) -Names $names
-        foreach ($name in @($owners.Keys | Where-Object { $owners[$_].Count -gt 1 })) {
+        foreach ($name in @($owners.Keys | Where-Object { $owners[$_].Count -gt $script:soleOwnerCount })) {
             if (-not $shared.ContainsKey($name)) { $shared[$name] = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
             $shared[$name].UnionWith($owners[$name])
         }

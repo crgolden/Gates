@@ -12,6 +12,15 @@ $script:catalogChangedRowsFormat = '0 rows in the {0} file(s) changed since its 
 $script:catalogIncompleteFormat = 'the catalog did not complete (exit {0})'
 $script:catalogRowLineFormat = '    {0}:{1} {2}/{3} {4}'
 $script:catalogRowsFailureFormat = '{0} row(s), all listed above; the full CSV is {1}'
+$script:catalogEntryPatternFormat = '^(?<path>.+) \((?<kind>{0})\)$'
+$script:catalogEntryKindSeparator = '|'
+$script:catalogEntryPathGroup = 'path'
+$script:catalogEntryKindGroup = 'kind'
+$script:catalogStemPattern = '\W+'
+$script:catalogStemSeparator = '-'
+$script:catalogRepoPathParameter = '-RepoPath'
+$script:catalogRepoParameter = '-Repo'
+$script:catalogOutputPathParameter = '-OutputPath'
 
 function Test-CatalogRuleCode([string]$Step, [string]$File) {
     $patterns = $script:gateCatalogRuleCode[$Step]
@@ -23,16 +32,16 @@ $script:catalogScanWhole = 'whole'
 $script:catalogScanSkip = 'skip'
 
 function Get-CatalogEntryScope([string]$Step, [string]$Entry, [string[]]$Tools) {
-    $kinds = @($script:gateInputChanged, $script:gateInputAdded, $script:gateInputRemoved) -join '|'
-    $match = [regex]::Match($Entry, '^(?<path>.+) \((?<kind>' + $kinds + ')\)$')
+    $kinds = @($script:gateInputChanged, $script:gateInputAdded, $script:gateInputRemoved) -join $script:catalogEntryKindSeparator
+    $match = [regex]::Match($Entry, ($script:catalogEntryPatternFormat -f $kinds))
     if (-not $match.Success) { return $script:catalogScanWhole }
-    $path = $match.Groups['path'].Value
+    $path = $match.Groups[$script:catalogEntryPathGroup].Value
     $toolFile = if ($path.StartsWith($script:gateLibraryPrefix, [StringComparison]::Ordinal)) { $path.Substring($script:gateLibraryPrefix.Length) } elseif ($Tools -contains $path) { $path } else { $null }
     if ($toolFile) {
         if (Test-CatalogRuleCode -Step $Step -File $toolFile) { return $script:catalogScanWhole }
         return $script:catalogScanSkip
     }
-    if ($match.Groups['kind'].Value -ceq $script:gateInputRemoved) { return $script:catalogScanSkip }
+    if ($match.Groups[$script:catalogEntryKindGroup].Value -ceq $script:gateInputRemoved) { return $script:catalogScanSkip }
     return $path
 }
 
@@ -73,7 +82,7 @@ function Invoke-GateCatalogStep {
 }
 
 function Invoke-CatalogStep([string]$step, [string]$catalogScript, [string]$output) {
-    $stem = Join-Path $output ($step -replace '\W+', '-')
+    $stem = Join-Path $output ($step -replace $script:catalogStemPattern, $script:catalogStemSeparator)
     $csv = $stem + $script:catalogCsvSuffix
     if (Test-GateFile -Path $csv) { Remove-GateFile -Path $csv }
     $scope = Get-CatalogScanScope $step
@@ -84,7 +93,7 @@ function Invoke-CatalogStep([string]$step, [string]$catalogScript, [string]$outp
         Write-GateFileLine -Path $pathsFile -Lines $scope.Paths
         $scoped = @($script:catalogPathsParameter, $pathsFile)
     }
-    $arguments = @('-RepoPath', $script:gateRepoPath, '-Repo', $script:gateRepoName, '-OutputPath', $csv) + $scoped
+    $arguments = @($script:catalogRepoPathParameter, $script:gateRepoPath, $script:catalogRepoParameter, $script:gateRepoName, $script:catalogOutputPathParameter, $csv) + $scoped
     $exitCode = Invoke-GateScriptToLog -Script $catalogScript -Arguments $arguments -LogPath ($stem + $script:catalogLogSuffix)
     $failure = Get-CatalogFailure -csv $csv -exitCode $exitCode
     if (-not $failure) {
@@ -101,6 +110,6 @@ function Get-CatalogFailure([string]$csv, [AllowNull()][object]$exitCode) {
     foreach ($row in $rows) {
         Publish-GateLine -Text ($script:catalogRowLineFormat -f $row.Path, $row.Line, $row.Category, $row.Disposition, ([string]$row.Snippet).Trim())
     }
-    if ($rows.Count -eq 0) { return $null }
+    if (-not $rows.Count) { return $null }
     return $script:catalogRowsFailureFormat -f $rows.Count, $csv
 }

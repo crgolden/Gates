@@ -51,11 +51,24 @@ $script:originTriageRefs = 'against the refs the triage runner fetched for this 
 $script:originPassDetail = 'HEAD contains {0} ({1})'
 $script:originLevel = 0
 $script:originSourceJoin = '; '
+$script:packageSourcePatternFormat = '(^|/)({0}|[^/]+\.csproj)$'
+$script:packageIdPattern = [regex]::new('<PackageId>\s*([^<\s]+)\s*</PackageId>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+$script:packageVersionPattern = [regex]::new('<Version>\s*([^<\s]+)\s*</Version>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+$script:packageValueGroup = 1
+$script:repoPathSeparator = '/'
+$script:fileNameSegmentCount = 1
+$script:npmScopePatternFormat = '^\s*(@[^:\s]+){0}\s*=\s*(\S+)'
+$script:npmScopeGroup = 1
+$script:npmRegistryGroup = 2
+$script:packageReferencePattern = '<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"'
+$script:packageReferenceNameGroup = 1
+$script:packageReferenceVersionGroup = 2
 
 function Get-PackageSourceFile([string]$directory) {
     $manifest = [regex]::Escape($script:nodePackageManifest)
     if (Test-GatePath -Path (Join-Path $directory $script:gitFolder)) {
-        return @(Get-GateRepoFile -RepoPath $directory | Where-Object { $_ -match "(^|/)($manifest|[^/]+\.csproj)$" })
+        $sourcePattern = $script:packageSourcePatternFormat -f $manifest
+        return @(Get-GateRepoFile -RepoPath $directory | Where-Object { $_ -match $sourcePattern })
     }
     $skipped = ($script:packageSkippedFolders | ForEach-Object { [regex]::Escape($_) }) -join '|'
     $files = Find-GateFile -Root $directory -Include @($script:nodePackageManifest, $script:dotNetProjectFilter)
@@ -91,9 +104,10 @@ function Get-PackageIdentity([string]$file, [string]$text) {
         }
         return $null
     }
-    if ($text -notmatch '<PackageId>\s*([^<\s]+)\s*</PackageId>') { return $null }
-    $id = $Matches[1]
-    if ($text -match '<Version>\s*([^<\s]+)\s*</Version>') { return [pscustomobject]@{ Id = $id; Version = $Matches[1] } }
+    $id = $script:packageIdPattern.Match($text)
+    if (-not $id.Success) { return $null }
+    $version = $script:packageVersionPattern.Match($text)
+    if ($version.Success) { return [pscustomobject]@{ Id = $id.Groups[$script:packageValueGroup].Value; Version = $version.Groups[$script:packageValueGroup].Value } }
     return $null
 }
 
@@ -101,7 +115,8 @@ function Get-AncestorDirectory([string]$repoPath, [string]$file) {
     $directories = [Collections.Generic.List[string]]::new()
     $directories.Add($repoPath)
     $current = $repoPath
-    foreach ($segment in @($file -split '/' | Select-Object -SkipLast 1)) {
+    $segments = @($file -split $script:repoPathSeparator)
+    foreach ($segment in @([Linq.Enumerable]::SkipLast([string[]]$segments, $script:fileNameSegmentCount))) {
         $current = Join-Path $current $segment
         $directories.Add($current)
     }
@@ -110,12 +125,13 @@ function Get-AncestorDirectory([string]$repoPath, [string]$file) {
 
 function Get-PrivateNpmScopeList([string]$repoPath, [string]$file) {
     $scopes = [Collections.Generic.List[string]]::new()
-    $pattern = '^\s*(@[^:\s]+)' + [regex]::Escape($script:npmRegistryKey) + '\s*=\s*(\S+)'
+    $pattern = [regex]::new(($script:npmScopePatternFormat -f [regex]::Escape($script:npmRegistryKey)), [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     foreach ($directory in Get-AncestorDirectory -repoPath $repoPath -file $file) {
         $npmrc = Join-Path $directory $script:npmRcFile
         if (-not (Test-GateFile -Path $npmrc)) { continue }
         foreach ($line in Read-GateFileLine -Path $npmrc) {
-            if ($line -match $pattern -and -not $Matches[2].Contains($script:npmPublicRegistry, [StringComparison]::OrdinalIgnoreCase)) { $scopes.Add($Matches[1]) }
+            $scope = $pattern.Match($line)
+            if ($scope.Success -and -not $scope.Groups[$script:npmRegistryGroup].Value.Contains($script:npmPublicRegistry, [StringComparison]::OrdinalIgnoreCase)) { $scopes.Add($scope.Groups[$script:npmScopeGroup].Value) }
         }
     }
     return , $scopes
@@ -169,7 +185,7 @@ function Get-SharedPackagePinList([string]$repoPath) {
 
 function Get-NpmSharedPin([string]$repoPath, [string]$file, [string]$full) {
     $scopes = Get-PrivateNpmScopeList -repoPath $repoPath -file $file
-    if ($scopes.Count -eq 0) { return }
+    if (-not $scopes.Count) { return }
     $manifest = Read-GateFileText -Path $full | ConvertFrom-Json -AsHashtable
     foreach ($section in $script:npmDependencySections) {
         if ($manifest[$section] -isnot [Collections.IDictionary]) { continue }
@@ -183,10 +199,11 @@ function Get-NpmSharedPin([string]$repoPath, [string]$file, [string]$full) {
 
 function Get-NuGetSharedPin([string]$repoPath, [string]$file, [string]$full) {
     $patterns = Get-PrivateNuGetPatternList -repoPath $repoPath -file $file
-    if ($patterns.Count -eq 0) { return }
-    foreach ($match in [regex]::Matches((Read-GateFileText -Path $full), '<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"')) {
-        if (Test-NuGetPatternMatch -Name $match.Groups[1].Value -patterns $patterns) {
-            [ordered]@{ package = $match.Groups[1].Value; pin = $match.Groups[2].Value; file = $file }
+    if (-not $patterns.Count) { return }
+    foreach ($match in [regex]::Matches((Read-GateFileText -Path $full), $script:packageReferencePattern)) {
+        $package = $match.Groups[$script:packageReferenceNameGroup].Value
+        if (Test-NuGetPatternMatch -Name $package -patterns $patterns) {
+            [ordered]@{ package = $package; pin = $match.Groups[$script:packageReferenceVersionGroup].Value; file = $file }
         }
     }
 }
@@ -194,7 +211,7 @@ function Get-NuGetSharedPin([string]$repoPath, [string]$file, [string]$full) {
 function Invoke-DependencyOrderStep {
     Use-GateModule $script:gateOriginModule
     $pins = Get-SharedPackagePinList -repoPath $script:gateRepoPath
-    if ($pins.Count -eq 0) { Write-Row $script:gateDependencyOrderStep $script:gatePassVerdict $script:dependencyNone; return }
+    if (-not $pins.Count) { Write-Row $script:gateDependencyOrderStep $script:gatePassVerdict $script:dependencyNone; return }
     $localVersions = Get-WorkspacePackageVersionTable -workspace (Split-Path -Parent $script:gateRepoPath)
     $behind = [Collections.Generic.List[string]]::new()
     foreach ($pin in $pins) {
@@ -213,7 +230,7 @@ function Invoke-DependencyOrderStep {
             $behind.Add(($script:dependencyBehind -f $pin.file, $pin.package, $pin.pin, $local))
         }
     }
-    if ($behind.Count -gt 0) {
+    if ($behind.Count) {
         $behind | ForEach-Object { Publish-GateLine -Text ($script:dependencyListing -f $_) }
         Stop-GateRun $script:gateDependencyOrderStep $script:dependencyRemedy
     }

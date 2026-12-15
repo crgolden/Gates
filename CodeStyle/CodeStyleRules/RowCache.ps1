@@ -1,4 +1,6 @@
 Set-StrictMode -Version Latest
+$script:rowCacheJsonDepth = 4
+
 function Get-TextDigest([string]$Text) {
     return [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))
 }
@@ -39,7 +41,7 @@ function Read-RowCache([string]$Path) {
 function Save-RowCache([string]$Path, [hashtable]$Cache) {
     try {
         New-GateDirectory -Path (Split-Path -Parent $Path) -ErrorAction Stop
-        Write-GateFileText -Path $Path -Text (ConvertTo-Json -InputObject $Cache -Depth 4 -Compress) -ErrorAction Stop
+        Write-GateFileText -Path $Path -Text (ConvertTo-Json -InputObject $Cache -Depth $script:rowCacheJsonDepth -Compress) -ErrorAction Stop
     }
     catch { return }
 }

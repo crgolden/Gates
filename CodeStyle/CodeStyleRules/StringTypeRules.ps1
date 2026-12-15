@@ -41,12 +41,23 @@ $script:stringPropertyPattern = $script:declarationLead + $script:stringWord + '
 $script:uriPropertyPattern = $script:declarationLead + [regex]::Escape($script:uriType) + '\??\s+\w+\s*\{\s*' + [regex]::Escape($script:getAccessor)
 $script:stringLocalPattern = '\b' + $script:stringWord + '\??\s+(?<name>[a-z_]\w*)\s*(?=[,);]|=(?!>))'
 
+$script:parseCallLead = '\.' + [regex]::Escape($script:parseMember)
+$script:conversionCallLeads = @(
+    '\b(?<type>' + (Join-StringTypeAlternative $script:stringConversionTypeNames) + ')' + $script:parseCallLead + '(?:' + [regex]::Escape($script:exactSuffix) + ')?\s*\(\s*'
+    '\b' + [regex]::Escape($script:newKeyword) + '\s+(?<type>' + [regex]::Escape($script:uriType) + ')\s*\(\s*'
+    '\b' + [regex]::Escape($script:enumType) + $script:parseCallLead + '\s*<\s*(?<type>\w+)\s*>\s*\(\s*'
+    '\b' + [regex]::Escape($script:convertType) + '\.' + [regex]::Escape($script:convertPrefix) + '(?<type>' + (Join-StringTypeAlternative $script:stringConvertTypeNames) + ')\s*\(\s*'
+)
+$script:conversionNameGroup = 'name'
+$script:conversionTypeGroup = 'type'
+$script:statementBoundaries = [char[]]@(';', '{', '}')
+$script:statementBoundaryWidth = 1
+$script:textStartIndex = 0
+$script:bareLambdaFormat = '(?<![\w.]){0}\s*=>'
+$script:listLambdaFormat = '(?<![\w>\]])\(\s*(?:[^()]*,\s*)?(?:[\w.<>\[\]?]+\s+)?{0}\s*(?:,[^()]*)?\)\s*=>'
+
 function Get-StringConversionPattern([string]$Argument) {
-    $parse = '\.' + [regex]::Escape($script:parseMember)
-    '\b(?<type>' + (Join-StringTypeAlternative $script:stringConversionTypeNames) + ')' + $parse + '(?:' + [regex]::Escape($script:exactSuffix) + ')?\s*\(\s*' + $Argument
-    '\b' + [regex]::Escape($script:newKeyword) + '\s+(?<type>' + [regex]::Escape($script:uriType) + ')\s*\(\s*' + $Argument
-    '\b' + [regex]::Escape($script:enumType) + $parse + '\s*<\s*(?<type>\w+)\s*>\s*\(\s*' + $Argument
-    '\b' + [regex]::Escape($script:convertType) + '\.' + [regex]::Escape($script:convertPrefix) + '(?<type>' + (Join-StringTypeAlternative $script:stringConvertTypeNames) + ')\s*\(\s*' + $Argument
+    foreach ($lead in $script:conversionCallLeads) { $lead + $Argument }
 }
 
 $script:parsedMemberPatterns = @(Get-StringConversionPattern -Argument $script:parsedMemberArgument)
@@ -61,8 +72,8 @@ function Get-ParsedStringMemberTable([string[]]$Codes) {
     foreach ($code in $Codes) {
         foreach ($pattern in $script:parsedMemberPatterns) {
             foreach ($m in [regex]::Matches($code, $pattern)) {
-                $name = $m.Groups['name'].Value
-                if (-not $parsed.ContainsKey($name)) { $parsed[$name] = $m.Groups['type'].Value }
+                $name = $m.Groups[$script:conversionNameGroup].Value
+                if (-not $parsed.ContainsKey($name)) { $parsed[$name] = $m.Groups[$script:conversionTypeGroup].Value }
             }
         }
     }
@@ -70,11 +81,10 @@ function Get-ParsedStringMemberTable([string[]]$Codes) {
 }
 
 function Test-LambdaBoundAt([string]$Code, [int]$Index, [string]$Name) {
-    $start = $Code.LastIndexOfAny([char[]]@(';', '{', '}'), [Math]::Max(0, $Index - 1)) + 1
+    $start = $Code.LastIndexOfAny($script:statementBoundaries, [Math]::Max($script:textStartIndex, $Index - $script:statementBoundaryWidth)) + $script:statementBoundaryWidth
     $statement = $Code.Substring($start, $Index - $start)
     $bound = [regex]::Escape($Name)
-    return ($statement -match "(?<![\w.])$bound\s*=>") -or
-        ($statement -match "(?<![\w>\]])\(\s*(?:[^()]*,\s*)?(?:[\w.<>\[\]?]+\s+)?$bound\s*(?:,[^()]*)?\)\s*=>")
+    return ($statement -match ($script:bareLambdaFormat -f $bound)) -or ($statement -match ($script:listLambdaFormat -f $bound))
 }
 
 function Get-ParsedStringLocalTable([string]$Text) {
@@ -82,9 +92,9 @@ function Get-ParsedStringLocalTable([string]$Text) {
     $code = ConvertTo-CommentLineStrippedText -Text $Text
     foreach ($pattern in $script:parsedLocalPatterns) {
         foreach ($m in [regex]::Matches($code, $pattern)) {
-            $name = $m.Groups['name'].Value
+            $name = $m.Groups[$script:conversionNameGroup].Value
             if (Test-LambdaBoundAt -Code $code -Index $m.Index -Name $name) { continue }
-            if (-not $parsed.ContainsKey($name)) { $parsed[$name] = $m.Groups['type'].Value }
+            if (-not $parsed.ContainsKey($name)) { $parsed[$name] = $m.Groups[$script:conversionTypeGroup].Value }
         }
     }
     return , $parsed
@@ -93,7 +103,7 @@ function Get-ParsedStringLocalTable([string]$Text) {
 function Get-EdmIgnoredTypeSet([string[]]$Texts) {
     $ignored = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($text in $Texts) {
-        foreach ($m in [regex]::Matches($text, $script:edmIgnorePattern)) { [void]$ignored.Add($m.Groups['type'].Value) }
+        foreach ($m in [regex]::Matches($text, $script:edmIgnorePattern)) { [void]$ignored.Add($m.Groups[$script:conversionTypeGroup].Value) }
     }
     return , $ignored
 }
@@ -125,12 +135,15 @@ function Test-EdmDeclaredType($Facts, [string]$TypeName) {
 }
 
 function Get-StringTypeFinding([string]$NoStr, [string]$Area, [string]$TypeName, $Facts, $ParsedLocals) {
-    if ($NoStr -match $script:urlPropertyPattern) {
+    $urlProperty = [regex]::Match($NoStr, $script:urlPropertyPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($urlProperty.Success) {
         if (Test-EdmDeclaredType -Facts $Facts -TypeName $TypeName) { return }
-        return [pscustomobject]@{ Rule = $script:stringTypeRule; Category = ($script:namedCategoryFormat -f $Matches['name']); Disposition = $script:useUriDisposition }
+        return [pscustomobject]@{ Rule = $script:stringTypeRule; Category = ($script:namedCategoryFormat -f $urlProperty.Groups[$script:conversionNameGroup].Value); Disposition = $script:useUriDisposition }
     }
-    if ($NoStr -match $script:stringPropertyPattern) {
-        if ($Facts.ParsedMembers.ContainsKey($Matches['name'])) { return ConvertTo-ParsedAsFinding -Kind $script:propertyKind -ParsedAs $Facts.ParsedMembers[$Matches['name']] }
+    $stringProperty = [regex]::Match($NoStr, $script:stringPropertyPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($stringProperty.Success) {
+        $member = $stringProperty.Groups[$script:conversionNameGroup].Value
+        if ($Facts.ParsedMembers.ContainsKey($member)) { return ConvertTo-ParsedAsFinding -Kind $script:propertyKind -ParsedAs $Facts.ParsedMembers[$member] }
         return
     }
     if ($NoStr -match $script:uriPropertyPattern -and $Facts.UsesOData) {
@@ -138,7 +151,7 @@ function Get-StringTypeFinding([string]$NoStr, [string]$Area, [string]$TypeName,
         return [pscustomobject]@{ Rule = $script:stringTypeRule; Category = $script:uriPropertyCategory; Disposition = $script:needsTriageDisposition }
     }
     if ($Area -ne $script:scanProductionArea -or -not $ParsedLocals) { return }
-    $localName = @([regex]::Matches($NoStr, $script:stringLocalPattern) | ForEach-Object { $_.Groups['name'].Value } |
-            Where-Object { $ParsedLocals.ContainsKey($_) }) | Select-Object -First 1
+    $localName, $null = @([regex]::Matches($NoStr, $script:stringLocalPattern) | ForEach-Object { $_.Groups[$script:conversionNameGroup].Value } |
+            Where-Object { $ParsedLocals.ContainsKey($_) })
     if ($localName) { ConvertTo-ParsedAsFinding -Kind $script:parameterKind -ParsedAs $ParsedLocals[$localName] }
 }

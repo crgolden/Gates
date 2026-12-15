@@ -9,11 +9,16 @@ param(
 )
 Set-StrictMode -Version Latest
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
+$script:commentCatalogFailure = 'COMMENT CATALOG: FAILED ({0})'
+$script:vendorSuppressionsPath = Join-Path $PSScriptRoot 'vendor-suppressions.json'
+$script:workspaceRootParameter = 'WorkspaceRoot'
+$script:outputPathParameter = 'OutputPath'
+$script:commentCatalogFile = 'comment-catalog.csv'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
-    Show-GateConsoleLine -Text ("COMMENT CATALOG: FAILED ({0})" -f $ErrorRecord.Exception.Message)
+    Show-GateConsoleLine -Text ($script:commentCatalogFailure -f $ErrorRecord.Exception.Message)
     Show-GateConsoleLine -Text $ErrorRecord.InvocationInfo.PositionMessage
     Show-GateConsoleLine -Text $ErrorRecord.ScriptStackTrace
 }
@@ -37,10 +42,10 @@ if ($Only -and $Only -cnotin $commentCatalogCategories) {
     exit $script:commandFailed
 }
 
-$vendorSuppressionIds = @((Read-GateFileText -Path (Join-Path $PSScriptRoot 'vendor-suppressions.json') | ConvertFrom-Json).experimentalApiDiagnostics | ForEach-Object { [string]$_.id })
-$PSBoundParameters['WorkspaceRoot'] = $WorkspaceRoot
+$vendorSuppressionIds = @((Read-GateFileText -Path $script:vendorSuppressionsPath | ConvertFrom-Json).experimentalApiDiagnostics | ForEach-Object { [string]$_.id })
+$PSBoundParameters[$script:workspaceRootParameter] = $WorkspaceRoot
 if (-not $OutputPath) {
     Initialize-GateScratchRoot
-    $PSBoundParameters['OutputPath'] = Get-GateScratchPath -Name 'comment-catalog.csv'
+    $PSBoundParameters[$script:outputPathParameter] = Get-GateScratchPath -Name $script:commentCatalogFile
 }
 exit (Invoke-CommentCatalog -VendorSuppressionIds $vendorSuppressionIds @PSBoundParameters)
