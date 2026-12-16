@@ -382,6 +382,17 @@ class {0}:
 """
 '@ -f $script:pyConstant, $script:pyValue, (Get-GeneratedNumber)) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
     }
+    It 'control: a bracket inside a triple-quoted block of a production constant never closes the constant' {
+        Get-PyRow -Lines ((@'
+{0} = (
+    r"""{1}('{1}')
+{1}"""
+    r"""'{1}.{1}')
+{1}"""
+    r"""{1}('{1}')"""
+)
+'@ -f $script:pyConstant, $script:pyValue) -split "`n") -Area $script:scanProductionArea | Should -BeNullOrEmpty
+    }
     It 'must-fire: a production triple-quoted block outside a constant is one literal' {
         $lines = (@'
 {0}("""

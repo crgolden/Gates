@@ -1664,6 +1664,7 @@ foreach ($tsVariant in $script:scriptExtensions) { $script:copyConstantPath[$tsV
 $script:typeofComparison = '\btypeof\s+[\w$.?\[\]]+\s*[!=]==?\s*$'
 
 $script:pyQuotedLiteral = [regex]::new('"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''')
+$script:pyCodeLineLiteral = [regex]::new('"""[\s\S]*?(?:"""|$)|''''''[\s\S]*?(?:''''''|$)|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''')
 $script:testNumberPattern = [regex]::new('(?<![\w.])-?\d[\d_]*(?:\.\d+)?(?![\w.])')
 $script:pyConstantDefinitionPattern = [regex]::new('^\s*_?[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=(?!=)')
 $script:csConstantDefinitionPattern = [regex]::new('^\s*(?=(?:\w+\s+)*?(?:const\s|static\s+(?:\w+\s+)*?readonly\s|readonly\s+(?:\w+\s+)*?static\s))(?:(?:public|private|internal|protected|new|static|readonly|const)\s+)+[\w.<>?\[\], ]+?\s+\w+\s*=(?!=)')
@@ -1995,7 +1996,7 @@ function Get-ConstantDefinitionLineSet([string[]]$Lines, $Language, [Collections
 
 function Get-ConstantDefinitionLanguage([string]$Extension) {
     if ($Extension -eq $script:pythonModuleExtension) {
-        return [pscustomobject]@{ Definition = $script:pyConstantDefinitionPattern; Quoted = $script:pyQuotedLiteral; Comment = $script:pyCommentPattern; Continuation = $script:pyContinuationPattern; FunctionMarker = $script:pyFunctionMarkerPattern }
+        return [pscustomobject]@{ Definition = $script:pyConstantDefinitionPattern; Quoted = $script:pyCodeLineLiteral; Comment = $script:pyCommentPattern; Continuation = $script:pyContinuationPattern; FunctionMarker = $script:pyFunctionMarkerPattern }
     }
     $definition = if ($Extension -eq $script:csharpSourceExtension) { $script:csConstantDefinitionPattern } else { $script:tsConstantDefinitionPattern }
     return [pscustomobject]@{ Definition = $definition; Quoted = $script:singleLineQuotedLiteral; Comment = $script:trailingSlashCommentPattern; Continuation = $script:bracedContinuationPattern; FunctionMarker = $script:bracedFunctionMarkerPattern }
