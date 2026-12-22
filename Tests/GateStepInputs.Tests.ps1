@@ -11,6 +11,7 @@ BeforeAll {
     . (Join-Path $gates 'GateGitIO.ps1')
     . (Join-Path $gates 'GateCarry.ps1')
     . (Join-Path $gates 'GateFileIO.ps1')
+    . (Join-Path $gates 'GateFileWriteIO.ps1')
     . (Join-Path $gates 'GateSettings.ps1')
     . (Join-Path $gates 'GateRun.ps1')
     . (Join-Path $gates 'GateCatalog.ps1')
@@ -136,13 +137,15 @@ Describe 'Get-StepFingerprint with an exclusion' {
 }
 
 Describe 'Get-StepFingerprint of gate.ps1, step by step' {
+    BeforeAll {
+        Mock Test-GateFile { $true }
+        Mock Read-GateFileText { $script:gateScriptText }
+    }
     BeforeEach {
         $script:gateRepoPath = Join-Path $TestDrive (Get-Name)
         $script:scriptSource = Get-SourceFile
         $script:scriptSourceHash = Get-Word
         $script:gateStepBlockHashes = @{}
-        Mock Test-GateFile { $true }
-        Mock Read-GateFileText { $script:gateScriptText }
         $script:gateCatalogToolFiles = @{}
         $script:unitStep = Get-Name
         $script:sonarStep = Get-Name
@@ -203,8 +206,10 @@ $($script:gateStepCommand) -$($script:gateStepNameParameter) "$unresolved `$($(G
 }
 
 Describe 'Get-StepFingerprint with a dead pattern' {
-    BeforeEach {
+    BeforeAll {
         Mock Stop-GateRun { throw $Detail }
+    }
+    BeforeEach {
         $script:gateCatalogToolFiles = @{}
         $script:step = Get-Name
         $script:sourceFolder = Get-Name

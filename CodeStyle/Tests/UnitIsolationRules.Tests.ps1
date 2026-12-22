@@ -77,6 +77,25 @@ Describe 'Get-UnitIsolationLine' {
 '@ -f (Get-LowercaseToken))
         Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
     }
+    It 'must-fire: a C# unit test building an HttpClient over a real network handler (<_>)' -ForEach @($script:csharpNetworkHandlers) {
+        $lines = Split-Fixture (@'
+        var {0} = new HttpClient(new {1}());
+'@ -f (Get-LowercaseToken), ($_))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -Be $lines.Trim()
+    }
+    It 'control: a C# unit test building an HttpClient over its own fake handler' {
+        $lines = Split-Fixture (@'
+        var {0} = new HttpClient({1});
+'@ -f (Get-LowercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -BeNullOrEmpty
+    }
+    It 'control: a C# lambda parameter whose name spells a file type in lower case (<_>)' -ForEach @($script:csharpIoTypes) {
+        $parameter = $_.ToLowerInvariant()
+        $lines = Split-Fixture (@'
+        {0}.Setup({1} => {1}.{2}({3}));
+'@ -f (Get-LowercaseToken), $parameter, (Get-UppercaseToken), (Get-LowercaseToken))
+        Get-FindingFound -Kind $script:csharpUnitTestKind -Lines $lines | Should -BeNullOrEmpty
+    }
     It 'must-fire: a TypeScript module importing named members of a node module' {
         $lines = Split-Fixture (@'
 import {{ {0} }} from '{1}{2}';

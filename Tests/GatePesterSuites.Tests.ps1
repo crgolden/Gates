@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePesterSuites.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -18,11 +19,13 @@ BeforeAll {
 }
 
 Describe 'Get-GatePesterSuiteFile' {
+    BeforeAll {
+        Mock Test-GatePath { $true }
+    }
     BeforeEach {
         $script:folder = Get-LowercaseToken
         $script:suite = Get-FixtureFile -Folder $script:folder -Suffix $script:pesterSuiteSuffix
         $script:source = Get-FixtureFile -Folder $script:folder -Suffix $script:powerShellScriptSuffix
-        Mock Test-GatePath { $true }
     }
     It 'must-skip: a suite git still lists that the worktree no longer holds' {
         Mock Test-GatePath { $false }
@@ -41,11 +44,13 @@ Describe 'Get-GatePesterSuiteFile' {
 }
 
 Describe 'Get-GatePesterCoverageFile' {
+    BeforeAll {
+        Mock Test-GatePath { $true }
+    }
     BeforeEach {
         $script:folder = Get-LowercaseToken
         $script:suite = Get-FixtureFile -Folder $script:folder -Suffix $script:pesterSuiteSuffix
         $script:source = Get-FixtureFile -Folder $script:folder -Suffix $script:powerShellScriptSuffix
-        Mock Test-GatePath { $true }
     }
     It 'must-skip: a script git still lists that the worktree no longer holds is not measured' {
         Mock Test-GatePath { $false }

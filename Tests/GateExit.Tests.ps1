@@ -7,6 +7,9 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateExit.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { }
@@ -19,12 +22,14 @@ BeforeAll {
 }
 
 Describe 'Assert-StepExit' {
-    BeforeEach {
-        $script:modules = [Collections.Generic.List[string]]::new()
-        $script:rows = [Collections.Generic.List[string]]::new()
+    BeforeAll {
         Mock Use-GateModule { $script:modules.Add($module) }
         Mock Write-Row { $script:rows.Add("$name $verdict") }
         Mock Stop-GateRun { throw $detail }
+    }
+    BeforeEach {
+        $script:modules = [Collections.Generic.List[string]]::new()
+        $script:rows = [Collections.Generic.List[string]]::new()
         $script:step = Get-LowercaseToken
     }
     AfterEach { $global:LASTEXITCODE = $script:commandSucceeded }

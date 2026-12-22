@@ -9,6 +9,7 @@ $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
 $script:cSharpSourceFilter = '*.cs'
 $script:xmlDocRemovalLine = 'Changed {0} files, removed {1} /// lines under {2}'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'XmlDocHelper.ps1')
 

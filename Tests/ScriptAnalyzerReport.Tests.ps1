@@ -3,7 +3,11 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'ScriptAnalyzerReport.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Get-Report {
@@ -17,11 +21,21 @@ BeforeAll {
 }
 
 Describe 'Get-ScriptAnalyzerReport' {
+    BeforeAll {
+        Mock Import-GateModule { $script:imported.Add($RequiredVersion) }
+        Mock Get-GateItemPath { $Path }
+        Mock Get-GateTreeFile { @($script:files.Keys | Where-Object { $_.StartsWith("$Root$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal) }) }
+        Mock Get-GateFileHash { $script:files[$Path] }
+        Mock Test-GateFile { $script:files.ContainsKey($Path) }
+        Mock Read-GateFileText { $script:files[$Path] }
+        Mock New-GateDirectory { }
+        Mock Write-GateFileText { $script:files[$Path] = $Text }
+        Mock Move-GateFile { $script:moves.Add("$Path $Destination"); $script:files[$Destination] = $script:files[$Path]; $script:files.Remove($Path) }
+    }
     BeforeEach {
         $script:imported = [Collections.Generic.List[string]]::new()
         $script:analyzerRuns = [Collections.Generic.List[string]]::new()
         $script:moves = [Collections.Generic.List[string]]::new()
-        Mock Import-GateModule { $script:imported.Add($RequiredVersion) }
         $script:root = Join-Path $TestDrive (Get-LowercaseToken)
         $extension, $null = $script:AnalyzedExtensions
         $script:name = "$(Get-LowercaseToken)$extension"
@@ -35,14 +49,6 @@ Describe 'Get-ScriptAnalyzerReport' {
         $script:message = Get-LowercaseToken
         $script:finding = [pscustomobject]@{ Line = $script:line; RuleName = $script:rule; Message = $script:message }
         $script:listing = $script:analyzerFindingLine -f $script:name, $script:line, $script:rule, $script:message
-        Mock Get-GateItemPath { $Path }
-        Mock Get-GateTreeFile { @($script:files.Keys | Where-Object { $_.StartsWith("$Root$([IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal) }) }
-        Mock Get-GateFileHash { $script:files[$Path] }
-        Mock Test-GateFile { $script:files.ContainsKey($Path) }
-        Mock Read-GateFileText { $script:files[$Path] }
-        Mock New-GateDirectory { }
-        Mock Write-GateFileText { $script:files[$Path] = $Text }
-        Mock Move-GateFile { $script:moves.Add("$Path $Destination"); $script:files[$Destination] = $script:files[$Path]; $script:files.Remove($Path) }
     }
     It 'must-fail: a finding is listed with its path, line and rule, and the exit code fails' {
         Mock Invoke-GateAnalyzer { $script:analyzerRuns.Add("$Path $($Options.Settings)"); $script:finding }

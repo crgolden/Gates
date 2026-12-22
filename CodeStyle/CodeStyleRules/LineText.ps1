@@ -23,6 +23,8 @@ $script:pythonOpeners = @('(', '[', '{')
 $script:pythonClosers = @(')', ']', '}')
 $script:pythonOpenerPattern = '[' + -join @($script:pythonOpeners | ForEach-Object { '\' + $_ }) + ']'
 $script:pythonCloserPattern = '[' + -join @($script:pythonClosers | ForEach-Object { '\' + $_ }) + ']'
+$script:pythonImportKeyword = 'import'
+$script:pythonFromKeyword = 'from'
 
 $script:lineTextJoin = "`n"
 $script:lineTextNotFound = -1

@@ -133,10 +133,57 @@ def $(Get-Lower)():
 "@ -split "`n"
         (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
     }
-    It 'control: a lowercase name naming another' {
-        (Get-PythonFound -Lines @(@"
+    It 'must-flag: a module binding of a lowercase name naming another' {
+        (Get-PythonFound -Lines ($source = @"
 $(Get-Lower) = $(Get-Lower).$(Get-Upper)
+"@)).Raw | Should -Be $source.Trim()
+    }
+    It 'control: a lowercase class attribute naming another, as a field default' {
+        $lines = @("$($script:pythonClassKeyword) $(Get-Upper):", "    $(Get-Lower) = $(Get-Lower).$(Get-Upper)")
+        (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
+    }
+    It 'must-flag: a name imported from a module under its own name' {
+        $name = Get-Lower
+        (Get-PythonFound -Lines ($source = @"
+$($script:pythonFromKeyword) $(Get-Lower) $($script:pythonImportKeyword) $(Get-Lower), $name as $name
+"@)).Raw | Should -Be $source.Trim()
+    }
+    It 'must-flag: a module imported under its own name' {
+        $name = Get-Lower
+        (Get-PythonFound -Lines ($source = @"
+$($script:pythonImportKeyword) $name as $name
+"@)).Raw | Should -Be $source.Trim()
+    }
+    It 'must-flag: a parenthesized import over several lines holding a name under its own name, at its first line' {
+        $name = Get-Lower
+        $opening = "$($script:pythonFromKeyword) $(Get-Lower) $($script:pythonImportKeyword) $(Get-First $script:pythonImportBrackets)"
+        $lines = @"
+$(Get-Lower) = $(Get-Lower)$(-join $script:pythonImportBrackets)
+$opening
+    $(Get-Lower),
+    $name as $name,  $($script:hashCommentMark) $(Get-Lower)
+$(Get-Last $script:pythonImportBrackets)
+"@ -split "`n"
+        (Get-PythonFound -Lines $lines).Line | Should -Be ([Array]::IndexOf($lines, $opening) + $script:firstLineNumber)
+    }
+    It 'control: a name imported under another name' {
+        (Get-PythonFound -Lines @(@"
+$($script:pythonFromKeyword) $(Get-Lower) $($script:pythonImportKeyword) $(Get-Lower) as $(Get-Lower)
 "@)) | Should -BeNullOrEmpty
+    }
+    It 'control: a dotted module imported as its last part' {
+        $name = Get-Lower
+        (Get-PythonFound -Lines @(@"
+$($script:pythonImportKeyword) $(Get-Lower).$name as $name
+"@)) | Should -BeNullOrEmpty
+    }
+    It 'control: a same-name import inside a function body' {
+        $name = Get-Lower
+        $lines = @"
+def $(Get-Lower)():
+    $($script:pythonImportKeyword) $name as $name
+"@ -split "`n"
+        (Get-PythonFound -Lines $lines) | Should -BeNullOrEmpty
     }
     It 'control: a constant holding a language literal' {
         (Get-PythonFound -Lines @(@"
@@ -274,7 +321,7 @@ Describe 'the Python line checks' {
         Get-PythonBracketChange (Get-Lower) | Should -Be $script:noBracketChange
     }
     It 'must-count: a line opening brackets' {
-        $openers = @([string[]]::new((Get-GeneratedNumber)) | ForEach-Object { Get-First $script:pythonOpeners })
+        $openers = @([string[]]::new((Get-GeneratedCount)) | ForEach-Object { Get-First $script:pythonOpeners })
         Get-PythonBracketChange "$(Get-Lower)$(-join $openers)" | Should -Be $openers.Count
     }
     It 'must-hold: an assignment to an upper-case name is a candidate' {
@@ -286,7 +333,10 @@ Describe 'the Python line checks' {
     It 'control: a line with no assignment is no candidate' {
         Test-PythonAliasCandidate "$(Get-Upper) $(Get-Lower)" | Should -BeFalse
     }
-    It 'control: an assignment to a lower-case name is no candidate' {
+    It 'must-hold: at module scope an assignment to a lower-case name is a candidate' {
+        Test-PythonAliasCandidate "$(Get-Lower) $($script:pythonAssignmentMark) $(Get-Upper)" -AtModule | Should -BeTrue
+    }
+    It 'control: inside a class an assignment to a lower-case name is no candidate' {
         Test-PythonAliasCandidate "$(Get-Lower) $($script:pythonAssignmentMark) $(Get-Upper)" | Should -BeFalse
     }
     It 'must-hold: a function block among class blocks' {

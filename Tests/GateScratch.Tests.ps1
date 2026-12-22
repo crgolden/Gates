@@ -2,8 +2,10 @@
 Set-StrictMode -Version Latest
 
 BeforeAll {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOwner.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     Mock Get-GateChildName { throw [InvalidOperationException]::new() }
@@ -18,11 +20,13 @@ BeforeAll {
 }
 
 Describe 'Get-GateScratchPath and Initialize-GateScratchRoot' {
+    BeforeAll {
+        Mock Get-GateStateRoot { $script:stateRoot }
+        Mock New-GateDirectory { $script:made.Add($Path) }
+    }
     BeforeEach {
         $script:stateRoot = Join-Path $TestDrive (Get-LowercaseToken)
-        Mock Get-GateStateRoot { $script:stateRoot }
         $script:made = [Collections.Generic.List[string]]::new()
-        Mock New-GateDirectory { $script:made.Add($Path) }
         $script:scratchRoot = Join-Path $script:stateRoot $script:gateScratchFolder
     }
     It 'must-not: Get-GateScratchPath names the path under the state root''s scratch folder and creates nothing' {
@@ -33,6 +37,18 @@ Describe 'Get-GateScratchPath and Initialize-GateScratchRoot' {
     It 'must-create: Initialize-GateScratchRoot creates the scratch folder' {
         Initialize-GateScratchRoot
         $script:made | Should -Be $script:scratchRoot
+    }
+}
+
+Describe 'Get-GateOutputDirectory' {
+    It 'must-make: the repo''s own folder under the gate slot directory' {
+        $script:slot = Join-Path $TestDrive (Get-LowercaseToken)
+        Mock Get-GateSlotDirectory { $script:slot }
+        $script:made = [Collections.Generic.List[string]]::new()
+        Mock New-GateDirectory { $script:made.Add($Path) }
+        $repo = Get-UppercaseToken
+        Get-GateOutputDirectory $repo | Should -Be (Join-Path $script:slot $repo)
+        $script:made | Should -Be (Join-Path $script:slot $repo)
     }
 }
 

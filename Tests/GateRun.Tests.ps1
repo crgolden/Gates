@@ -7,7 +7,11 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSettings.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRun.ps1')
@@ -116,23 +120,8 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
         function Save-StepVerdict([string]$name, [string]$verdict) { throw [InvalidOperationException]::new() }
         function Get-StepDuration { throw [InvalidOperationException]::new() }
-    }
-    BeforeEach {
-        Initialize-GateRunCount
-        $script:gateProbeSteps = $null
-        $script:gateSlot = $null
-        $script:gateReportedSteps = @()
-        $script:gateUsedModules = [Collections.Generic.List[string]]::new()
-        $script:gateStartedAt = $null
-        $script:after = $null
-        Register-RowPublisher
         Mock Get-GateSupersedingLanding { $null }
         Mock Get-GateDrift { $null }
-        $script:revoked = [Collections.Generic.List[string]]::new()
-        $script:saved = [Collections.Generic.List[string]]::new()
-        $script:freed = [Collections.Generic.List[string]]::new()
-        $script:unreached = [Collections.Generic.List[string]]::new()
-        $script:mark = Get-Word
         Mock Revoke-StepVerdict { $script:revoked.Add($Name) }
         Mock Save-GateRun { $script:saved.Add($verdict) }
         Mock Exit-GateSlot { $script:freed.Add($script:mark) }
@@ -140,6 +129,20 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         Mock Add-GateRunRow { }
         Mock Save-StepVerdict { }
         Mock Get-StepDuration { $null }
+    }
+    BeforeEach {
+        Initialize-GateRunCount
+        $script:gateSlot = $null
+        $script:gateReportedSteps = @()
+        $script:gateUsedModules = [Collections.Generic.List[string]]::new()
+        $script:gateStartedAt = $null
+        $script:after = $null
+        Register-RowPublisher
+        $script:revoked = [Collections.Generic.List[string]]::new()
+        $script:saved = [Collections.Generic.List[string]]::new()
+        $script:freed = [Collections.Generic.List[string]]::new()
+        $script:unreached = [Collections.Generic.List[string]]::new()
+        $script:mark = Get-Word
     }
     It 'must-order: a green gate reads a superseding landing first, then saves PASSED, frees the slot, prints the verdict last and returns 0' {
         $landing, $drift, $exit = (Get-Word), (Get-Word), (Get-Word)
@@ -176,13 +179,6 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
         $null = Invoke-Gate -Body { Complete-Gate }
         $script:revoked | Should -BeNullOrEmpty
     }
-    It 'must-free: a probe frees the slot and saves no run' {
-        $script:gateProbeSteps = @(Get-Word)
-        Invoke-Gate -Body { Complete-Gate } | Should -Be $script:commandSucceeded
-        $script:freed | Should -Be $script:mark
-        $script:saved | Should -BeNullOrEmpty
-        $script:published | Where-Object { $_ -eq $script:probePassedLine } | Should -Be $script:probePassedLine
-    }
     It 'must-stop: a gate superseded by a landing ends on that landing''s code and saves no run of its own' {
         $code = Get-GeneratedNumber
         Mock Get-GateSupersedingLanding { @{ verdict = Get-Name } }
@@ -198,22 +194,11 @@ Describe 'Complete-Gate and Stop-GateRun inside Invoke-Gate' {
     }
 }
 
-Describe 'Get-GateOutputDirectory' {
-    BeforeAll {
-        function Get-GateSlotDirectory { throw [InvalidOperationException]::new() }
-    }
-    It 'must-make: the repo''s own folder under the gate slot directory' {
-        $script:slot = Get-Folder
-        Mock Get-GateSlotDirectory { $script:slot }
-        $script:made = [Collections.Generic.List[string]]::new()
-        Mock New-GateDirectory { $script:made.Add($Path) }
-        $repo = Get-Name
-        Get-GateOutputDirectory $repo | Should -Be (Join-Path $script:slot $repo)
-        $script:made | Should -Be (Join-Path $script:slot $repo)
-    }
-}
-
 Describe 'Assert-StepInputsDeclared' {
+    BeforeAll {
+        Mock Stop-GateRun { $script:stops.Add($detail) }
+        Mock Write-Row { $script:rows.Add("$verdict $detail") }
+    }
     BeforeEach {
         $script:step = Get-Word
         $script:stray = Get-Word
@@ -221,8 +206,6 @@ Describe 'Assert-StepInputsDeclared' {
         $script:gateVolatileSteps = @()
         $script:stops = [Collections.Generic.List[string]]::new()
         $script:rows = [Collections.Generic.List[string]]::new()
-        Mock Stop-GateRun { $script:stops.Add($detail) }
-        Mock Write-Row { $script:rows.Add("$verdict $detail") }
     }
     It 'must-block: a registered step that declares no inputs stops the gate' {
         $script:gateStepInputs = @{}
@@ -250,7 +233,6 @@ Describe 'Assert-StepInputsDeclared' {
 
 Describe 'Test-StepCarried' {
     BeforeAll {
-        function Test-ProbedStep([string]$name) { throw [InvalidOperationException]::new() }
         function Get-GateSupersedingLanding { throw [InvalidOperationException]::new() }
         function Stop-SupersededGate {
             [CmdletBinding(SupportsShouldProcess)]
@@ -263,23 +245,22 @@ Describe 'Test-StepCarried' {
         function Get-CarriedVerdict([string]$name) { throw [InvalidOperationException]::new() }
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
         function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
-    }
-    BeforeEach {
-        $script:step = Get-Word
-        $script:reason = Get-Word
-        $script:gateProbeSteps = $null
-        $script:gateCarryDecisions = @{}
-        $script:gateReportedSteps = @()
-        $script:gateCarriedDecision = Get-Word
-        Register-RowPublisher
         Mock Get-GateSupersedingLanding { $null }
         Mock Test-VolatileStep { $false }
         Mock Format-CarryDecision { $script:reason }
         Mock Add-GateRunRow { }
-        $script:saved = [Collections.Generic.List[string]]::new()
         Mock Save-GateRun { $script:saved.Add($verdict) }
         Mock Get-StepCarryDecision { [ordered]@{ decision = Get-Word } }
         Mock Get-CarriedVerdict { $null }
+    }
+    BeforeEach {
+        $script:step = Get-Word
+        $script:reason = Get-Word
+        $script:gateCarryDecisions = @{}
+        $script:gateReportedSteps = @()
+        $script:gateCarriedDecision = Get-Word
+        Register-RowPublisher
+        $script:saved = [Collections.Generic.List[string]]::new()
     }
     It 'must-carry: its own PASS on these inputs, reporting when it passed and naming nothing owed' {
         $at = Get-Word
@@ -294,20 +275,6 @@ Describe 'Test-StepCarried' {
         Test-StepCarried $script:step | Should -BeFalse
         Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateOwedVerdict -Detail $script:reason) }
         $script:saved | Should -Be $script:gateRunningVerdict
-    }
-    It 'must-skip: a step a probe did not name, saving nothing' {
-        $script:gateProbeSteps = @(Get-Word)
-        Mock Test-ProbedStep { $false }
-        Test-StepCarried $script:step | Should -BeTrue
-        Should -Invoke Publish-GateLine -ParameterFilter { $Text -eq (Get-RowLine -Name $script:step -Verdict $script:gateSkippedVerdict -Detail $script:gateNotProbedDetail) }
-        Should -Not -Invoke Save-GateRun
-        Should -Not -Invoke Get-StepCarryDecision
-    }
-    It 'control: the step a probe named runs, with nothing published but its start' {
-        $script:gateProbeSteps = @($script:step)
-        Mock Test-ProbedStep { $true }
-        Test-StepCarried $script:step | Should -BeFalse
-        Should -Not -Invoke Publish-GateLine -ParameterFilter { $Text -notlike ($script:gateStepStartedLine -f $script:step, '*') }
     }
     It 'must-stop: a landing written since the gate started stops it before the step is judged' {
         $script:landing = @{ verdict = Get-Name }
@@ -345,31 +312,24 @@ Describe 'Write-Row' {
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
         function Save-StepVerdict([string]$name, [string]$verdict) { throw [InvalidOperationException]::new() }
         function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
+        Mock Get-StepDuration { $null }
+        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict") }
+        Mock Save-StepVerdict { $script:verdicts.Add("$name $verdict") }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
     }
     BeforeEach {
         $script:step = Get-Word
         $script:gateUsedModules = [Collections.Generic.List[string]]::new()
         $script:gateStartedAt = $null
         $script:gateReportedSteps = @()
-        $script:gateProbeSteps = $null
         Register-RowPublisher
-        Mock Get-StepDuration { $null }
         $script:runRows = [Collections.Generic.List[string]]::new()
         $script:verdicts = [Collections.Generic.List[string]]::new()
         $script:saved = [Collections.Generic.List[string]]::new()
-        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict") }
-        Mock Save-StepVerdict { $script:verdicts.Add("$name $verdict") }
-        Mock Save-GateRun { $script:saved.Add($verdict) }
     }
     It 'must-save: a gate''s PASS as the step''s verdict' {
         Write-Row $script:step $script:gatePassVerdict (Get-Word)
         $script:verdicts | Should -Be "$($script:step) $($script:gatePassVerdict)"
-    }
-    It 'control: a probe''s FAIL is a run row and saves no verdict' {
-        $script:gateProbeSteps = @($script:step)
-        Write-Row $script:step $script:gateFailVerdict (Get-Word)
-        $script:runRows | Should -Be "$($script:step) $($script:gateFailVerdict)"
-        $script:verdicts | Should -BeNullOrEmpty
     }
     It 'must-clear: a finished row is saved while the gate runs, its step no longer in flight' {
         $script:gateStartedAt = Get-Word
@@ -386,15 +346,14 @@ Describe 'Write-Row' {
 Describe 'Write-UnreachedStep' {
     BeforeAll {
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
+        Mock Add-GateRunRow { $script:runRows.Add([pscustomobject]@{ Name = $name; Verdict = $verdict; Detail = $detail }) }
     }
     BeforeEach {
         $script:first, $script:second = (Get-Word), (Get-Word)
         $script:gateDeclaredSteps = @($script:first, $script:second)
-        $script:gateProbeSteps = $null
         $script:gateReportedSteps = @($script:first)
         Register-RowPublisher
         $script:runRows = [Collections.Generic.List[object]]::new()
-        Mock Add-GateRunRow { $script:runRows.Add([pscustomobject]@{ Name = $name; Verdict = $verdict; Detail = $detail }) }
     }
     It 'must-find: a step the gate never reported is NOT REACHED, and one reported under a longer row name is not' {
         $script:gateReportedSteps = @("$($script:first) $(Get-Word)")
@@ -410,27 +369,23 @@ Describe 'Write-UnreachedStep' {
         Write-UnreachedStep -Reason $reason
         $script:runRows.Detail | Should -Be $reason
     }
-    It 'control: a probe names no unreached step' {
-        $script:gateProbeSteps = @($script:first)
-        $script:gateReportedSteps = @()
-        Write-UnreachedStep
-        Should -Not -Invoke Add-GateRunRow
-    }
 }
 
 Describe 'Get-StepConcurrency' {
+    BeforeAll {
+        Mock Get-GateVariable { $script:concurrency } -ParameterFilter { $Name -eq $script:gateStepConcurrencyVariable }
+        Mock Get-GateCimInstance { [pscustomobject]@{ NumberOfCores = $script:cores } } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }
+        Mock Get-GateAvailableMemory { [long]$script:memoryGb * $script:bytesPerGigabyte }
+        Mock Get-GateProcessorCount { $script:processors }
+    }
     BeforeEach {
         $script:concurrency = $null
-        Mock Get-GateVariable { $script:concurrency } -ParameterFilter { $Name -eq $script:gateStepConcurrencyVariable }
         $script:reserved = Get-GeneratedNumber
         $script:perWorker = Get-GeneratedNumber
         $script:settings = Complete-GateSetting -Parsed @{ $script:settingReservedCoresKey = $script:reserved; $script:settingGbPerWorkerKey = $script:perWorker }
         $script:cores = $null
         $script:memoryGb = $null
-        Mock Get-GateCimInstance { [pscustomobject]@{ NumberOfCores = $script:cores } } -ParameterFilter { $ClassName -eq $script:cimProcessorClass }
-        Mock Get-GateCimInstance { [pscustomobject]@{ TotalPhysicalMemory = [long]$script:memoryGb * $script:bytesPerGigabyte } } -ParameterFilter { $ClassName -eq $script:cimComputerClass }
         $script:processors = $null
-        Mock Get-GateProcessorCount { $script:processors }
     }
     It 'must-use: half the logical processors when the processor class cannot be read' {
         $workers = Get-GeneratedNumber
@@ -472,12 +427,12 @@ Describe 'Get-StepConcurrency' {
 Describe 'Get-FailedStep and Write-PrerequisiteUnreached' {
     BeforeAll {
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
+        Mock Publish-GateRow { }
+        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict $detail") }
     }
     BeforeEach {
         $script:gateReportedSteps = @()
-        Mock Publish-GateRow { }
         $script:runRows = [Collections.Generic.List[string]]::new()
-        Mock Add-GateRunRow { $script:runRows.Add("$name $verdict $detail") }
         $script:producer, $script:independent, $script:consumer = (Get-Word), (Get-Word), (Get-Word)
     }
     It 'must-skip: a consumer whose producer failed is NOT REACHED naming that producer, never PASS' {
@@ -497,23 +452,23 @@ Describe 'Invoke-GateStep' {
     BeforeAll {
         function Add-GateRunRow([string]$name, [string]$verdict, [string]$detail, $seconds = $null) { throw [InvalidOperationException]::new() }
         function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
+        Mock Test-StepCarried { $false }
+        Mock Publish-GateRow { }
+        Mock Add-GateRunRow { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
+        Mock Write-Row { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
+        Mock Write-UnreachedStep { $script:unreached.Add($script:mark) }
+        Mock Complete-Gate { $script:completed.Add($script:mark) }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
     }
     BeforeEach {
         Initialize-GateRunCount
         $script:gateReportedSteps = @()
         $script:gateRunRows = [Collections.Generic.List[object]]::new()
         $script:ran = [Collections.Generic.List[string]]::new()
-        Mock Test-StepCarried { $false }
-        Mock Publish-GateRow { }
-        Mock Add-GateRunRow { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
-        Mock Write-Row { $script:gateRunRows.Add([ordered]@{ name = $name; verdict = $verdict; detail = $detail }) }
         $script:mark = Get-Word
         $script:unreached = [Collections.Generic.List[string]]::new()
         $script:completed = [Collections.Generic.List[string]]::new()
         $script:saved = [Collections.Generic.List[string]]::new()
-        Mock Write-UnreachedStep { $script:unreached.Add($script:mark) }
-        Mock Complete-Gate { $script:completed.Add($script:mark) }
-        Mock Save-GateRun { $script:saved.Add($verdict) }
         $script:build, $script:tests, $script:lint = (Get-Word), (Get-Word), (Get-Word)
     }
     It 'must-continue: a red step ends only its own block, its consumer is NOT REACHED naming it, and an independent step still runs' {
@@ -552,7 +507,6 @@ Describe 'Invoke-GateStep' {
         @($script:ran) | Should -BeNullOrEmpty
     }
     It 'must-start: -Always marks the step as the one running, reads no carry decision, and saves the run' {
-        $script:gateProbeSteps = $null
         Invoke-GateStep -Name $script:build -Always -Body { $script:ran.Add($script:gateCurrentStep) }
         @($script:ran) | Should -Be @($script:build)
         Should -Not -Invoke Test-StepCarried
@@ -561,12 +515,14 @@ Describe 'Invoke-GateStep' {
 }
 
 Describe 'Complete-FastTier' {
+    BeforeAll {
+        Mock Write-UnreachedStep { $script:unreached.Add($Reason) }
+        Mock Complete-Gate { $script:completed.Add($script:mark) }
+    }
     BeforeEach {
         $script:mark = Get-Word
         $script:unreached = [Collections.Generic.List[string]]::new()
         $script:completed = [Collections.Generic.List[string]]::new()
-        Mock Write-UnreachedStep { $script:unreached.Add($Reason) }
-        Mock Complete-Gate { $script:completed.Add($script:mark) }
     }
     It 'must-end: a failed fast step leaves every step not yet reported NOT REACHED, naming the tier, and completes the gate' {
         $script:failures = Get-GeneratedNumber

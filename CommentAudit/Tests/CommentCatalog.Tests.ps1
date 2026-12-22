@@ -3,9 +3,13 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateRunspaceIO.ps1')
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
     Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }

@@ -9,10 +9,10 @@
         @{ Name = 'Gate settings'; Tier = 'Fast'; JsonSchema = @('gate-settings.json'); Inputs = @('gate-settings.json', 'gate-settings.schema.json') }
         @{ Name = 'PSScriptAnalyzer'; Tier = 'Fast'; ScriptAnalyzer = $true; Inputs = @('*.ps1', '*.psd1') }
         @{ Name = 'Gate shape'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateShape.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1', '*.json') }
-        @{ Name = 'Gate loads'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateLoads.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
+        @{ Name = 'Gate loads'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateLoads.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1', 'gate-settings.json') }
         @{ Name = 'Entry loaders'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-EntryLoaders.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
         @{ Name = 'Gate doubles'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-GateDoubles.ps1', '-Repo', '{repo}'); Inputs = @('*.ps1') }
-        @{ Name = 'Comment patterns'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-CommentPatterns.ps1', '-Repo', '{repo}'); Inputs = @('CommentAudit/*', 'Shared/ScanScopeHelper.ps1', 'GateFileIO.ps1', 'scripts/gate/Assert-CommentPatterns.ps1') }
+        @{ Name = 'Comment patterns'; Tier = 'Fast'; Run = @('pwsh', '-NoProfile', '-File', 'scripts/gate/Assert-CommentPatterns.ps1', '-Repo', '{repo}'); Inputs = @('CommentAudit/*', 'Shared/ScanScopeHelper.ps1', 'GateFileIO.ps1', 'GateFileWriteIO.ps1', 'scripts/gate/Assert-CommentPatterns.ps1') }
         @{
             Name   = 'Pester unit tests'
             Pester = @{

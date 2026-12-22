@@ -5,7 +5,10 @@ $script:sonarTokenVariable = 'SONAR_TOKEN'
 $script:sonarAuthorizationScheme = 'Basic'
 $script:sonarScannerCommand = 'sonar-scanner'
 $script:sonarJreFolder = 'jre'
-$script:sonarJavaPath = 'bin\java.exe'
+$script:sonarJavaFolder = 'bin'
+$script:sonarJavaName = 'java'
+$script:windowsExecutableSuffix = '.exe'
+$script:sonarJavaPath = Join-Path $script:sonarJavaFolder ($script:sonarJavaName + $(if ($IsWindows) { $script:windowsExecutableSuffix }))
 $script:sonarNoJava = "$($script:sonarScannerCommand) is not on PATH with its bundled $(Join-Path $script:sonarJreFolder $script:sonarJavaPath) beside its bin folder"
 $script:sonarBranchStep = 'Sonar branch'
 $script:sonarLocalBranchFormat = 'branch-local-{0}'
@@ -78,7 +81,7 @@ function Get-SonarScannerJavaHome([string]$name) {
 }
 
 function Get-SonarBranchName {
-    $machine = ([string](Get-GateVariable -Name $script:machineNameVariable)).ToLowerInvariant()
+    $machine = ([string](Get-GateMachineName)).ToLowerInvariant()
     $kind = Get-GateVariable -Name $script:gateRunKindVariable
     if ([string]::IsNullOrWhiteSpace($kind)) { return $script:sonarLocalBranchFormat -f $machine }
     if ([string]::Equals($kind, $script:gateTriageRunKind, [StringComparison]::Ordinal)) { return $script:sonarTriageBranchFormat -f $machine }

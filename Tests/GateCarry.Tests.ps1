@@ -5,6 +5,7 @@ BeforeDiscovery {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOutput.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
 }
@@ -15,6 +16,7 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -37,8 +39,10 @@ BeforeAll {
 }
 
 Describe 'Get-CarriedVerdict' {
-    BeforeEach {
+    BeforeAll {
         Mock Get-StepFingerprint { $script:now }
+    }
+    BeforeEach {
         $script:gateVerdicts = @{}
         $script:step = Get-Name
     }
@@ -147,6 +151,12 @@ Describe 'Carrying on the real step fingerprint' {
             ConvertTo-StepVerdict -Verdict $script:gatePassVerdict -Fingerprint (Get-StepFingerprint -Name $script:carryStep -modules $Using) -Modules $Using -At (Get-Moment)
         }
         function Get-StalePass { ConvertTo-StepVerdict -Verdict $script:gatePassVerdict -Fingerprint (Get-Word) -Modules $script:modules -At (Get-Moment) }
+        function Get-RecordedPass([Collections.IDictionary]$Inputs) {
+            $pass = Get-StalePass
+            $pass[$script:verdictInputsKey] = $Inputs
+            $pass[$script:verdictToolInputsKey] = Get-StepToolHash -Name $script:carryStep -modules $script:modules
+            $pass
+        }
         function Get-Changed([string]$Path, [string]$Kind = $script:gateInputChanged) { $script:gateChangedInputFormat -f $Path, $Kind }
     }
 
@@ -246,9 +256,82 @@ Describe 'Carrying on the real step fingerprint' {
             $script:gateVerdicts[$script:carryStep] = Get-StalePass
             (Get-StepCarryDecision $script:carryStep).changedInputs | Should -Be @(Get-Changed -Path $new -Kind $script:gateInputAdded)
         }
+        It 'must-name: an input changed since its PASS, measured against the inputs the PASS recorded and not a later run' {
+            $hash = Get-Word
+            Reset-Carry @{ $script:source = $hash }
+            $script:gatePreviousManifest = @{ $script:source = $hash }
+            $script:gateVerdicts[$script:carryStep] = Get-RecordedPass -Inputs @{ $script:source = (Get-Word) }
+            $decision = Get-StepCarryDecision $script:carryStep
+            ($decision.changedInputs, $decision[$script:decisionPassBaselineKey]) | Should -Be @((Get-Changed -Path $script:source), $true)
+        }
+        It 'must-name: after its own FAIL, every input changed since the PASS it kept' {
+            Reset-Carry @{ $script:source = (Get-Word) }
+            $failed = ConvertTo-StepVerdict -Verdict $script:gateFailVerdict -Fingerprint (Get-Word) -Modules $script:modules -At (Get-Moment)
+            $failed[$script:verdictLastPassKey] = Get-RecordedPass -Inputs @{ $script:source = (Get-Word) }
+            $script:gateVerdicts[$script:carryStep] = $failed
+            $decision = Get-StepCarryDecision $script:carryStep
+            ($decision.changedInputs, $decision[$script:decisionPassBaselineKey]) | Should -Be @((Get-Changed -Path $script:source), $true)
+        }
+        It 'control: a PASS that recorded no inputs is measured against the previous run, and says so' {
+            Reset-Carry @{ $script:source = (Get-Word) }
+            $script:gatePreviousManifest = @{ $script:source = (Get-Word) }
+            $script:gateVerdicts[$script:carryStep] = Get-StalePass
+            (Get-StepCarryDecision $script:carryStep).Contains($script:decisionPassBaselineKey) | Should -BeFalse
+        }
+    }
+
+    Context 'Save-StepVerdict' {
+        BeforeAll {
+            function Write-GateStateFile([string]$path, [string]$json) { }
+            Mock Write-GateStateFile { }
+        }
+        BeforeEach {
+            $script:source = Get-SourceFile
+            $script:other = Get-OtherFile
+            Reset-Carry @{ $script:source = (Get-Word); $script:other = (Get-Word) }
+            $script:gateVerdictsFile = Join-Path $TestDrive (Get-Word)
+            $script:gateUsedModules = $script:modules
+        }
+        It 'must-record: a PASS keeps the hash of each of its step''s inputs, and of each module it called' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gatePassVerdict
+            $saved = $script:gateVerdicts[$script:carryStep]
+            ($saved[$script:verdictInputsKey][$script:source], $saved[$script:verdictToolInputsKey][$script:called]) | Should -Be @($script:gateManifest[$script:source], $script:gateToolHashes[$script:called])
+        }
+        It 'control: a PASS keeps no hash of a file outside its step''s inputs' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gatePassVerdict
+            $script:gateVerdicts[$script:carryStep][$script:verdictInputsKey].Contains($script:other) | Should -BeFalse
+        }
+        It 'must-keep: a FAIL saved over a PASS keeps that PASS as the step''s last PASS' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gatePassVerdict
+            $pass = $script:gateVerdicts[$script:carryStep]
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gateFailVerdict
+            Get-OwnStepPass -Name $script:carryStep | Should -Be $pass
+        }
+        It 'must-keep: a second FAIL keeps the PASS the first one kept' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gatePassVerdict
+            $pass = $script:gateVerdicts[$script:carryStep]
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gateFailVerdict
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gateFailVerdict
+            Get-OwnStepPass -Name $script:carryStep | Should -Be $pass
+        }
+        It 'control: a FAIL with no PASS before it keeps none' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gateFailVerdict
+            Get-OwnStepPass -Name $script:carryStep | Should -BeNullOrEmpty
+        }
+        It 'must-read: a kept PASS and its inputs survive the verdicts file' {
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gatePassVerdict
+            Save-StepVerdict -Name $script:carryStep -verdict $script:gateFailVerdict
+            $read = ConvertTo-StepVerdictTable -Parsed ($script:gateVerdicts | ConvertTo-Json -Depth $script:carryVerdictJsonDepth | ConvertFrom-Json -AsHashtable)
+            $script:gateVerdicts = $read
+            (Get-OwnStepPass -Name $script:carryStep)[$script:verdictInputsKey][$script:source] | Should -BeExactly $script:gateManifest[$script:source]
+        }
     }
 
     Context 'Get-GateDrift' {
+        BeforeAll {
+            Mock Get-GateManifest { $script:manifestNow }
+            Mock Get-GateToolManifest { $script:gateToolHashes }
+        }
         BeforeEach {
             $script:source = Get-SourceFile
             $script:other = Get-OtherFile
@@ -259,8 +342,6 @@ Describe 'Carrying on the real step fingerprint' {
             $script:gateFingerprint = Get-GateFingerprint -repoPath $script:gateRepoPath -manifest $script:gateManifest -tools $script:gateToolHashes
             $script:manifestNow = [ordered]@{}
             foreach ($key in $script:gateManifest.Keys) { $script:manifestNow[$key] = $script:gateManifest[$key] }
-            Mock Get-GateManifest { $script:manifestNow }
-            Mock Get-GateToolManifest { $script:gateToolHashes }
         }
         It 'control: a tree that did not move while the gate ran is no drift' {
             Get-GateDrift | Should -BeNullOrEmpty
@@ -287,13 +368,15 @@ Describe 'Carrying on the real step fingerprint' {
 }
 
 Describe 'Get-GateManifest' {
+    BeforeAll {
+        Mock Get-GateRepoFile { $script:listed }
+        Mock Test-GateFile { $script:gone -notcontains $Path }
+        Mock Get-GateFileHash { $Path }
+    }
     BeforeEach {
         $script:listed = @()
         $script:gone = @()
         $script:repo = Join-Path $TestDrive (Get-Name)
-        Mock Get-GateRepoFile { $script:listed }
-        Mock Test-GateFile { $script:gone -notcontains $Path }
-        Mock Get-GateFileHash { $Path }
         function Get-ListedFile { "$(Get-Word)/$(Get-Word).$(Get-Word)" }
     }
     It 'must-list: every file git lists, tracked or not, in ordinal order with its hash' {
@@ -345,6 +428,12 @@ Describe 'Format-CarryDecision' {
 }
 
 Describe 'Get-GateToolManifest and Get-GateFingerprint' {
+    BeforeAll {
+        Mock Get-GateChildFile { }
+        Mock Get-GateChildFile { $script:widget } -ParameterFilter { $Path -eq $script:gateLibraryRoot -and $Filter -eq $script:gateModuleFilter }
+        Mock Test-GateFile { $script:libraryFiles.ContainsKey($Path) }
+        Mock Get-GateFileHash { $script:libraryFiles[$Path] }
+    }
     BeforeEach {
         $script:gateLibraryRoot = Join-Path $TestDrive (Get-Word)
         $script:moduleName = "$(Get-Name)$($script:powerShellScriptExtension)"
@@ -356,10 +445,6 @@ Describe 'Get-GateToolManifest and Get-GateFingerprint' {
         $script:gateCatalogToolFiles = @{ (Get-Name) = @($script:catalogFile, $missing) }
         $script:gateManifestAnalyzerToolFiles = @()
         $script:repo = Join-Path $TestDrive (Get-Name)
-        Mock Get-GateChildFile { }
-        Mock Get-GateChildFile { $script:widget } -ParameterFilter { $Path -eq $script:gateLibraryRoot -and $Filter -eq $script:gateModuleFilter }
-        Mock Test-GateFile { $script:libraryFiles.ContainsKey($Path) }
-        Mock Get-GateFileHash { $script:libraryFiles[$Path] }
     }
     It 'must-hash: every Gate module and every catalog file that exists' {
         @((Get-GateToolManifest).Keys) | Should -Be (Get-OrdinalOrder @($script:catalogFile, $script:moduleName))
@@ -385,12 +470,12 @@ Describe 'Get-GateToolManifest and Get-GateFingerprint' {
 Describe 'Save-StepVerdict and Revoke-StepVerdict' {
     BeforeAll {
         function Write-GateStateFile([string]$path, [string]$json) { }
-    }
-    BeforeEach {
-        $script:writes = [Collections.Generic.List[string]]::new()
         Mock Write-GateStateFile { $script:writes.Add($path) }
         Mock Publish-GateLine { }
         Mock Get-StepFingerprint { $script:now }
+    }
+    BeforeEach {
+        $script:writes = [Collections.Generic.List[string]]::new()
         $script:gateVerdicts = @{}
         $script:gateUsedModules = @()
         $script:step = Get-Name

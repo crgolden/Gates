@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 $script:isolationAliasType = 'Alias'
 $script:isolationApplicationType = 'Application'
 $script:isolationCmdletType = 'Cmdlet'
+$script:isolationScriptType = 'ExternalScript'
 $script:isolationFunctionTypes = @('Function', 'Filter')
 $script:isolationCallerFrame = 1
 $script:isolationRefusal = "unit isolation: the {0} '{1}' ran from {2}, which a unit test reaches only through a mocked adapter"
@@ -34,6 +35,7 @@ function Get-GateIsolationState([string]$RepoRoot) {
         AliasType       = $script:isolationAliasType
         ApplicationType = $script:isolationApplicationType
         CmdletType      = $script:isolationCmdletType
+        ScriptType      = $script:isolationScriptType
         FunctionTypes   = $script:isolationFunctionTypes
         CallerFrame     = $script:isolationCallerFrame
         Refusal         = $script:isolationRefusal
@@ -42,8 +44,10 @@ function Get-GateIsolationState([string]$RepoRoot) {
         InRoot          = ${function:Test-GateIsolationPath}
         Judge           = ${function:Test-GateIsolationCommand}
         Refuse          = ${function:Add-GateIsolationRefusal}
-        Busy          = $false
+        Hold            = ${function:Use-GateIsolationHold}
+        Busy            = $false
         Judged          = [Collections.Generic.Dictionary[object, bool]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
+        Held            = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
         Refusals        = [Collections.Generic.List[string]]::new()
     }
 }
@@ -55,16 +59,33 @@ function Add-GateIsolationRefusal($Lookup, [string]$Caller, $State) {
     $Lookup.CommandScriptBlock = { throw [InvalidOperationException]::new($message) }.GetNewClosure()
 }
 
+function Use-GateIsolationHold($Lookup, $State) {
+    $file = $Lookup.Command
+    $contents = $file.ScriptContents
+    $held = $null
+    if (-not $State.Held.TryGetValue($file.Path, [ref]$held) -or $held.Contents -cne $contents) {
+        $held = [pscustomobject]@{ Contents = $contents; Command = $file }
+        $State.Held[$file.Path] = $held
+    }
+    $Lookup.Command = $held.Command
+}
+
 function Get-GateIsolationAction($State) {
     {
         [System.Diagnostics.DebuggerHidden()]
         param([string]$Name, $Lookup)
         if ($State.Busy -or $null -eq $Lookup.Command) { return }
+        if ([string]$Lookup.Command.CommandType -eq $State.ScriptType) {
+            $State.Busy = $true
+            try { & $State.Hold -Lookup $Lookup -State $State }
+            catch { $State.Refusals.Add(($State.Broken -f $Name, $_.Exception.Message)) }
+            finally { $State.Busy = $false }
+            return
+        }
         $refusable = $false
-        if ($State.Judged.TryGetValue($Lookup.Command, [ref]$refusable) -and -not $refusable) { return }
         $State.Busy = $true
         try {
-            if (-not $State.Judged.ContainsKey($Lookup.Command)) {
+            if (-not $State.Judged.TryGetValue($Lookup.Command, [ref]$refusable)) {
                 $refusable = & $State.Judge -Command $Lookup.Command -State $State
                 $State.Judged[$Lookup.Command] = $refusable
             }
@@ -83,7 +104,7 @@ function Get-GateIsolationAction($State) {
 function Invoke-GateIsolated([string]$RepoRoot, [scriptblock]$Body) {
     $state = Get-GateIsolationState -RepoRoot $RepoRoot
     $previous = Get-GateCommandLookupAction
-    Set-GateCommandLookupAction -Action (Get-GateIsolationAction -State $state)
+    Set-GateCommandLookupAction -Action (New-GateCommandLookupDispatch -Judged $state.Judged -Action (Get-GateIsolationAction -State $state))
     try { $returned = & $Body }
     finally { Set-GateCommandLookupAction -Action $previous }
     [pscustomobject]@{ Value = $returned; Refusals = [string[]]@($state.Refusals | Sort-Object -Unique) }

@@ -7,8 +7,13 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRecord.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateManifest.ps1')
@@ -42,6 +47,10 @@ BeforeAll {
     Mock Get-GateChildFile { throw [InvalidOperationException]::new() }
     Mock Get-GateRepoFile { throw [InvalidOperationException]::new() }
     Mock Find-GateCommandPath { throw [InvalidOperationException]::new() }
+    Mock Get-GateProcessAge { throw [InvalidOperationException]::new() }
+    Mock Set-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Start-GateScriptJob { throw [InvalidOperationException]::new() }
+    Mock Receive-GateJob { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
@@ -66,14 +75,16 @@ BeforeAll {
 }
 
 Describe 'Get-GateSupersedingLanding' {
-    BeforeEach {
-        $script:gateStartedAtMs = Get-GeneratedNumber
-        $script:gateLandingFile = Get-Folder
-        $script:landedHead = Get-Head
+    BeforeAll {
         Mock Test-LandingHoldsCheckout { $true }
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:gateLandingFile }
         Mock Test-GateFile { $false }
         Mock Read-GateSharedText { $script:landingText } -ParameterFilter { $Path -eq $script:gateLandingFile }
+    }
+    BeforeEach {
+        $script:gateStartedAtMs = Get-GeneratedNumber
+        $script:gateLandingFile = Get-Folder
+        $script:landedHead = Get-Head
     }
     It 'must-supersede: a landing written after this gate started' {
         Initialize-LandingText
@@ -108,14 +119,16 @@ Describe 'Get-GateSupersedingLanding' {
 }
 
 Describe 'Test-LandingHoldsCheckout' {
+    BeforeAll {
+        Mock Invoke-GateGit { $script:status } -ParameterFilter { "$Arguments" -eq "$script:gitStatusArguments" }
+        Mock Invoke-GateGit { $script:ancestor } -ParameterFilter { "$Arguments" -eq "$script:ancestorCall" }
+    }
     BeforeEach {
         $script:checkout = Get-Folder
         $script:landedHead = Get-Head
         $script:ancestorCall = $script:gitAncestorArguments + $script:landedHead
         $script:status = Get-GitResult
         $script:ancestor = Get-GitResult
-        Mock Invoke-GateGit { $script:status } -ParameterFilter { "$Arguments" -eq "$script:gitStatusArguments" }
-        Mock Invoke-GateGit { $script:ancestor } -ParameterFilter { "$Arguments" -eq "$script:ancestorCall" }
     }
     It 'must-not-supersede: a worktree holding its own uncommitted change whose HEAD the landing contains' {
         $line = @"
@@ -147,6 +160,12 @@ Describe 'Stop-SupersededGate' {
     BeforeAll {
         function Exit-GateSlot($Slot) { throw [InvalidOperationException]::new() }
         function Exit-GateRun([int]$Code) { throw [InvalidOperationException]::new() }
+        Mock Add-GateRunRow { $script:rows.Add("$name $verdict $detail") }
+        Mock Publish-GateRow { }
+        Mock Publish-GateLine { $script:published.Add($Text) }
+        Mock Save-GateRun { $script:saved.Add($verdict) }
+        Mock Exit-GateSlot { $script:released.Add($Slot) }
+        Mock Exit-GateRun { $script:exits.Add($Code) }
     }
     BeforeEach {
         $script:gateRepoName = Get-Name
@@ -164,12 +183,6 @@ Describe 'Stop-SupersededGate' {
         $script:saved = [Collections.Generic.List[string]]::new()
         $script:released = [Collections.Generic.List[string]]::new()
         $script:exits = [Collections.Generic.List[object]]::new()
-        Mock Add-GateRunRow { $script:rows.Add("$name $verdict $detail") }
-        Mock Publish-GateRow { }
-        Mock Publish-GateLine { $script:published.Add($Text) }
-        Mock Save-GateRun { $script:saved.Add($verdict) }
-        Mock Exit-GateSlot { $script:released.Add($Slot) }
-        Mock Exit-GateRun { $script:exits.Add($Code) }
     }
     It 'must-release: each unreported step NOT REACHED with why, SUPERSEDED saved, the slot freed and exit 1' {
         Stop-SupersededGate @{ head = $script:landedHead }
@@ -313,11 +326,13 @@ Describe 'Test-GateRecordProvesHead' {
 }
 
 Describe 'Read-GateRecordAt' {
+    BeforeAll {
+        Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:recordPath }
+        Mock Read-GateSharedText { ConvertTo-FixtureJson @{ verdict = $script:gatePassedVerdict; completedAt = $script:stamp } } -ParameterFilter { $Path -eq $script:recordPath }
+    }
     BeforeEach {
         $script:recordPath = Get-Folder
         $script:stamp = [DateTime]::UtcNow.AddMinutes(-(Get-GeneratedNumber)).ToString($script:gateMomentFormat)
-        Mock Test-GateFile { $true } -ParameterFilter { $Path -eq $script:recordPath }
-        Mock Read-GateSharedText { ConvertTo-FixtureJson @{ verdict = $script:gatePassedVerdict; completedAt = $script:stamp } } -ParameterFilter { $Path -eq $script:recordPath }
     }
     It 'must-keep: a recorded time as the exact text the record holds' {
         (Read-GateRecordAt -Path $script:recordPath).completedAt | Should -BeExactly $script:stamp
@@ -329,6 +344,14 @@ Describe 'Read-GateRecordAt' {
 }
 
 Describe 'Get-GateLandingProof' {
+    BeforeAll {
+        Mock Get-GateWorktreeList { @($script:main, $script:worktree) }
+        Mock Get-GateRecordsDirectory { $Checkout }
+        Mock Read-GateRecordAt { $script:records[(Split-Path -Parent $Path)] }
+        Mock Get-GateGitValue { $script:head }
+        Mock Get-GateUncommittedList { , @() }
+        Mock Get-GateTreeId { $script:tree }
+    }
     BeforeEach {
         Initialize-LandingFixture
         $script:main = Get-Folder
@@ -339,12 +362,6 @@ Describe 'Get-GateLandingProof' {
             $script:main     = @{ verdict = Get-Name; tree = $script:tree }
             $script:worktree = @{ verdict = $script:gatePassedVerdict; tree = $script:tree; completedAt = Get-Word; session = Get-Word; volatile = $script:volatile }
         }
-        Mock Get-GateWorktreeList { @($script:main, $script:worktree) }
-        Mock Get-GateRecordsDirectory { $Checkout }
-        Mock Read-GateRecordAt { $script:records[(Split-Path -Parent $Path)] }
-        Mock Get-GateGitValue { $script:head }
-        Mock Get-GateUncommittedList { , @() }
-        Mock Get-GateTreeId { $script:tree }
     }
     It 'must-prove: the head from a worktree''s passing gate, naming that worktree' {
         (Get-GateLandingProof -Repo $script:repo -RepoPath $script:main -Head $script:head -Machine $script:machine).repoPath | Should -Be $script:worktree
@@ -384,16 +401,13 @@ Describe 'Get-GateLandingRefusal' {
         Get-GateLandingRefusal -RepoPath $script:checkout -Head $script:head -OriginHead $script:head -Manifest $null -Machine $script:machine | Should -Be ($script:gateLandingNoManifest -f $script:checkout, $script:gateManifestFile)
     }
     It 'must-refuse: no machine name' {
-        Get-GateLandingRefusal -RepoPath $script:checkout -Head $script:head -OriginHead $script:head -Manifest $script:manifest -Machine $null | Should -Be ($script:gateLandingNoMachine -f $script:machineNameVariable)
+        Get-GateLandingRefusal -RepoPath $script:checkout -Head $script:head -OriginHead $script:head -Manifest $script:manifest -Machine $null | Should -Be $script:gateLandingNoMachine
     }
 }
 
 Describe 'Invoke-GateLanding' {
-    BeforeEach {
-        Initialize-LandingFixture
-        $script:records = Get-Folder
-        $script:originHead = $script:head
-        Mock Get-GateVariable { $script:machine } -ParameterFilter { $Name -eq $script:machineNameVariable }
+    BeforeAll {
+        Mock Get-GateMachineName { $script:machine }
         Mock Read-GateManifest { @{ Repo = $script:repo } }
         Mock Get-GateGitValue { $script:head } -ParameterFilter { "$Arguments" -eq "$script:gitHeadArguments" }
         Mock Get-GateGitValue { $script:originHead } -ParameterFilter { "$Arguments" -eq "$script:gitOriginHeadArguments" }
@@ -402,8 +416,13 @@ Describe 'Invoke-GateLanding' {
         Mock Get-GateUncommittedList { , @() }
         Mock Read-GateRecordAt { $null }
         Mock Get-GateOwner { $script:owner }
-        $script:landings = [Collections.Generic.List[string]]::new()
         Mock Write-GateLandingRecord { $script:landings.Add($Path) }
+    }
+    BeforeEach {
+        Initialize-LandingFixture
+        $script:records = Get-Folder
+        $script:originHead = $script:head
+        $script:landings = [Collections.Generic.List[string]]::new()
     }
     It 'must-write: the landing over the main checkout''s own record, named for the manifest''s repo and this machine' {
         $null = Invoke-GateLanding -RepoPath $script:checkout -Now $script:landedAt
@@ -429,13 +448,15 @@ Describe 'Invoke-GateLanding' {
 }
 
 Describe 'Write-GateLandingRecord' {
+    BeforeAll {
+        Mock New-GateDirectory { $script:made.Add($Path) }
+        Mock Write-GateStagedFile { $script:staged.Add("$Path $Text") }
+    }
     BeforeEach {
         $script:path = Join-Path (Get-Folder) (Get-Word)
         $script:json = Get-Word
         $script:made = [Collections.Generic.List[string]]::new()
         $script:staged = [Collections.Generic.List[string]]::new()
-        Mock New-GateDirectory { $script:made.Add($Path) }
-        Mock Write-GateStagedFile { $script:staged.Add("$Path $Text") }
     }
     It 'must-write: the record through a staged file, in a folder made for it' {
         Write-GateLandingRecord -Path $script:path -Json $script:json

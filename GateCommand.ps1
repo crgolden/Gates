@@ -24,6 +24,14 @@ function Invoke-GateCommandInFolder([string]$Command, [string[]]$Arguments, [str
     }
 }
 
+function Get-GateGitValue([string]$RepoPath, [string[]]$Arguments) {
+    $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $Arguments
+    if ($found.ExitCode -ne $script:commandSucceeded) { return $null }
+    $value = ($found.Output -join [string]::Empty).Trim()
+    if ($value) { return $value }
+    return $null
+}
+
 function Invoke-GateStreamedCommand([string]$Command, [string[]]$Arguments, [string]$WorkingDirectory, [hashtable]$Environment) {
     Use-GateFolder -Path $WorkingDirectory -Body {
         $global:LASTEXITCODE = $null

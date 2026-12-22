@@ -3,7 +3,11 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCoverage.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateConsoleIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\PureCommands.ps1')
@@ -15,6 +19,9 @@ BeforeAll {
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     Mock Get-GateCommandLookupAction { throw [InvalidOperationException]::new() }
     Mock Set-GateCommandLookupAction { throw [InvalidOperationException]::new() }
+    Mock New-GateCommandLookupDispatch { throw [InvalidOperationException]::new() }
+    Mock New-GatePesterContainer { throw [InvalidOperationException]::new() }
+    Mock Get-GateImportedModule { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { Get-UppercaseToken }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
@@ -56,9 +63,11 @@ BeforeAll {
 }
 
 Describe 'Invoke-GatePesterSuite' {
-    BeforeEach {
-        Mock Import-GateModule { }
+    BeforeAll {
         Mock Show-GateConsoleLine { }
+        Mock New-GatePesterContainer { [pscustomobject]@{ Item = $PesterBoundParameters.ScriptBlock } }
+    }
+    BeforeEach {
         $script:files = @{}
         $script:label = Get-Name
         $script:suite = Get-Folder
@@ -178,8 +187,18 @@ Describe 'Invoke-GatePesterSuite' {
     It 'must-select: -Only runs the definition titled exactly so, by its file and the start line of its body' {
         Mock Invoke-GatePester { $script:configurations.Add($Configuration); ConvertTo-OneTestResult }
         $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
-        $script:configurations | ForEach-Object { "$($_.Filter.Line) $($_.Run.Path)" } |
-            Should -Be "$($script:pesterLineFilter -f $script:suite, $script:definitionLine) $($script:suite)"
+        $script:configurations | ForEach-Object { $_.Filter.Line } | Should -Be ($script:pesterLineFilter -f $script:suite, $script:definitionLine)
+    }
+    It 'must-prune: a probe hands Pester only the pruned copy of its suite, parsed under the suite''s path, and never the whole file' {
+        Mock Invoke-GatePester { $script:configurations.Add($Configuration); ConvertTo-OneTestResult }
+        $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
+        $script:configurations | ForEach-Object { "$($_.Run.ContainsKey($script:pesterRunPathSetting)) $(@($_.Run.Container | ForEach-Object { Get-PesterContainerPath -Container $_ }))" } | Should -Be "$false $($script:suite)"
+    }
+    It 'control: a full run hands Pester its suite paths and no container' {
+        Mock Invoke-GatePester { $script:configurations.Add($Configuration); ConvertTo-PesterResult }
+        $null = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
+        $script:configurations | ForEach-Object { "$($_.Run.Path) $($_.Run.ContainsKey($script:pesterRunContainerSetting))" } | Should -Be "$($script:suite) $false"
+        Should -Not -Invoke New-GatePesterContainer
     }
     It 'must-block: a title naming no It block fails without running Pester' {
         Mock Invoke-GatePester { ConvertTo-OneTestResult }
@@ -284,6 +303,13 @@ Describe 'Get-GatePesterReportLine' {
         $suite = ConvertTo-Suite -Item (Join-Path $TestDrive $name) -Discovery $discovery -User $user -Framework $framework
         Get-GatePesterReportLine -Result (ConvertTo-PesterResult -Containers @($suite)) | Should -Be ($script:pesterTimeLine -f $suite.Duration.TotalSeconds, $name, $discovery, $user, $framework)
     }
+    It 'must-time: a probe''s suite, run from a pruned block, is named by the file the block was parsed under, never by its text' {
+        $name = Get-Word
+        $block = Get-PesterProbeBlock -Text (Get-PrecedingLine) -Path (Join-Path $TestDrive $name)
+        $suite = ConvertTo-Suite -Discovery (Get-GeneratedNumber) -User (Get-GeneratedNumber) -Framework (Get-GeneratedNumber)
+        $suite.Item = $block
+        Get-GatePesterReportLine -Result (ConvertTo-PesterResult -Containers @($suite)) | Should -BeLike "*  $name (*"
+    }
     It 'must-rank: the slowest tests only, slowest first' {
         $base = Get-GeneratedNumber
         $fastest = ConvertTo-TimedTest (Get-Word) $base
@@ -370,10 +396,198 @@ $($script:pesterItCommand) '$($script:title) $(Get-Word)' {
     }
 }
 
+Describe 'Get-PesterProbeText' {
+    BeforeEach {
+        $script:title = Get-Word
+        $script:sibling = Get-Word
+        $script:stranger = Get-Word
+        $describe, $context, $null = $script:pesterBlockCommands
+        $setup = Get-Word
+        $entries = @(
+            [pscustomobject]@{ Kept = $true; Text = "$setup { $(Get-PrecedingLine) }" }
+            [pscustomobject]@{ Kept = $true; Text = "$describe '$(Get-Word)' {" }
+            [pscustomobject]@{ Kept = $true; Text = "    $setup { $(Get-PrecedingLine) }" }
+            [pscustomobject]@{ Kept = $false; Text = "    $($script:pesterItCommand) '$(Get-Word)' {" }
+            [pscustomobject]@{ Kept = $false; Text = "        `$$($script:sibling) = '$(Get-Word)'" }
+            [pscustomobject]@{ Kept = $false; Text = '    }' }
+            [pscustomobject]@{ Kept = $true; Text = "    $($script:pesterItCommand) '$($script:title)' {" }
+            [pscustomobject]@{ Kept = $true; Text = "        $(Get-PrecedingLine)" }
+            [pscustomobject]@{ Kept = $true; Text = '    }' }
+            [pscustomobject]@{ Kept = $true; Text = '}' }
+            [pscustomobject]@{ Kept = $false; Text = "$context '$(Get-Word)' {" }
+            [pscustomobject]@{ Kept = $false; Text = "    $($script:pesterItCommand) '$($script:title)' { `$$($script:stranger) = '$(Get-Word)' }" }
+            [pscustomobject]@{ Kept = $false; Text = '}' }
+        )
+        $script:lines = @($entries | ForEach-Object Text)
+        $script:text = $script:lines -join [Environment]::NewLine
+        $script:kept = @(0..($entries.Count - 1) | Where-Object { $entries[$_].Kept })
+    }
+    It 'must-keep: the named It, every block holding it and their setup, each on the line it had' {
+        $pruned = Get-PesterProbeText -Text $script:text -Title $script:title
+        $prunedLines = @($pruned -split '\r?\n')
+        $prunedLines | Should -HaveCount $script:lines.Count
+        $prunedLines[$script:kept] | Should -Be $script:lines[$script:kept]
+    }
+    It 'must-drop: a sibling It and every later block holding the same title, so only the first definition is compiled' {
+        $pruned = Get-PesterProbeText -Text $script:text -Title $script:title
+        $pruned | Should -Not -BeLike "*$($script:sibling)*"
+        $pruned | Should -Not -BeLike "*$($script:stranger)*"
+    }
+    It 'must-find: the pruned text still names the definition at the line the full text does' {
+        Get-PesterDefinitionLine -Text (Get-PesterProbeText -Text $script:text -Title $script:title) -Title $script:title |
+            Should -Be (Get-PesterDefinitionLine -Text $script:text -Title $script:title)
+    }
+    It 'control: a title no It carries prunes nothing and returns nothing' {
+        Get-PesterProbeText -Text $script:text -Title (Get-Word) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Import-GatePester' {
+    BeforeAll {
+        Mock Get-GateImportedModule { }
+    }
+    It 'must-skip: the import when the runspace already holds the pinned version, so a readied runspace imports nothing again' {
+        $script:imports = [Collections.Generic.List[string]]::new()
+        $pinned = ($script:pinsText | ConvertFrom-Json).powershellModules.version
+        Mock Get-GateImportedModule { [pscustomobject]@{ Name = $Name; Version = [version]$pinned } }
+        Mock Import-GateModule { $script:imports.Add($Name) }
+        Import-GatePester
+        $script:imports | Should -BeNullOrEmpty
+    }
+    It 'control: a runspace holding another Pester version still imports the pinned one' {
+        $script:imports = [Collections.Generic.List[string]]::new()
+        $pinned = ($script:pinsText | ConvertFrom-Json).powershellModules.version
+        $pinnedVersion = [version]$pinned
+        $other = [version]::new($pinnedVersion.Major + (Get-GeneratedCount), $pinnedVersion.Minor, $pinnedVersion.Build)
+        Mock Get-GateImportedModule { [pscustomobject]@{ Name = $Name; Version = $other } }
+        Mock Import-GateModule { $script:imports.Add("$Name $RequiredVersion") }
+        Import-GatePester
+        $script:imports | Should -Be "$($script:pesterModuleName) $pinned"
+    }
+    It 'must-import: the pinned Pester version, never forcing a re-import of a module the process already holds' {
+        $script:imports = [Collections.Generic.List[string]]::new()
+        Mock Import-GateModule { $script:imports.Add("$Name $RequiredVersion $($Force.IsPresent)") }
+        Import-GatePester
+        $script:imports | Should -Be "$($script:pesterModuleName) $(($script:pinsText | ConvertFrom-Json).powershellModules[0].version) $false"
+    }
+    It 'control: a pin of another module listed first is never the version imported' {
+        $script:imports = [Collections.Generic.List[string]]::new()
+        $pesterVersion = [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)).ToString()
+        $otherVersion = [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)).ToString()
+        $pins = ConvertTo-FixtureJson @{ powershellModules = @(@{ name = (Get-Word); version = $otherVersion }, @{ name = $script:pesterModuleName; version = $pesterVersion }) }
+        Mock Read-GateFileText { $pins } -ParameterFilter { $Path -eq $script:pinsPath }
+        Mock Import-GateModule { $script:imports.Add("$Name $RequiredVersion") }
+        Import-GatePester
+        $script:imports | Should -Be "$($script:pesterModuleName) $pesterVersion"
+    }
+}
+
+Describe 'Get-GatePesterLoadLine' {
+    It 'must-time: the line names the step''s label and the seconds of the runner''s start, its modules and its Pester import, each apart' {
+        $label, $startup, $modules, $import = (Get-Name), (Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber)
+        Get-GatePesterLoadLine -Label $label -Startup ([TimeSpan]::FromSeconds($startup)) -Modules ([TimeSpan]::FromSeconds($modules)) -Import ([TimeSpan]::FromSeconds($import)) |
+            Should -Be ($script:pesterLoadLine -f $label, $startup, $modules, $import)
+    }
+}
+
+Describe 'Get-GatePesterSuiteLine' {
+    It 'must-time: the line names the step''s label and the seconds the suite call took' {
+        $label, $seconds = (Get-Name), (Get-GeneratedNumber)
+        Get-GatePesterSuiteLine -Label $label -Suite ([TimeSpan]::FromSeconds($seconds)) | Should -Be ($script:pesterSuiteLine -f $label, $seconds)
+    }
+}
+
+Describe 'Get-GatePesterProbeSplitLine' {
+    It 'must-time: the line names the probe''s own preparation and Pester''s work around its run, apart' {
+        $label, $prepare, $outside = (Get-Name), (Get-GeneratedNumber), (Get-GeneratedNumber)
+        Get-GatePesterProbeSplitLine -Label $label -Prepare ([TimeSpan]::FromSeconds($prepare)) -Outside ([TimeSpan]::FromSeconds($outside)) |
+            Should -Be ($script:pesterProbeSplitLine -f $label, $prepare, $outside)
+    }
+}
+
+Describe 'Invoke-GatePesterSuite times a probe' {
+    BeforeAll {
+        Mock Show-GateConsoleLine { }
+        Mock New-GatePesterContainer { [pscustomobject]@{ Item = $ScriptBlock } }
+        Mock Get-GatePesterProbeSplitLine { $script:split }
+    }
+    BeforeEach {
+        $script:label, $script:only, $script:total = (Get-Name), (Get-Word), (Get-GeneratedNumber)
+        $script:suite = Get-Folder
+        $script:named = "$(Get-Word) $($script:only)"
+        $script:files = @{ $script:suite = (@((Get-PrecedingLine), "$($script:pesterItCommand) '$($script:only)' {", '}')) -join [Environment]::NewLine }
+        $script:split = Get-Word
+    }
+    It 'must-time: a probe''s result opens with its split line' {
+        Mock Invoke-GatePester { ConvertTo-OneTestResult }
+        $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label -Only $script:only
+        $first, $null = @($result.Lines)
+        $first | Should -Be $script:split
+    }
+    It 'control: a full run prints no probe split line' {
+        Mock Invoke-GatePester { ConvertTo-PesterResult }
+        $result = Invoke-GatePesterSuite -Suites @($script:suite) -Label $script:label
+        $result.Lines | Should -Not -Contain $script:split
+        Should -Not -Invoke Get-GatePesterProbeSplitLine
+    }
+}
+
+Describe 'Invoke-GatePesterProbe' {
+    BeforeAll {
+        Mock Get-GateFolder { $script:caller }
+        Mock Set-GateFolder { $script:order.Add("$($script:processFolderAction) $Path") }
+        Mock Import-GatePester { $script:order.Add($script:pesterModuleName) }
+        Mock Invoke-GatePesterSuite { $script:order.Add("$Suites $Label $Only $RepoRoot $($Isolated.IsPresent)"); [pscustomobject]@{ ExitCode = $script:code; Lines = @($script:resultLine) } }
+        Mock Show-GateConsoleLine { $script:printed.Add($Text) }
+    }
+    BeforeEach {
+        $script:repo, $script:file, $script:only, $script:code = (Get-Folder), (Get-Word), (Get-Word), (Get-GeneratedNumber)
+        $script:resultLine, $script:caller = (Get-Word), (Get-Folder)
+        $script:order = [Collections.Generic.List[string]]::new()
+        $script:printed = [Collections.Generic.List[string]]::new()
+    }
+    It 'must-run: in the repo''s folder, the pinned Pester imported, the one test of the one file under the probe label, returning the run''s exit code, then back in its caller''s folder' {
+        Invoke-GatePesterProbe -RepoPath $script:repo -OnlyFile $script:file -Only $script:only | Should -Be $script:code
+        $script:order | Should -Be @("$($script:processFolderAction) $($script:repo)", $script:pesterModuleName, "$(Join-Path $script:repo $script:file) $($script:pesterProbeLabel) $($script:only) $($script:repo) $false", "$($script:processFolderAction) $($script:caller)")
+    }
+    It 'must-restore: its caller''s folder when the run throws, so a probe on a thread never leaves its process standing in the repo' {
+        Mock Invoke-GatePesterSuite { throw [InvalidOperationException]::new() }
+        { Invoke-GatePesterProbe -RepoPath $script:repo -OnlyFile $script:file -Only $script:only } | Should -Throw
+        Get-LastWord $script:order | Should -Be "$($script:processFolderAction) $($script:caller)"
+    }
+    It 'must-isolate: a probe of an Isolated step''s file runs its suite under the isolation hook' {
+        $null = Invoke-GatePesterProbe -RepoPath $script:repo -OnlyFile $script:file -Only $script:only -Isolated
+        $script:order | Should -Contain "$(Join-Path $script:repo $script:file) $($script:pesterProbeLabel) $($script:only) $($script:repo) $true"
+    }
+    It 'must-print: the import''s and the suite''s times, then the run''s own lines' {
+        $importLine, $suiteLine = (Get-Word), (Get-Word)
+        Mock Get-GatePesterThreadImportLine { $importLine } -ParameterFilter { $Label -eq $script:pesterProbeLabel }
+        Mock Get-GatePesterSuiteLine { $suiteLine } -ParameterFilter { $Label -eq $script:pesterProbeLabel }
+        $null = Invoke-GatePesterProbe -RepoPath $script:repo -OnlyFile $script:file -Only $script:only
+        @($script:printed) | Should -Be @($importLine, $suiteLine, $script:resultLine)
+    }
+}
+
+Describe 'Get-GatePesterThreadImportLine' {
+    It 'must-time: the line names the label and the seconds of the thread''s Pester import' {
+        $label, $seconds = (Get-Name), (Get-GeneratedNumber)
+        Get-GatePesterThreadImportLine -Label $label -Import ([TimeSpan]::FromSeconds($seconds)) | Should -Be ($script:pesterThreadImportLine -f $label, $seconds)
+    }
+}
+
+Describe 'Get-PesterProbeBlock' {
+    It 'must-load: the block reads the suite''s own path as its file, so the suite''s relative loads resolve as they do from the file' {
+        $path = Join-Path $TestDrive (Get-Word)
+        (Get-PesterProbeBlock -Text (Get-PrecedingLine) -Path $path).File | Should -Be $path
+    }
+}
+
 Describe 'Show-GatePesterResult' {
+    BeforeAll {
+        Mock Show-GateConsoleLine { $script:printed.Add($Text) }
+    }
     BeforeEach {
         $script:printed = [Collections.Generic.List[string]]::new()
-        Mock Show-GateConsoleLine { $script:printed.Add($Text) }
     }
     It 'must-print: every line of the result in order' {
         $lines = @((Get-Word), (Get-Word))

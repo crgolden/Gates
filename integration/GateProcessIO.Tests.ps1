@@ -4,6 +4,9 @@ Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRun.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\PureCommands.ps1')
@@ -25,6 +28,10 @@ param([string]$Name, [int]$Code)
 [Environment]::GetEnvironmentVariable($Name)
 exit $Code
 '@
+    $script:waiting = Join-Path $TestDrive ((Get-LowercaseToken) + $extension)
+    Set-Content -LiteralPath $script:waiting -Value @'
+$null = [Console]::In.ReadLine()
+'@
     function Get-ChildArgument([string]$File, [object[]]$Values) {
         @($script:childPowerShellFileArguments) + @($File) + @($Values)
     }
@@ -40,6 +47,21 @@ Describe 'Invoke-GateCommand' {
         $err = Get-LowercaseToken
         $result = Invoke-GateCommand -Command $script:childPowerShell -Arguments (Get-ChildArgument -File $script:script -Values @((Get-LowercaseToken), (Get-LowercaseToken), $err, $script:commandSucceeded))
         $result.Output | Should -Not -Contain $err
+    }
+}
+
+Describe 'Invoke-GateEntry' {
+    BeforeAll {
+        $script:entry = Join-Path $TestDrive ((Get-LowercaseToken) + [IO.Path]::GetExtension($PSCommandPath))
+        Set-Content -LiteralPath $script:entry -Value @'
+param([string]$Value)
+Write-Output $Value
+'@
+    }
+    It 'must-clear: an exit code an earlier command left, so a script that runs no command reports none' {
+        $global:LASTEXITCODE = Get-GeneratedNumber
+        $null = Invoke-GateEntry -Path $script:entry -Parameters @{ Value = Get-LowercaseToken }
+        $global:LASTEXITCODE | Should -BeNullOrEmpty
     }
 }
 
@@ -72,14 +94,9 @@ Describe 'Invoke-GateStreamedCommand over the real process adapter' {
     }
 }
 
-Describe 'Get-GateFolder and Set-GateFolder' {
-    BeforeEach { $script:before = Get-GateFolder }
-    AfterEach { Set-GateFolder -Path $script:before }
-    It 'must-move: the folder set is the folder read back' {
-        $folder = Join-Path $TestDrive (Get-LowercaseToken)
-        New-Item -ItemType Directory -Path $folder | Out-Null
-        Set-GateFolder -Path $folder
-        Get-GateFolder | Should -Be $folder
+Describe 'Get-GateProcessAge' {
+    It 'must-measure: the time since this process started, which a process running these tests has spent' {
+        Get-GateProcessAge | Should -BeGreaterThan ([TimeSpan]::Zero)
     }
 }
 
@@ -108,12 +125,6 @@ Describe 'Get-GateProcessorCount' {
     }
 }
 
-Describe 'Get-GateTempFolder' {
-    It 'must-name: a folder that exists on this machine' {
-        Test-Path -LiteralPath (Get-GateTempFolder) -PathType Container | Should -BeTrue
-    }
-}
-
 Describe 'Get-GateCommandLookupAction and Set-GateCommandLookupAction' {
     It 'must-run: the action set runs after each command lookup, and the action found before is put back' {
         $runsBare = @(Get-Command -Name $script:powerShellPureCommands -CommandType Cmdlet -ErrorAction Ignore | Where-Object { -not @($_.Parameters.Values.Attributes | Where-Object { $_ -is [Parameter] -and $_.Mandatory }) })
@@ -132,23 +143,94 @@ Describe 'Get-GateCommandLookupAction and Set-GateCommandLookupAction' {
     }
 }
 
-Describe 'Get-GateAvailableModule and Import-GateModule' {
-    It 'must-list: the module this run already loaded, at its version' {
+Describe 'New-GateCommandLookupDispatch' {
+    BeforeAll {
+        $runsBare = @(Get-Command -Name $script:powerShellPureCommands -CommandType Cmdlet -ErrorAction Ignore | Where-Object { -not @($_.Parameters.Values.Attributes | Where-Object { $_ -is [Parameter] -and $_.Mandatory }) })
+        $script:bareCommand = [Linq.Enumerable]::First([object[]]$runsBare).Name
+        $script:loadedScript = Join-Path $TestDrive ((Get-LowercaseToken) + [IO.Path]::GetExtension($PSCommandPath))
+        Set-Content -LiteralPath $script:loadedScript -Value (Get-GeneratedNumber)
+        function Get-DispatchedName([bool]$Verdict, [string]$Command) {
+            $judged = [Collections.Generic.Dictionary[object, bool]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
+            $seen = [Collections.Generic.List[object]]::new()
+            $previous = Get-GateCommandLookupAction
+            try {
+                Set-GateCommandLookupAction -Action (New-GateCommandLookupDispatch -Judged $judged -Action { param([string]$Name, $Lookup) $seen.Add([pscustomobject]@{ Name = $Name; Command = $Lookup.Command.Name }); $judged[$Lookup.Command] = $Verdict }.GetNewClosure())
+                $null = & $Command
+                $null = & $Command
+            }
+            finally { Set-GateCommandLookupAction -Action $previous }
+            @($seen | Where-Object { $_.Command -eq (Split-Path -Leaf $Command) -and -not [string]::IsNullOrWhiteSpace($_.Name) })
+        }
+    }
+    It 'must-skip: a command the action judged harmless reaches the action only on its first lookup' {
+        @(Get-DispatchedName -Verdict $false -Command $script:bareCommand).Count | Should -Be @($script:bareCommand).Count
+    }
+    It 'control: a command the action judged refusable reaches it on every lookup' {
+        @(Get-DispatchedName -Verdict $true -Command $script:bareCommand).Count | Should -Be @($script:bareCommand, $script:bareCommand).Count
+    }
+    It 'must-pass: a script file reaches the action on every lookup, whatever its verdict' {
+        @(Get-DispatchedName -Verdict $false -Command $script:loadedScript).Count | Should -Be @($script:loadedScript, $script:loadedScript).Count
+    }
+}
+
+Describe 'Test-GateDependencyPresent over the real module path' {
+    BeforeAll {
+        $library = Split-Path -Parent $PSScriptRoot
+        . (Join-Path $library 'GatePaths.ps1')
+        . (Join-Path $library 'GateFileIO.ps1')
+        . (Join-Path $library 'GateFileWriteIO.ps1')
+        . (Join-Path $library 'GateDependencies.ps1')
+    }
+    It 'must-find: the Pester this run loaded, at its version' {
         $loaded = Get-Module -Name $script:pesterModuleName
-        @(Get-GateAvailableModule -Name $script:pesterModuleName).Version | Should -Contain $loaded.Version
+        Test-GateDependencyPresent -Module ([pscustomobject]@{ name = $loaded.Name; version = [string]$loaded.Version }) | Should -BeTrue
     }
-    It 'must-import: the module named, at the version required' {
-        $name = Get-UppercaseToken
-        $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive $name)
-        $version = [version]::new((Get-GeneratedNumber), (Get-GeneratedNumber), (Get-GeneratedNumber))
-        $manifestExtension = [IO.Path]::GetExtension([Linq.Enumerable]::First([object[]]@(Get-GateAvailableModule -Name $script:pesterModuleName)).Path)
-        New-ModuleManifest -Path (Join-Path $folder.FullName ($name + $manifestExtension)) -ModuleVersion $version
-        Import-GateModule -Name $folder.FullName -RequiredVersion $version
-        (Get-Module -Name $name).Version | Should -Be $version
-        Remove-Module -Name $name
+    It 'control: a module name nothing installs is absent' {
+        Test-GateDependencyPresent -Module ([pscustomobject]@{ name = (Get-LowercaseToken); version = [string]([version]::new((Get-GeneratedNumber), (Get-GeneratedNumber))) }) | Should -BeFalse
     }
-    It 'control: a module name nothing installs lists nothing' {
-        Get-GateAvailableModule -Name (Get-LowercaseToken) | Should -BeNullOrEmpty
+}
+
+Describe 'Start-GateHiddenProcess' {
+    BeforeAll {
+        $library = Split-Path -Parent $PSScriptRoot
+        . (Join-Path $library 'GatePaths.ps1')
+        . (Join-Path $library 'GateFileIO.ps1')
+        . (Join-Path $library 'GateFileWriteIO.ps1')
+        . (Join-Path $library 'GateSettings.ps1')
+        . (Join-Path $library 'GatePipeIO.ps1')
+        $script:server = Join-Path $TestDrive ((Get-LowercaseToken) + [IO.Path]::GetExtension($PSCommandPath))
+        Set-Content -LiteralPath $script:server -Value @'
+param([string]$PipeName, [string]$Line)
+$server = [IO.Pipes.NamedPipeServerStream]::new($PipeName)
+$server.WaitForConnection()
+$writer = [IO.StreamWriter]::new($server)
+$writer.WriteLine($Line)
+$writer.Flush()
+$server.Dispose()
+'@
+    }
+    It 'must-start: the program with its arguments, running on past the call''s return, and hand back its process' {
+        $pipe, $line = "$(Get-LowercaseToken)$(Get-HexToken)", (Get-LowercaseToken)
+        $started = Start-GateHiddenProcess -FilePath $script:childPowerShell -Folder (Get-GateTempFolder) -Arguments ("{0} `"{1}`" {2} {3}" -f ($script:childPowerShellFileArguments -join ' '), $script:server, $pipe, $line)
+        $client = Connect-GatePipe -Name $pipe -Until (Wait-GateProcessExit -Process $started)
+        try { Read-GatePipeLine -Reader (New-GatePipeReader -Stream $client) | Should -BeExactly $line }
+        finally { if ($client) { Close-GatePipe -Stream $client } }
+        (Wait-GateProcessExit -Process $started).Wait()
+        $started.HasExited | Should -BeTrue
+    }
+}
+
+Describe 'Stop-GateProcess and Wait-GateProcessExit' {
+    It 'must-stop: a running process, whose exit the wait then sees' {
+        $start = [Diagnostics.ProcessStartInfo]::new($script:childPowerShell)
+        foreach ($argument in Get-ChildArgument -File $script:waiting -Values @()) { $start.ArgumentList.Add($argument) }
+        $start.RedirectStandardInput = $true
+        $running = [Diagnostics.Process]::Start($start)
+        $exit = Wait-GateProcessExit -Process $running
+        $exit.IsCompleted | Should -BeFalse
+        Stop-GateProcess -Process $running
+        $exit.Wait()
+        $running.HasExited | Should -BeTrue
     }
 }
 

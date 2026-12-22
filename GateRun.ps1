@@ -18,13 +18,17 @@ $script:ruffFindingLine = 'ruff {0}: {1}'
 $script:lintFindingJoin = ' | '
 $script:ruffProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's ruff steps would fail it): {0}"
 $script:typeCheckProbeFailure = "PROBE: FAILED (a type error in the probed file; the full gate's mypy step would fail it): {0}"
+$script:typeCheckNotRunFailure = "PROBE: FAILED (the full gate's mypy step could not run, exit {0}): {1}"
+$script:typeCheckFoundErrors = 1
+$script:typeCheckErrorMark = ': error:'
+$script:typeCheckPathEnd = ':'
+$script:typeCheckLineJoin = "`n"
 $script:analyzerProbeFailure = "PROBE: FAILED (lint in the probed file; the full gate's PSScriptAnalyzer step would fail it): {0}"
 $script:gateNoInputsProblem = "'{0}' declares no inputs"
 $script:gateVolatileUnregistered = "'{0}' is declared volatile but is not a registered step, so the step it meant would carry"
 $script:gateInputsUnregistered = "'{0}' declares inputs but is not a registered step"
 $script:gateProblemJoin = '; '
 $script:gateInputsDeclaredDetail = '{0} steps, each with its inputs'
-$script:gateNotProbedDetail = 'not probed'
 $script:gateCarriedDetail = 'passed {0} on these exact inputs'
 $script:gateFastTierReason = 'the fail-fast tier failed ({0} step(s)); fix it and run the gate again'
 $script:gateFailFastReason = 'fail-fast: an earlier step failed'
@@ -36,14 +40,11 @@ $script:gateStackFramePattern = [regex]::new('(?m)^at [^,\r\n]*, (?<file>[^\r\n]
 $script:gateNoCompleteLine = 'GATE: FAILED (the gate script ended without Complete-Gate)'
 $script:gateRunCompleted = 'the gate run completed'
 $script:gateExitOutsideLine = 'GATE: FAILED (Exit-GateRun {0} was called outside Invoke-Gate, which alone turns a run''s end into its exit code)'
-$script:probePassedLine = 'PROBE: PASSED for the one test named; no verdict was saved, so the full gate still runs the step'
-$script:probeFailedLine = 'PROBE: FAILED for the one test named; no gate record or verdict was written'
 $script:gateVerdictLine = '{0}: {1}'
 $script:gateFailedLine = 'GATE: FAILED ({0} failing step(s))'
 $script:gateStepStartedLine = '{0}: started {1}'
 $script:gateStepConcurrencyVariable = 'GATE_STEP_CONCURRENCY'
 $script:cimProcessorClass = 'Win32_Processor'
-$script:cimComputerClass = 'Win32_ComputerSystem'
 $script:bytesPerGigabyte = 1GB
 $script:noFailures = 0
 $script:topStepDepth = 0
@@ -71,7 +72,6 @@ function Assert-StepInputsDeclared {
 }
 
 function Test-StepCarried([string]$name) {
-    if ($null -ne $script:gateProbeSteps) { return Test-ProbeStepSkipped -Name $name }
     $landing = Get-GateSupersedingLanding
     if ($landing) { Stop-SupersededGate $landing }
     $decision = Get-StepCarryDecision $name
@@ -97,7 +97,6 @@ function Enter-GateStepInFlight([string]$name) {
 }
 
 function Enter-AlwaysStep([string]$name) {
-    if ($null -ne $script:gateProbeSteps) { return }
     Enter-GateStepInFlight $name
     Save-GateRun $script:gateRunningVerdict
 }
@@ -106,16 +105,6 @@ function Complete-FastTier {
     if (-not $script:failures) { return }
     Write-UnreachedStep -Reason ($script:gateFastTierReason -f $script:failures)
     Complete-Gate
-}
-
-function Test-ProbeStepSkipped([string]$name) {
-    $script:gateReportedSteps += $name
-    if (Test-ProbedStep $name) {
-        Enter-GateStepInFlight $name
-        return $false
-    }
-    Publish-GateRow -Name $name -Verdict $script:gateSkippedVerdict -Detail $script:gateNotProbedDetail
-    return $true
 }
 
 function Use-CarriedVerdict([string]$name, $previous) {
@@ -133,17 +122,17 @@ function Get-StepConcurrency([Collections.IDictionary]$Settings = (Get-GateSetti
     $cores = $script:unmeasuredAmount
     $memoryGb = $script:unmeasuredAmount
     try { $cores = [int](@(Get-GateCimInstance -ClassName $script:cimProcessorClass) | Measure-Object -Property NumberOfCores -Sum).Sum } catch { $cores = $script:unmeasuredAmount }
-    try { $memoryGb = [Math]::Floor((Get-GateCimInstance -ClassName $script:cimComputerClass).TotalPhysicalMemory / $script:bytesPerGigabyte) } catch { $memoryGb = $script:unmeasuredAmount }
+    try { $memoryGb = [Math]::Floor((Get-GateAvailableMemory) / $script:bytesPerGigabyte) } catch { $memoryGb = $script:unmeasuredAmount }
     if ($cores -lt $script:leastConcurrency) { $cores = [Math]::Max($script:leastConcurrency, [Math]::Floor((Get-GateProcessorCount) / $script:logicalProcessorsPerCore)) }
     $byMemory = [Math]::Max($script:leastConcurrency, [Math]::Floor(($memoryGb + $script:memoryRoundingGb) / $perWorker))
     return [int][Math]::Max($script:leastConcurrency, [Math]::Min($cores - $reserved, $byMemory))
 }
 
-function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings, [string]$typeCheckFolder) {
+function Get-ProbeLintFailure([string]$file, [string]$analyzerVersion, [string]$analyzerSettings, [string]$typeCheckFolder, [string[]]$typeCheckRun) {
     if ($file.EndsWith($script:pythonSuffix, [StringComparison]::OrdinalIgnoreCase)) {
         $failures = @(
             Get-ProbeRuffFailure -file $file
-            if ($typeCheckFolder) { Get-ProbeTypeFailure -file $file -folder $typeCheckFolder }
+            if ($typeCheckFolder) { Get-ProbeTypeFailure -file $file -folder $typeCheckFolder -run $typeCheckRun }
         ) | Where-Object { $_ }
         if (-not $failures) { return $null }
         return @($failures) -join $script:lintFindingJoin
@@ -165,12 +154,20 @@ function Get-ProbeRuffFailure([string]$file) {
     return $script:ruffProbeFailure -f (@($found) -join $script:lintFindingJoin)
 }
 
-function Get-ProbeTypeFailure([string]$file, [string]$folder) {
-    $result = Use-GateFolder -Path $folder -Body {
-        Invoke-GateCommandWithError -Command $script:pythonCommand -Arguments @($script:pythonModuleOption, $script:typeCheckModule, $file)
-    }
+function Get-ProbeTypeFailure([string]$file, [string]$folder, [string[]]$run) {
+    $command, $arguments = $run
+    $result = Use-GateFolder -Path $folder -Body { Invoke-GateCommandWithError -Command $command -Arguments @($arguments) }
     if ($result.ExitCode -eq $script:commandSucceeded) { return $null }
-    return $script:typeCheckProbeFailure -f ($result.Output -join "`n").Trim()
+    if ($result.ExitCode -ne $script:typeCheckFoundErrors) { return $script:typeCheckNotRunFailure -f $result.ExitCode, ($result.Output -join $script:typeCheckLineJoin).Trim() }
+    $own = @($result.Output | Where-Object { Test-TypeCheckLineNamesFile -Line $_ -File ([IO.Path]::GetRelativePath($folder, $file)) })
+    if (-not @($own | Where-Object { $_.Contains($script:typeCheckErrorMark) }).Count) { return $null }
+    return $script:typeCheckProbeFailure -f ($own -join $script:typeCheckLineJoin).Trim()
+}
+
+function Test-TypeCheckLineNamesFile([string]$Line, [string]$File) {
+    $separator, $other = [IO.Path]::AltDirectorySeparatorChar, [IO.Path]::DirectorySeparatorChar
+    $prefix = $File.Replace($other, $separator) + $script:typeCheckPathEnd
+    return $Line.Replace($other, $separator).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Get-ProbeScriptAnalyzerFinding([string]$file, [string]$version, [string]$settings) {
@@ -184,7 +181,7 @@ function Write-Row([string]$name, [string]$verdict, [string]$detail) {
     $elapsed = Get-StepDuration
     $seconds = if ($null -ne $elapsed) { [Math]::Round($elapsed.TotalSeconds, $script:stepSecondsDigits) }
     Add-GateRunRow $name $verdict $detail $seconds
-    if (($verdict -in @($script:gatePassVerdict, $script:gateFailVerdict)) -and $null -eq $script:gateProbeSteps) { Save-StepVerdict $name $verdict }
+    if ($verdict -in @($script:gatePassVerdict, $script:gateFailVerdict)) { Save-StepVerdict $name $verdict }
     $script:gateUsedModules.Clear()
     $script:gateCurrentStep = $null
     $script:gateCurrentStepStartedAt = $null
@@ -193,7 +190,6 @@ function Write-Row([string]$name, [string]$verdict, [string]$detail) {
 }
 
 function Write-UnreachedStep([string]$Reason = $script:gateFailFastReason) {
-    if ($null -ne $script:gateProbeSteps) { return }
     foreach ($step in $script:gateDeclaredSteps) {
         if (-not ($script:gateReportedSteps | Where-Object { $_.StartsWith($step, [StringComparison]::Ordinal) })) {
             Add-GateRunRow $step $script:gateNotReachedVerdict $Reason
@@ -291,20 +287,7 @@ function Stop-GateRun {
     }
 }
 
-function Get-GateOutputDirectory([string]$repo) {
-    $output = Join-Path (Get-GateSlotDirectory) $repo
-    New-GateDirectory -Path $output
-    return $output
-}
-
 function Complete-Gate {
-    if ($null -ne $script:gateProbeSteps) {
-        Exit-GateSlot -Slot $script:gateSlot
-        $script:gateSlot = $null
-        if (-not $script:failures) { Publish-GateLine -Text $script:probePassedLine; Exit-GateRun -Code $script:commandSucceeded }
-        Publish-GateLine -Text $script:probeFailedLine
-        Exit-GateRun -Code $script:commandFailed
-    }
     $landing = Get-GateSupersedingLanding
     if ($landing) { Stop-SupersededGate $landing }
     $drift = Get-GateDrift

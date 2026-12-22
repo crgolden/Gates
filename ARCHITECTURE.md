@@ -13,14 +13,19 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GatePaths.ps1` | the library's own data files and the two catalog scripts |
   | `GateOutput.ps1` | the gate table row (`GateRow`) and the failure that ends a run (`Exit-GateFailure`) |
   | `GateConsoleIO.ps1` | the console adapter: a gate row or line published on the information stream (`Publish-GateRow`, `Publish-GateLine`) and a line for the person running a catalog (`Show-GateConsoleLine`); code writes the console only through it (CODE-STYLE.md rule 13) |
+  | `GateOwner.ps1` | the run's owner: the value of the variable `GATE_OWNER_VARIABLE` names (`Get-GateOwner`), its process, the id in the variable `GATE_OWNER_PROCESS_VARIABLE` names (`Get-GateOwnerProcessId`), and whether a recorded process still runs (`Test-GateProcessLive`, by its id and start time) |
   | `GateSlot.ps1` | the state root, the slot, the queue, the probe lock |
-  | `GateScratch.ps1` | scratch paths under the state root (the tree id's index copy, a lint's plant), and a teardown that fails when the tree removal leaves anything |
-  | `GateFileIO.ps1` | the filesystem adapter: each function one call that decides nothing ([CODE-STYLE.md](CODE-STYLE.md) rule 24), the tree removal (`Remove-GateTree`, which unlinks read-only and open files) included |
+  | `GateScratch.ps1` | scratch paths under the state root (the tree id's index copy, a lint's plant, a repo's output folder under the slot directory, `Get-GateOutputDirectory`), and a teardown that fails when the tree removal leaves anything |
+  | `GateFileIO.ps1` | the filesystem adapter's reads: each function one call that decides nothing ([CODE-STYLE.md](CODE-STYLE.md) rule 24), a file's text, lines, data or hash, a test for a path, and the listings of a folder or a tree |
+  | `GateFileWriteIO.ps1` | the filesystem adapter's changes: a file written, copied, moved or removed, a folder created or emptied, a lock file opened, locked or waited on, and the tree removal (`Remove-GateTree`, which unlinks read-only and open files) |
   | `GateGitIO.ps1` | the git adapter: the repo's file list (`Get-GateRepoFile`) and one git command's output and exit code, with its error stream dropped (`Invoke-GateGit`) or kept (`Invoke-GateGitWithError`) |
-  | `GateProcessIO.ps1` | the process adapter: one environment variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the current folder entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), the action the engine runs after each command lookup read (`Get-GateCommandLookupAction`) or set (`Set-GateCommandLookupAction`), and a script run in its own `pwsh` with every stream sent to a log and each line published on the information stream as it arrives, so a catalog's per-rule timing shows while it runs (`Invoke-GateScriptToLog`) |
-  | `GateCommand.ps1` | a body run under the variables a caller hands it, each restored once the body ends, a throw included (`Use-GateVariable`), or in a folder it leaves again (`Use-GateFolder`); a command run in a folder under handed variables with its lines returned (`Invoke-GateCommandInFolder`) or its output streamed (`Invoke-GateStreamedCommand`) |
+  | `GateProcessIO.ps1` | the process adapter: a program started hidden to outlive its caller, its process handed back (`Start-GateHiddenProcess`), a process read, its exit as a task (`Wait-GateProcessExit`) or the process stopped (`Stop-GateProcess`), the machine's processors and this process's age read, an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), the action the engine runs after each command lookup read (`Get-GateCommandLookupAction`) or set (`Set-GateCommandLookupAction`), and a script run in its own `pwsh` with every stream sent to a log and each line published on the information stream as it arrives, so a catalog's per-rule timing shows while it runs (`Invoke-GateScriptToLog`) |
+  | `GateVariableIO.ps1` | the environment adapter: one variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), and the whole environment read (`Get-GateVariableTable`) |
+  | `GateFolderIO.ps1` | the folder adapter: the current folder read (`Get-GateFolder`), set (`Set-GateFolder`), entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), and the temp folder named (`Get-GateTempFolder`) |
+  | `GateRunspaceIO.ps1` | the runspace adapter: a script run in a fresh runspace of this process with each record it writes sent to a writer as one JSON text a line and its exit code returned (`Invoke-GateRunspaceRelay`), a module listed, imported or installed, Pester and the analyzer invoked, a runspace readied with modules imported ahead of a probe (`Add-GateWarmRunspace`), a command the loader scripts it is handed define run on a thread of its own (`Start-GateScriptJob`) and its output waited for, a failure thrown (`Receive-GateJob`) |
+  | `GateCommand.ps1` | a body run under the variables a caller hands it, each restored once the body ends, a throw included (`Use-GateVariable`), or in a folder it leaves again (`Use-GateFolder`); a command run in a folder under handed variables with its lines returned (`Invoke-GateCommandInFolder`) or its output streamed (`Invoke-GateStreamedCommand`); one git command's output as a single trimmed value, none when it fails or prints nothing (`Get-GateGitValue`) |
   | `GateWebIO.ps1` | the web adapter: one HTTP response's body (`Read-GateWebText`) |
-  | `GateExit.ps1`, `GateTrx.ps1`, `GateSarif.ps1`, `GateJsonSchema.ps1`, `GateSonar.ps1`, `GateNode.ps1`, `GateOrigin.ps1` | the verdict-bearing checks |
+  | `GateExit.ps1`, `GateTrx.ps1`, `GateSarif.ps1`, `GateJsonSchema.ps1`, `GateSonar.ps1`, `GateNode.ps1`, `GateOrigin.ps1`, `GateDependencyOrder.ps1` | the verdict-bearing checks |
   | `GateIsolation.ps1` | the unit run's command-lookup hook: which lookups it refuses, the hook installed around a body and restored after it, and the refusals turned into a failed verdict |
   | `GateSteps.ps1` | step registration and input patterns |
   | `GateCarry.ps1` | fingerprints, carry, drift |
@@ -31,6 +36,50 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GateRun.ps1` | rows, step blocks, tiers, completion |
   | `GateCatalog.ps1` | the two catalog steps |
 
+- **The manifest's two modules load after it.** `GateManifest.ps1` reads and checks the manifest and runs every
+  probe; `GateManifestRun.ps1` holds what only a full gate runs: the tokens, each step's body, its environment and
+  its check, the Pester, Stryker and analyzer commands, and the tiers. `Invoke-RepoGate.ps1` loads both after
+  `GateCommon.ps1`; a probe loads only `GateManifest.ps1`, since every line it loads is compiled before it runs.
+- **A session's probes run in its probe host.** With an owner (`Get-GateOwner`) and its process
+  (`Get-GateOwnerProcessId`), `Invoke-RepoGate.ps1` hands an
+  `-Only` run to `Invoke-ProbeClient.ps1`, which loads only the client (`GateProbeClient.ps1`) and its adapters and
+  sends the run over a named pipe only this account can open (`GatePipeIO.ps1`) to the session's host,
+  `Invoke-ProbeHost.ps1` (`Connect-ProbeHost`). The host records itself, its process id, start time and pipe, in one
+  file per owner and library root in the account's temp folder (`Write-ProbeHostRecord`), once its first pipe is
+  open. The client attaches when that record names a running process on its own pipe, and otherwise starts a host
+  hidden in the temp folder, first stopping a recorded host on another pipe, the one an edit to the host's code left
+  behind (`Get-ProbeHostRunning`). Neither wait has a deadline: the client's connect waits until the host answers or
+  that host's process exits (`Connect-GatePipe -Until`), and a host that exits before answering fails the probe,
+  saying so. The host serves one probe at a time, opening the pipe's next
+  instance before it serves one so a second probe of the session waits its turn. Each probe runs in a fresh
+  runspace of the host's process under the client's environment and folder (`Invoke-ProbeHostRequest`,
+  `Invoke-GateRunspaceRelay`), which runs `Invoke-RepoProbe.ps1` and relays each line as JSON text, then the exit
+  code (`Receive-ProbeHostResult`). PowerShell keeps each script's compiled form for the life of its process, so a
+  probe after the host's first loads the library warm, while an edited file compiles and runs its new text in the
+  fresh runspace. What a runspace cannot reset is held by the pipe's name (`Get-ProbeHostPipeName`,
+  `GateProbeKey.ps1`, which client and host both load): the owner, the library root and the contents of the files
+  `probeHostKeyFiles` names in `gate-settings.json`, the files the host's own process runs, the settings, and the pins
+  whose assemblies one process cannot load at two versions, so an edit to any of them reaches a new host. The name is
+  data a client in another language computes the same way (`SCHEMA.md`, "Published data"), and
+  the `Gate loads` step fails while the list leaves out a script the host's entry loads or names a file the library
+  does not hold. The host waits between probes
+  in the account's temp folder, so it holds no checkout. It waits on its pipe's connection until a client comes or
+  its owner's process exits (`Wait-GatePipeClient -Until`), and exits with that process; with no owner process, or
+  one already gone, it opens no pipe at all (`Invoke-ProbeHostLoop`). Before its first wait and after each probe the host readies one runspace per thread a
+  probe starts (`Update-ProbeHostWarmRunspace`), each importing every pin in `gate-dependencies.json`; a probe's
+  runner and lint threads take one each (`Receive-GateRunspace`, in `Start-GateScriptJob`), so the pinned modules'
+  import runs while the host waits, never inside a probe. A host that stops mid-probe fails that probe, and the next
+  starts a new host. With no owner or no owner process (CI, a fixture) the probe runs in its own process, and its
+  threads open fresh runspaces.
+- **A probe loads only the modules its path calls.** With no owner `Invoke-RepoGate.ps1` hands an `-Only` run to
+  `Invoke-RepoProbe.ps1`, as the probe host does in its runspace; that entry dot-sources its own short list instead of
+  `GateCommon.ps1`, and the `Entry loaders` step fails it when a function its path calls is defined in a script it
+  does not load, whether that script is a root module or sits in a subfolder such as `Shared`. Both entries share the run's opening checks (`Initialize-ManifestRun`). The probe's run is
+  `Invoke-ManifestProbeEntry`, which fails the probe when it throws or returns anything but one exit code, and
+  `Invoke-RepoGate.ps1` fails a probe entry that ends with no exit code at all. A Pester probe's runner thread loads
+  `$script:probePesterModules`, a list no entry script holds, so the `Entry loaders` step cannot guard it; a call into
+  a module it leaves out stops the thread under its `Stop` error preference and fails the probe, and
+  `integration/GateRunspaceIO.Tests.ps1` runs that thread end to end.
 - **A module never dot-sources another,** so a consumer's load list is its whole dependency. The `Gate loads` step
   (`scripts/gate/Assert-GateLoads.ps1`) parses every consumer and fails when a function its loaded files call is
   defined only in a file it does not load. The `Entry loaders` step fails an entry script whose closure reads
@@ -42,7 +91,8 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   `Invoke-Gate`, `Exit-GateRun` fails the run.
 - **The library's own modules are pinned** in `gate-dependencies.json`. A gate whose manifest runs PowerShell
   installs any missing pin for the account before a step runs (`Install-GateDependency`) and fails naming each one it
-  could not install.
+  could not install. A pin is present when its version's manifest sits under a `PSModulePath` root
+  (`Test-GateDependencyPresent`): the check opens one path per root and lists no installed modules.
 
 ## A repo's gate as data
 
@@ -167,6 +217,9 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   records every decision with its reason: the time of the PASS it carried, or why it was owed, listing each input
   file and module that differs. A step that ran while a PASS on its inputs existed is a carry defect, read from that
   map.
+- **A FAIL keeps the PASS before it.** Each verdict records the input and library hashes it was judged on, and a
+  failing step's verdict keeps its last PASS (`lastPass`, `Save-StepVerdict`), so the run after a red one measures
+  what changed against that PASS (`Get-PassBaseline`), never against the failed run alone.
 - **Steps that share one result** (Sonar begin, build, end and the open-issue check) carry together or not at all.
 - **Every test of an owed step runs.** The step is the only unit that carries, so a test's verdict and its coverage
   always come from the run that reports them.
@@ -185,7 +238,8 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 - **The code-style catalog keeps each file's rows between runs** (`CodeStyleRules/RowCache.ps1`), keyed on the
   catalog code, the rules, the file's area, path and text, and, for a C# file only, a digest of the repo's C#
   inputs, since a C# row reads the repo's string-type facts and no other row
-  reads another file.
+  reads another file. An entry rule that judges each file on its own lines alone takes the same cache
+  (`Invoke-CachedEntryRule`), keyed on the file's size and write time, so an unchanged file is never judged again.
 - **Both catalogs read only what git lists.** In a checkout, `Get-ScanItem` (`Shared/ScanListing.ps1`) yields the
   files `git ls-files -co --exclude-standard` names, the set the fingerprints cover, so gitignored output is never
   opened; only a folder outside every checkout is walked. A request collection Bruno generates is generated output
@@ -200,7 +254,20 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 `gate.ps1 -Only '<file>::<test>'` runs exactly one test and writes no record and no verdict
 (`Invoke-ManifestProbe`).
 
-- **It catches up with origin first** (`Assert-OriginCatchUp`), so a probe never judges a stale base.
+- **It skips everything that judges the tree rather than the test.** It never touches origin and never checks the
+  manifest or the workflow: a probe decides nothing about landing, and the full gate catches up with origin
+  (`Assert-OriginCatchUp`) and fails on a manifest problem or a workflow gap before it judges anything
+  (`Initialize-ManifestRun` makes no entry check with `-Probe`). The probe entry loads only the modules its steps
+  call, so neither the origin nor the git adapter loads.
+- **It prints the wall time of each phase**: its pwsh start, or in a probe host the client's pwsh start, its load,
+  its attach to the host (or the host's start and the attach) and the host's take-up of the request, each its own
+  line (`Get-ProbeBefore`, `Get-ProbeHostBefore`), the gate library's load, the manifest's read, the
+  pinned modules' presence and the run's time zone, variables and folder (`Get-ProbeEntryLine`); the test's
+  lookup, the lint thread's start, the session's probe lock, the probed code's build (a root's `Before`, or a .NET probe's project build), the runner (a process, or in a Pester probe a thread) from its start to its exit and the lint's wait past it
+  (`Invoke-ProbePhase`); then the whole probe. A Pester runner splits its own start, its library modules, its Pester
+  import and its suite call (`Get-GatePesterLoadLine`, `Get-GatePesterSuiteLine`), and inside that call the probe's
+  parse and configuration apart from Pester's own work around its run (`Get-GatePesterProbeSplitLine`). So a slow probe names the phase
+  that made it slow.
 - **A catalog's single test is one rule.** `-Only 'CodeStyle/Get-CodeStyleCatalog.ps1::20'` runs rule 20 alone
   over the repo, and `-Only 'CommentAudit/Get-CommentCatalog.ps1::<category>'` one comment category
   (`Invoke-ManifestCatalogProbe`). The catalog is named by its path relative to the library, so the same form works
@@ -208,31 +275,70 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 - **Otherwise the file names its runner** through `Probe`. `Kind` names the repo's main runner (`dotnet`, `node`,
   `pytest`, `pester`); `Projects` lists the .NET test projects a probe may name; `Roots` maps a folder prefix to the
   runner of the tests under it (`vitest`, `playwright`, `pytest`, `node`, `pester`). `Folder` is the folder a
-  `Roots` runner starts in, and `PlaywrightArguments` are the arguments a Playwright probe adds. Four tables keyed
+  `Roots` runner starts in, and `PlaywrightArguments` are the arguments a Playwright probe adds. A vitest or
+  Playwright probe runs the repo's installed runner through `npx --no --` (`$script:npxInstalledRunner`), so a
+  missing install fails the probe instead of npx fetching a runner the lock file does not pin. A .NET probe builds
+  its test project with `dotnet build --no-restore -target:Build -getProperty:TargetPath` as its own phase, which
+  prints only the built app's path (MSBuild sends errors and warnings to stderr in that mode), then runs that app as
+  `dotnet <app> -filter <query> -result-trx <file>`, so it fetches no package, evaluates the project once, and its
+  runner line times the test app alone; a build that names no app fails the probe. Started directly, an xUnit v3
+  app runs its own console runner, never Microsoft Testing Platform (its generated entry point takes MTP only for
+  `--server` or `--internal-msbuild-node` unless the project sets `UseMicrosoftTestingPlatformRunner`), so the
+  probe passes the console runner's flags: `-filter` takes the same query language as MTP's `--filter-query`, and
+  `-result-trx` writes the TRX with the same writer as `--report-xunit-trx`, creating the file's folder. The app runs
+  from the repo root, the folder `dotnet test` gives it when the project sets no `RunWorkingDirectory`, and the
+  probe applies no launch profile, so a test project that sets either, or reads a variable only `dotnet test`
+  sets, needs the probe taught it first. A project whose restore is missing or
+  stale fails the probe's build until `dotnet restore` (or a plain `dotnet build`) restores it. Four tables keyed
   by project or root reach the probe of a test under it: `Environment`, `Wrap` (an argument list the command is
   appended to, such as a script that holds a service open around it), `Before` (a command that must pass first) and
   `Compiled` (the folder that replaces a root whose tests run compiled, `.ts` becoming `.js`).
-- **A probe lints the file it probes before its test** (`Get-ProbeLintFailure`): ruff for a Python file,
+- **A probe lints the file it probes while its test runs** (`Start-ManifestProbeLint` runs `Get-ProbeLintFailure` on a
+  thread of its own, started before the probe lock and waited on once the runner exits), so the lint adds only what
+  outlasts the lock and the runner, and a finding
+  fails the probe whatever its test did. The thread loads only the modules the lint calls (`$script:probeLintModules`),
+  never the whole library, and a lint that did not run (no thread, or a thread that threw) fails the probe too
+  (`Get-ProbeLintResult`): ruff for a Python file,
   PSScriptAnalyzer at the pinned version with the repo's settings for a PowerShell one. Only that file. When a
-  manifest step runs `python -m mypy` (`Test-ManifestTypeChecked`), a Python probe also runs mypy on that file from
-  the repo folder, so the repo's own mypy configuration applies, and a type error fails the probe beside any ruff
-  finding.
+  manifest step runs `python -m mypy` (`Get-ManifestTypeCheckRun`), a Python probe also runs that step's own command
+  from the repo folder with the probed file appended, so the repo's mypy configuration applies and mypy checks that
+  file and what it imports, never the config's whole `files` list: a probe never runs the full gate's type-check
+  step. It shares the step's incremental cache, so a module unchanged since the last check is not checked again.
+  The probe fails on an error mypy names in
+  the probed file, beside any ruff finding, and on any exit but 0 or 1, since then mypy did not check the file; an
+  error only in another file is the full gate's to report. PSScriptAnalyzer resolves every
+  command a file calls (`PSAvoidUsingCmdletAliases`) and keeps each lookup by command name for the process's life,
+  which on a large test file of names it has not seen takes seconds; in a probe host a lint pays only for the names
+  no earlier lint in that host resolved.
 - **A probe's unit is one test definition, every row of it.** It passes when at least one test ran and none failed or
   skipped, read from the runner's own report: TRX for .NET, JSON for vitest and Playwright, JUnit for pytest, TAP for
   `node --test`, and Pester's result object. A theory, a parametrized test or a data-driven `It` is one definition.
 - **A Pester probe** parses its suite file for the `It` whose title, as written, equals the probe's text
   (`Get-PesterDefinitionLine`, `Get-PesterItTitle`) and runs it by its file and the start line of its body
-  (`Filter.Line`), so every `-ForEach` row of that `It` runs and no other test does.
-- **One owner's probes run in turn** under the probe lock (`Enter-SessionProbeLock`). A probe with no owner, or a
-  test inside a probe, takes no lock.
+  (`Filter.Line`), so every `-ForEach` row of that `It` runs and no other test does. It runs on a thread of the
+  probe's own process (`Invoke-ManifestPesterThread`, `Invoke-GatePesterProbe`), so no second pwsh starts. The
+  thread starts only after the pins phase, since its import requires the pinned Pester that phase installs. That
+  thread's runspace loads only the runner's modules (`$script:probePesterModules`), so the suite sees none of the
+  probe's own functions, as in the step's child. The isolation
+  hook is the runspace's own command-lookup action, so a file a step marked `Isolated` runs is probed on the thread
+  under it too. A thread that throws, or returns anything but one exit code, fails the probe.
+- **One owner's probes run in turn** under the probe lock (`Enter-SessionProbeLock`), which every probe takes after
+  its test's lookup and its lint's start and before its runner, whatever its runner (a lock it cannot take waits out
+  that lint before failing), since a .NET probe writes its report to one fixed path per repo. A probe with no owner, or a test inside a probe, takes no lock. A take
+  that waits tries the plain lock first and blocks (`Wait-GateFileLock`) only while another process holds it.
 
 ## The slot and the queue
 
 - **One gate runs per account at a time.** The holder locks byte 0 of `gate-slot.lock` for its life (`Lock-GateFile`),
   so a crash frees it, and opens the file sharing read, write and delete, so a reader that opens it to test the lock
-  never blocks a take. A gate takes the slot without waiting; a wait (`Wait-GateFileLock`) blocks until the
-  operating system signals the holder's release, never polls. A holder that opened the file with no sharing reads as
-  held, and cannot be waited on.
+  never blocks a take. A gate takes the slot without waiting; a take that waits tries the plain lock first, and only
+  while another process holds it blocks (`Wait-GateFileLock`) until the operating system signals the holder's
+  release, never polls. A holder that opened the file with no sharing reads as
+  held, and cannot be waited on. The lock is `LockFileEx` on Windows and an `fcntl` record lock on Linux
+  (`F_SETLK` to try, `F_SETLKW` to wait), both on the byte range [0, 1); `GateFileLock.Take` returns whether it took
+  the lock, so a held lock is a result, never an error code to decode. On macOS, where `FileStream.Lock` is unsupported
+  and a variadic `fcntl` call is unsafe on arm64, the lock is an exclusive `flock` on a descriptor opened with libc
+  `open`, since a .NET `FileStream` open takes a shared `flock` of its own.
 - **A gate's owner** is the value of the variable `GATE_OWNER_VARIABLE` names (`Get-GateOwner`), and the owner's
   process the value of the one `GATE_OWNER_PROCESS_VARIABLE` names (`Get-GateOwnerProcessId`). The caller that
   launches gates sets both, so the library knows no program that runs it.
@@ -261,7 +367,8 @@ run it.
   rule file. Each loads only the files it tests, with the adapters, git, the web, `Stop-GateRun` and `Write-Row`
   mocked.
 - **Adapter suites** are Pester suites under `integration/`, one per adapter (`GateFileIO.Tests.ps1`,
-  `GateGitIO.Tests.ps1`, `GateProcessIO.Tests.ps1`, `GateWebIO.Tests.ps1`), each against the real dependency its
+  `GateFileWriteIO.Tests.ps1`, `GateGitIO.Tests.ps1`, `GateProcessIO.Tests.ps1`, `GateVariableIO.Tests.ps1`,
+  `GateFolderIO.Tests.ps1`, `GateRunspaceIO.Tests.ps1`, `GateWebIO.Tests.ps1`), each against the real dependency its
   adapter wraps (the web one against a local `HttpListener`), in the `Pester integration tests` step.
 - **Two more integration suites** hold only what no fake can: `GateSlot.Tests.ps1` takes and contends for the slot
   across real `pwsh` processes, since a refused gate ends its process, and `InvokeRepoGate.Tests.ps1` runs one

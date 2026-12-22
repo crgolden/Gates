@@ -182,7 +182,7 @@ Describe 'Select-TestLanguageViolation' {
         @(Select-TestLanguageViolation -Area $script:scanIntegrationArea -Findings (Get-FixtureFinding -Count $script:integrationEntryCrossings)) | Should -BeNullOrEmpty
     }
     It 'must-fire: an integration file that launches the other language per case' {
-        $findings = Get-FixtureFinding -Count ($script:integrationEntryCrossings + (Get-GeneratedNumber))
+        $findings = Get-FixtureFinding -Count ($script:integrationEntryCrossings + (Get-GeneratedCount))
         (Select-TestLanguageViolation -Area $script:scanIntegrationArea -Findings $findings).Raw | Should -Be $findings.Raw
     }
     It 'must-fire: a unit file that crosses even once' {

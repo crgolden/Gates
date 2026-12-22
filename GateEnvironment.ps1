@@ -31,7 +31,7 @@ function Get-GateEnvironmentDirectory {
     return Get-GateScopedVariable -Name $script:gateEnvironmentVariable -Scope User
 }
 
-function Get-GateMachineEnvironmentPath([string]$Directory = (Get-GateEnvironmentDirectory), [string]$Machine = (Get-GateVariable -Name $script:machineNameVariable)) {
+function Get-GateMachineEnvironmentPath([string]$Directory = (Get-GateEnvironmentDirectory), [string]$Machine = (Get-GateMachineName)) {
     if ([string]::IsNullOrWhiteSpace($Directory) -or [string]::IsNullOrWhiteSpace($Machine)) { return $null }
     $path = Join-Path $Directory ($Machine + $script:machineEnvironmentSuffix)
     if (Test-GateFile -Path $path) { return $path }

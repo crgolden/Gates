@@ -3,7 +3,7 @@ $script:gateLandingVerdict = 'LANDED'
 $script:gateLandingReplacedKeys = @('verdict', 'startedAt', 'completedAt', 'session', 'pid')
 $script:gitAncestorArguments = @('merge-base', '--is-ancestor', 'HEAD')
 $script:gateShortHeadLength = 12
-$script:gateLandingNoMachine = '{0} is unset, so no record can be named for this machine'
+$script:gateLandingNoMachine = 'this machine has no name, so no record can be named for it'
 $script:gateLandingNoManifest = '{0} holds no {1} naming its Repo'
 $script:gateLandingNotAtOrigin = "{0} is not at origin's HEAD: pull it first, so the record describes what landed"
 $script:gateLandingNoPrevious = 'no record'
@@ -92,7 +92,7 @@ function ConvertTo-GateLandingJson($Record) {
 }
 
 function Get-GateLandingRefusal([string]$RepoPath, [string]$Head, [string]$OriginHead, $Manifest, [string]$Machine) {
-    if ([string]::IsNullOrWhiteSpace($Machine)) { return $script:gateLandingNoMachine -f $script:machineNameVariable }
+    if ([string]::IsNullOrWhiteSpace($Machine)) { return $script:gateLandingNoMachine }
     if ($null -eq $Manifest -or [string]::IsNullOrWhiteSpace([string]$Manifest.Repo)) { return $script:gateLandingNoManifest -f $RepoPath, $script:gateManifestFile }
     if (-not $Head -or -not [string]::Equals($Head, $OriginHead, [StringComparison]::Ordinal)) { return $script:gateLandingNotAtOrigin -f $RepoPath }
     return $null
@@ -104,7 +104,7 @@ function Write-GateLandingRecord([string]$Path, [string]$Json) {
 }
 
 function Invoke-GateLanding([string]$RepoPath, [DateTimeOffset]$Now) {
-    $machine = Get-GateVariable -Name $script:machineNameVariable
+    $machine = Get-GateMachineName
     $manifest = Read-GateManifest -RepoPath $RepoPath
     $head = Get-GateGitValue -RepoPath $RepoPath -Arguments $script:gitHeadArguments
     $originHead = Get-GateGitValue -RepoPath $RepoPath -Arguments $script:gitOriginHeadArguments

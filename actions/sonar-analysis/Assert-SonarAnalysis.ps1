@@ -8,6 +8,9 @@ Set-StrictMode -Version Latest
 
 $library = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $library 'GateProcessIO.ps1')
+. (Join-Path $library 'GateVariableIO.ps1')
+. (Join-Path $library 'GateFolderIO.ps1')
+. (Join-Path $library 'GateRunspaceIO.ps1')
 . (Join-Path $library 'GateWebIO.ps1')
 . (Join-Path $library 'GateSonar.ps1')
 $script:sonarTokenUnset = '::error::{0} is not set'

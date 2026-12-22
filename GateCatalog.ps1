@@ -50,7 +50,7 @@ function Get-CatalogScanScope([string]$step) {
     if ($null -eq $script:gateCarryDecisions) { return $whole }
     $decision = $script:gateCarryDecisions[$step]
     if ($decision -and [string]::Equals([string]$decision.decision, $script:gateCarriedDecision, [StringComparison]::Ordinal)) { return [pscustomobject]@{ Full = $false; Paths = @() } }
-    if (-not $decision -or -not ([string]$decision.reason).StartsWith($script:gateInputsChangedReason, [StringComparison]::Ordinal)) { return $whole }
+    if (-not $decision -or -not $decision[$script:decisionPassBaselineKey]) { return $whole }
     $changed = @($decision[$script:decisionChangedInputsKey] | Where-Object { $_ })
     if (-not $changed.Count) { return $whole }
     $tools = [string[]]@((Get-GateCatalogToolFileMap)[$step])
@@ -67,14 +67,13 @@ function Invoke-GateLibraryStep {
     $catalogs = Get-GateCatalogScriptMap
     $script:gateDeclaredSteps = @($script:gateOriginStep, $script:gateDependencyOrderStep) + @($catalogs.Keys) + $script:gateDeclaredSteps
     Invoke-OriginCurrencyStep
-    if ($null -eq $script:gateProbeSteps -or (Test-ProbedStep $script:gateDependencyOrderStep)) { Invoke-DependencyOrderStep }
+    Invoke-DependencyOrderStep
 }
 
 function Invoke-GateCatalogStep {
     $catalogs = Get-GateCatalogScriptMap
     $output = Get-GateOutputDirectory $script:gateRepoName
     foreach ($step in $catalogs.Keys) {
-        if ($null -ne $script:gateProbeSteps -and (Test-ProbeStepSkipped -Name $step)) { continue }
         $script:gateCarryDecisions[$step] = Get-StepCarryDecision $step
         Enter-AlwaysStep $step
         Invoke-CatalogStep -step $step -catalogScript $catalogs[$step] -output $output

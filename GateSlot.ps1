@@ -1,18 +1,12 @@
 Set-StrictMode -Version Latest
 $script:gateStateVariable = 'GATE_STATE_ROOT'
 $script:gateStateFolder = 'gate-state'
-$script:errorSharingViolation = 32
-$script:errorLockViolation = 33
-$script:win32ErrorMask = 0xFFFF
-$script:gateOwnerVariable = 'GATE_OWNER_VARIABLE'
-$script:gateOwnerProcessVariable = 'GATE_OWNER_PROCESS_VARIABLE'
 $script:gateSlotOwnerFormat = 'gate {0} ({1}, owner {2})'
 $script:gateSlotHolderFormat = '{0}, pid {1}, since {2}'
 $script:gateSlotHeldRefusal = "this account's gate slot is held by {0}; one gate at a time per account"
 $script:localAppDataVariable = 'LOCALAPPDATA'
 $script:accountTempFolder = 'Temp'
 $script:gateRecordsFolder = 'records'
-$script:accountVariable = 'USERNAME'
 $script:gateSlotTokenVariable = 'GATE_SLOT_TOKEN'
 $script:probeLockHeldVariable = 'GATE_PROBE_LOCK_HELD'
 $script:probeLockHeldValue = '1'
@@ -48,7 +42,6 @@ $script:launchingHolderNote = 'gate slot held by the launching process: {0}'
 $script:queueAheadRefusal = 'the slot is free, but {0}'
 $script:slotUnopenable = "could not open this account's gate slot in {0}: {1}"
 $script:noHolderRecord = 'a process that left no holder record'
-$script:slotUnparsedProcessId = 0
 $script:slotKeyUnsafe = '[^a-z0-9]'
 $script:slotKeyFill = '-'
 $script:slotTokenFormat = 'N'
@@ -63,40 +56,6 @@ $script:slotNotQueued = 0
 $script:slotFirstIndex = 0
 $script:slotGateFailedVerdict = 'GATE: FAILED'
 $script:slotRefusalFormat = '{0} ({1})'
-
-function Get-GateNamedValue([string]$Variable) {
-    $name = Get-GateVariable -Name $Variable
-    if ([string]::IsNullOrWhiteSpace($name)) { return $null }
-    $value = Get-GateVariable -Name $name.Trim()
-    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
-    return $value.Trim()
-}
-
-function Get-GateOwner {
-    return Get-GateNamedValue -Variable $script:gateOwnerVariable
-}
-
-function Get-GateOwnerProcessId {
-    $value = Get-GateNamedValue -Variable $script:gateOwnerProcessVariable
-    $parsed = $script:slotUnparsedProcessId
-    if ($null -eq $value -or -not [int]::TryParse($value, [ref]$parsed) -or $parsed -le $script:slotUnparsedProcessId) { return $null }
-    return $parsed
-}
-
-function Get-GateProcessStart([int]$ProcessId) {
-    $process = Get-GateProcess -Id $ProcessId
-    if (-not $process -or $null -eq $process.StartTime) { return $null }
-    return $process.StartTime.ToUniversalTime().ToString($script:gateMomentFormat)
-}
-
-function Test-GateProcessLive($ProcessId, [string]$StartedAt) {
-    $parsed = $script:slotUnparsedProcessId
-    if ($null -eq $ProcessId -or -not [int]::TryParse([string]$ProcessId, [ref]$parsed) -or $parsed -le $script:slotUnparsedProcessId) { return $false }
-    $process = Get-GateProcess -Id $parsed
-    if (-not $process) { return $false }
-    if ($null -eq $process.StartTime) { return $true }
-    return [string]::Equals($process.StartTime.ToUniversalTime().ToString($script:gateMomentFormat), $StartedAt, [StringComparison]::Ordinal)
-}
 
 function ConvertTo-GateLongPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -162,10 +121,6 @@ function Get-GateSlotHolder([string]$Name = $script:gateSlotName) {
     return $holder
 }
 
-function Get-GateWin32Error($Exception) {
-    return $Exception.GetBaseException().HResult -band $script:win32ErrorMask
-}
-
 function Get-GateSlotHolderText([string]$Name = $script:gateSlotName) {
     $current = Get-GateSlotHolder -Name $Name
     if ($current) { return $script:gateSlotHolderFormat -f $current.owner, $current.pid, $current.acquiredAt }
@@ -176,19 +131,23 @@ function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [s
     $directory = Get-GateSlotDirectory
     New-GateDirectory -Path $directory
     $lock = Join-Path $directory ($Name + $script:slotLockSuffix)
-    try { $stream = Open-GateLockFile -Path $lock }
-    catch [IO.IOException] {
-        if ((Get-GateWin32Error $_.Exception) -eq $script:errorSharingViolation) { return $null }
-        throw
-    }
-    try {
-        if ($Wait) { Wait-GateFileLock -Stream $stream }
-        else { Lock-GateFile -Stream $stream }
-    }
+    $stream = Open-GateLockFile -Path $lock
+    if ($null -eq $stream) { return $null }
+    try { $taken = Lock-GateFile -Stream $stream }
     catch {
         $stream.Dispose()
-        if (-not $Wait -and (Get-GateWin32Error $_.Exception) -eq $script:errorLockViolation) { return $null }
         throw
+    }
+    if (-not $taken) {
+        if (-not $Wait) {
+            $stream.Dispose()
+            return $null
+        }
+        try { Wait-GateFileLock -Stream $stream }
+        catch {
+            $stream.Dispose()
+            throw
+        }
     }
     $slot = [pscustomobject]@{
         owner            = $Owner
@@ -209,7 +168,7 @@ function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [s
 
 function Invoke-SlotFreeStep([scriptblock]$Step) {
     $held = $script:gateSlot
-    $owner = if ($held) { [string]$held.owner } else { $script:gateUnnamedOwnerFormat -f (Get-GateVariable -Name $script:accountVariable), (Get-GateOwner) }
+    $owner = if ($held) { [string]$held.owner } else { $script:gateUnnamedOwnerFormat -f (Get-GateAccountName), (Get-GateOwner) }
     if ($held) {
         Exit-GateSlot -Slot $held
         $script:gateSlot = $null
@@ -292,8 +251,8 @@ function Set-GateQueue {
 function Join-GateQueue([string]$SessionId, [string]$Repo, $ProcessId,
         [scriptblock]$IsLive = { param($entry) Test-GateQueueEntryLive -Entry $entry }) {
     if ([string]::IsNullOrWhiteSpace($SessionId)) { throw ($script:queueNoOwner -f $script:gateOwnerVariable) }
-    $parsed = $script:slotUnparsedProcessId
-    $started = if ($null -ne $ProcessId -and [int]::TryParse([string]$ProcessId, [ref]$parsed) -and $parsed -gt $script:slotUnparsedProcessId) { Get-GateProcessStart -ProcessId $parsed } else { $null }
+    $parsed = ConvertTo-GateProcessId -Value $ProcessId
+    $started = if ($null -ne $parsed) { Get-GateProcessStart -ProcessId $parsed } else { $null }
     if ($null -eq $started) {
         throw ($script:queueNoProcess -f $script:gateOwnerProcessVariable, $ProcessId)
     }
@@ -424,7 +383,7 @@ function Resolve-GateSlotForGate([string]$Repo) {
     }
     $behind = if ($holder) { $null } else { Get-GateQueueRefusal -SessionId (Get-GateOwner) }
     if ($behind) { return [pscustomobject]@{ Slot = $null; Note = $null; Refusal = ($script:queueAheadRefusal -f $behind) } }
-    try { $slot = Enter-GateSlot -Owner ($script:gateSlotOwnerFormat -f $Repo, (Get-GateVariable -Name $script:accountVariable), (Get-GateOwner)) }
+    try { $slot = Enter-GateSlot -Owner ($script:gateSlotOwnerFormat -f $Repo, (Get-GateAccountName), (Get-GateOwner)) }
     catch {
         return [pscustomobject]@{ Slot = $null; Note = $null
             Refusal = ($script:slotUnopenable -f (Get-GateSlotDirectory), $_.Exception.Message) }

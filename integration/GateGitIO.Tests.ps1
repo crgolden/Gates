@@ -4,9 +4,13 @@ Set-StrictMode -Version Latest
 BeforeAll {
     $library = Split-Path -Parent $PSScriptRoot
     . (Join-Path $library 'GateFileIO.ps1')
+    . (Join-Path $library 'GateFileWriteIO.ps1')
     . (Join-Path $library 'GateScratch.ps1')
     . (Join-Path $library 'GateGitIO.ps1')
     . (Join-Path $library 'GateProcessIO.ps1')
+    . (Join-Path $library 'GateVariableIO.ps1')
+    . (Join-Path $library 'GateFolderIO.ps1')
+    . (Join-Path $library 'GateRunspaceIO.ps1')
     . (Join-Path $library 'GateCommand.ps1')
     . (Join-Path $library 'Testing\Generated.ps1')
     $script:repo = Join-Path $TestDrive (Get-LowercaseToken)

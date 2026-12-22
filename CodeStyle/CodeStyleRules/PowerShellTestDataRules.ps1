@@ -19,6 +19,7 @@ $script:psQuotePairWidth = 2
 $script:psBraceWidth = 1
 $script:psBodyLineOffset = 1
 $script:psQuoteMark = '"'
+$script:psColumnBase = 1
 
 function Test-ProductionDataArea([string]$Area) {
     $Area -eq $script:scanProductionArea
@@ -149,8 +150,13 @@ function Get-PsStringFinding($Node, [string]$RelPath, [bool]$Production) {
     ConvertTo-PsDataFinding -Line $Node.Extent.StartLineNumber -Literal ($script:psQuoteMark + $body + $script:psQuoteMark) -IsNumeric $false -RelPath $RelPath
 }
 
-function Get-PsNumberFinding($Node, [string]$RelPath) {
+function Get-PsNumberFinding($Node, [string]$RelPath, [bool]$Production) {
     if (Test-PsExcusedPosition $Node) { return }
+    $start = $Node.Extent.StartScriptPosition
+    $column = $start.ColumnNumber - $script:psColumnBase
+    $after = [Math]::Min($start.Line.Length, $column + $Node.Extent.Text.Length)
+    $judgement = Get-NumberJudgement -Value $Node.Extent.Text -Before $start.Line.Substring($script:psTextStart, $column) -After $start.Line.Substring($after) -Production $Production
+    if ($judgement -ceq $script:numberStructural) { return }
     ConvertTo-PsDataFinding -Line $Node.Extent.StartLineNumber -Literal $Node.Extent.Text -IsNumeric $true -RelPath $RelPath
 }
 
@@ -168,7 +174,7 @@ function Get-PowerShellTestDataFinding([string[]]$Lines, [string]$RelPath, [swit
     $defined = if ($Production) { Get-PsConstantDefinitionNodeSet -Tree $tree } else { , [Collections.Generic.HashSet[object]]::new() }
     $findings = foreach ($node in @($tree.FindAll({ param($n) (Test-PsJudgedString $n) -or (Test-PsJudgedNumber $n) }, $true))) {
         if ($defined.Contains($node)) { continue }
-        if (Test-PsJudgedNumber $node) { Get-PsNumberFinding -Node $node -RelPath $RelPath } else { Get-PsStringFinding -Node $node -RelPath $RelPath -Production $Production.IsPresent }
+        if (Test-PsJudgedNumber $node) { Get-PsNumberFinding -Node $node -RelPath $RelPath -Production $Production.IsPresent } else { Get-PsStringFinding -Node $node -RelPath $RelPath -Production $Production.IsPresent }
     }
     foreach ($group in @($findings | Group-Object Line, Category | Sort-Object { $_.Group[$script:firstItemIndex].Line })) {
         $first, $null = $group.Group

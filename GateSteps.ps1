@@ -2,7 +2,6 @@ Set-StrictMode -Version Latest
 $script:gateDeclaredSteps = @()
 $script:gateStepInputs = @{}
 $script:gateVolatileSteps = @()
-$script:gateProbeSteps = $null
 $script:gateOriginStep = 'Current with origin'
 $script:gateDependencyOrderStep = 'Dependency order'
 $script:gateCodeStyleCatalogStep = 'Code-style catalog'
@@ -60,8 +59,4 @@ function Get-StepInputPattern([string]$name) {
     if ($declared) { return $script:gateStepInputs[$declared] }
     if ($script:gateCatalogSteps -contains $name) { return Get-CatalogInputPattern -Catalog $name }
     return @($script:gateEveryInput)
-}
-
-function Test-ProbedStep([string]$name) {
-    [bool]@($script:gateProbeSteps | Where-Object { $_ -and $name.StartsWith($_, [StringComparison]::Ordinal) }).Count
 }

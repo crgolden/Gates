@@ -19,7 +19,6 @@ $script:styleCatalogRuleJoin = ', '
 $script:styleCatalogFailLine = 'FAIL  {0}:{1} {2}/{3} {4}'
 $script:styleCatalogCaseCount = '1 case(s)'
 $script:styleCatalogOnlyResult = 'CODE-STYLE CATALOG: rule {0}, {1} failing row(s); the full CSV is {2}'
-$script:styleCatalogScannedLine = 'Scanned {0} files. Wrote {1} rows to {2}'
 $script:styleCatalogByRuleHeading = '=== by rule and disposition ==='
 $script:styleCatalogByRepoHeading = '=== by repo ==='
 $script:styleCatalogGroupSeparator = ','
@@ -50,6 +49,10 @@ $script:styleCatalogEveryMode = 'Every'
 $script:styleCatalogDirectoriesMode = 'Directories'
 $script:styleCatalogDefaultMode = 'Default'
 $script:styleCatalogEntryPhase = 'rule entries'
+$script:styleCatalogEntryKeyFormat = 'entry {0}|{1}|{2}|{3}'
+$script:styleCatalogKeyLineJoin = "`n"
+$script:styleCatalogJudgeKey = 'Judge'
+$script:styleCatalogDirectoriesKey = 'Directories'
 if (-not $PSBoundParameters.ContainsKey($script:styleCatalogRuleParameter)) { $Rule = $script:styleCatalogDefaultRules }
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
@@ -146,6 +149,9 @@ trap {
 }
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
 if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) { $WorkspaceRoot = Get-GateFolder }
 
 if ($Only) {
@@ -158,6 +164,7 @@ if ($Only) {
 
 . "$PSScriptRoot\..\Shared\ScanScopeHelper.ps1"
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
 . "$PSScriptRoot\..\Shared\ScanListing.ps1"
 . "$PSScriptRoot\..\Shared\PureCommands.ps1"
@@ -320,7 +327,7 @@ foreach ($f in @(@($walked) + $projectFiles | Where-Object { Test-RepoDigestInpu
 $repoDigests = @{}
 foreach ($repo in $repoStamps.Keys) { $repoDigests[$repo] = Get-RepoScanDigest -Entries $repoStamps[$repo] }
 $cachedRows = Read-RowCache -Path $rowCachePath
-$keptRows = @{}
+$keptRows = if ($PathsFile) { @{} + $cachedRows } else { @{} }
 
 $script:catalogFileTotal = $files.Count
 Invoke-TimedPhase -Phase $script:styleCatalogLinePhase -Body {
@@ -351,7 +358,6 @@ Invoke-TimedPhase -Phase $script:styleCatalogLinePhase -Body {
         $fileRows | Add-Row
         if (Test-CatalogRowCrashFree -Rows $fileRows) { $keptRows[$cacheKey] = $fileRows }
     }
-    Save-RowCache -Path $rowCachePath -Cache $keptRows
 }
 
 function Get-RuleScanFile([scriptblock]$Include, [switch]$DirectoriesOnly, [switch]$EveryFile, [switch]$WholeRepo) {
@@ -410,28 +416,46 @@ Invoke-TimedPhase -Phase $script:styleCatalogEntryPhase -Body {
 }
 
 $entryRules = @(
-    @{ Rule = $script:emptyStringRule; Body = { Get-EmptyStringRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:adHocLoggingRule; Body = { Get-LoggingRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:timeoutRule; Body = { Get-TimeoutFileRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:hostOutputRule; Body = { Get-HostOutputRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:constantAliasRule; Body = { Get-ConstantAliasRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:testDataRule; Body = { Get-PowerShellTestDataRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:repoClimbRule; Body = { Get-WhereItRunsRow -Entries $defaultEntries -Rules $Rule -ReadLines $readLines } }
+    @{ Rule = $script:emptyStringRule; Judge = { param($Judged) Get-EmptyStringRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:adHocLoggingRule; Judge = { param($Judged) Get-LoggingRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:timeoutRule; Judge = { param($Judged) Get-TimeoutFileRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:hostOutputRule; Judge = { param($Judged) Get-HostOutputRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:constantAliasRule; Judge = { param($Judged) Get-ConstantAliasRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:testDataRule; Judge = { param($Judged) Get-PowerShellTestDataRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:repoClimbRule; Judge = { param($Judged) Get-WhereItRunsRow -Entries $Judged -Rules $Rule -ReadLines $readLines } }
     @{ Rule = $script:retiredWordRule; Body = { Get-RetiredWordRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
     @{ Rule = $script:pesterParallelRule; Body = { Get-PesterParallelRow -Entries $defaultEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
     @{ Rule = $script:unitIsolationRule; Body = { Get-UnitIsolationRow -Entries $defaultEntries -ReadLines $readLines -Lookup $defaultLookup } }
     @{ Rule = $script:onePlaceRule; Body = { Get-OnePlaceRow -Entries $directoryEntries -Exists $settingExists -Read $readSetting -ReadLines $readLines } }
-    @{ Rule = $script:localRunRule; Body = { Get-LocalRunRow -Entries $defaultEntries -ReadLines $readLines } }
-    @{ Rule = $script:testSkipRule; Body = { Get-TestSkipRow -Entries $directoryEntries -ReadLines $readLines } }
+    @{ Rule = $script:localRunRule; Judge = { param($Judged) Get-LocalRunRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:testSkipRule; Directories = $true; Judge = { param($Judged) Get-TestSkipRow -Entries $Judged -ReadLines $readLines } }
     @{ Rule = $script:testLanguageRule; Body = { Get-TestLanguageRow -Entries $directoryEntries -ReadLines $readLines } }
     @{ Rule = $script:testTierRule; Body = { Get-TestTierRow -Entries $directoryEntries -ReadLines $readLines -Lookup $directoryLookup } }
 )
+$entryStamps = @{}
+foreach ($item in $walked) { $entryStamps[$item.FullName] = Get-GateFileStamp -Item $item }
+function Get-EntryRuleCacheKey($Entry, [int]$RuleNumber) {
+    $path = $Entry.File.FullName
+    if (-not $entryStamps.ContainsKey($path)) { $entryStamps[$path] = Get-TextDigest -Text ((& $readLines $Entry) -join $script:styleCatalogKeyLineJoin) }
+    Get-RowCacheKey -CodeDigest $codeDigest -Rule $Rule -Area $Entry.Area -RelPath ($script:styleCatalogEntryKeyFormat -f $RuleNumber, $Entry.Repo, $Entry.Rel, $Entry.RepoRoot) -TextDigest $entryStamps[$path] -RepoDigest $null
+}
 foreach ($entryRule in $entryRules) {
     $runs = $Rule -contains $entryRule.Rule -or ($entryRule.Rule -eq $script:repoClimbRule -and $Rule -contains $script:machineBranchRule)
     if (-not $runs) { continue }
-    $ruleBody = $entryRule.Body
+    if (-not $entryRule.Contains($script:styleCatalogJudgeKey)) { $ruleBody = $entryRule.Body }
+    else {
+        $ruleNumber = $entryRule.Rule
+        $ruleJudge = $entryRule.Judge
+        $ruleEntries = if ($entryRule.Contains($script:styleCatalogDirectoriesKey)) { $directoryEntries } else { $defaultEntries }
+        $ruleBody = { Invoke-CachedEntryRule -Entries $ruleEntries -Judge $ruleJudge -KeyOf { param($Entry) Get-EntryRuleCacheKey -Entry $Entry -RuleNumber $ruleNumber } -Cached $cachedRows -Kept $keptRows }
+    }
     Invoke-TimedPhase -Phase ($script:catalogRulePhase -f $entryRule.Rule) -Body { & $ruleBody | Add-Row }
 }
+Save-RowCache -Path $rowCachePath -Cache $keptRows
+$judgedFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($file in $files) { [void]$judgedFiles.Add($file.FullName) }
+foreach ($entry in @(@($script:defaultEntries) + @($script:directoryEntries) | Where-Object { $_ })) { [void]$judgedFiles.Add($entry.File.FullName) }
+$script:catalogFileTotal = $judgedFiles.Count
 
 $outDir = Split-Path -Parent $OutputPath
 New-GateDirectory -Path $outDir

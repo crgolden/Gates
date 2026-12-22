@@ -8,8 +8,12 @@ BeforeAll {
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCarry.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCatalog.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -20,8 +24,8 @@ BeforeAll {
     function Get-Name { Get-UppercaseToken }
     function Get-SourceFile { "$(Get-Word)/$(Get-Name)$($script:csharpSourceExtension)" }
     function Get-Changed([string]$Path, [string]$Kind = $script:gateInputChanged) { $script:gateChangedInputFormat -f $Path, $Kind }
-    function Get-Owed([string[]]$Changed, [string]$Reason = $script:gateInputsChangedReason) {
-        @{ decision = $script:gateOwedDecision; reason = $Reason; changedInputs = $Changed }
+    function Get-Owed([string[]]$Changed, [string]$Reason = $script:gateInputsChangedReason, [switch]$NoPassBaseline) {
+        @{ decision = $script:gateOwedDecision; reason = $Reason; changedInputs = $Changed; $script:decisionPassBaselineKey = -not $NoPassBaseline }
     }
     function Get-CodeStyleOwed([string]$Name, [string]$Changed) {
         if ($Name -eq $script:codeStyle) { Get-Owed -Changed @(Get-Changed -Path $Changed) }
@@ -37,8 +41,6 @@ BeforeAll {
         if ($PSCmdlet.ShouldProcess($name)) { $script:GateStubBoundParameters = $PSBoundParameters }
     }
     function Test-StepCarried([string]$name) { $false }
-    function Test-ProbedStep([string]$name) { $false }
-    function Test-ProbeStepSkipped([string]$name) { -not (Test-ProbedStep $name) }
     function Get-StepCarryDecision([string]$name) { $script:gateCarryDecisions[$name] }
     function Enter-AlwaysStep([string]$name) { }
     $script:outputFolder = Join-Path $TestDrive (Get-Word)
@@ -73,10 +75,12 @@ BeforeAll {
 }
 
 Describe 'Loading GateCatalog.ps1' {
-    BeforeEach {
-        $script:plantedCatalog = Join-Path $script:library "$(Get-Name)$($script:powerShellScriptExtension)"
+    BeforeAll {
         Mock Read-GateFileText { "`$$(Get-Word) = $(Get-GeneratedNumber)" }
         Mock Test-GateFile { $false }
+    }
+    BeforeEach {
+        $script:plantedCatalog = Join-Path $script:library "$(Get-Name)$($script:powerShellScriptExtension)"
         function Get-GateCatalogScriptMap { [ordered]@{ (Get-Name) = $script:plantedCatalog } }
     }
     AfterAll {
@@ -99,11 +103,13 @@ Describe 'Loading GateCatalog.ps1' {
 }
 
 Describe 'Get-GateCatalogToolFileMap' {
+    BeforeAll {
+        Mock Read-GateFileText { "`$$(Get-Word) = $(Get-GeneratedNumber)" }
+        Mock Test-GateFile { $false }
+    }
     BeforeEach {
         $script:plantedCatalog = Join-Path $script:library "$(Get-Name)$($script:powerShellScriptExtension)"
         $script:gateCatalogToolFiles = $null
-        Mock Read-GateFileText { "`$$(Get-Word) = $(Get-GeneratedNumber)" }
-        Mock Test-GateFile { $false }
         function Get-GateCatalogScriptMap { [ordered]@{ (Get-Name) = $script:plantedCatalog } }
     }
     AfterAll {
@@ -126,20 +132,21 @@ Describe 'Get-GateCatalogToolFileMap' {
 }
 
 Describe 'Invoke-GateLibraryStep' {
+    BeforeAll {
+        Mock Write-Row { }
+        Mock Stop-GateRun { throw $name }
+        Mock Invoke-OriginCurrencyStep { $script:ran.Add($script:gateOriginStep) }
+        Mock Invoke-DependencyOrderStep { $script:ran.Add($script:gateDependencyOrderStep) }
+    }
     BeforeEach {
         $script:gateLibraryRoot = $script:library
         $script:gateRepoName = Get-Name
         $script:gateRepoPath = Join-Path $TestDrive $script:gateRepoName
-        $script:gateProbeSteps = $null
         $script:declared = Get-Name
         $script:gateDeclaredSteps = @($script:declared)
         $script:gateCarryDecisions = @{}
-        Mock Write-Row { }
         Mock Publish-GateLine { }; Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
-        Mock Stop-GateRun { throw $name }
         $script:ran = [Collections.Generic.List[string]]::new()
-        Mock Invoke-OriginCurrencyStep { $script:ran.Add($script:gateOriginStep) }
-        Mock Invoke-DependencyOrderStep { $script:ran.Add($script:gateDependencyOrderStep) }
     }
 
     It 'must-run: origin and dependency order and declare both catalogs, running no catalog' {
@@ -149,29 +156,23 @@ Describe 'Invoke-GateLibraryStep' {
         Should -Not -Invoke Invoke-GateScriptToLog
         $script:gateDeclaredSteps | Should -Be (@($script:gateOriginStep, $script:gateDependencyOrderStep) + $script:gateCatalogSteps + $script:declared)
     }
-    It 'runs only the probed origin step in a probe' {
-        Register-CatalogOutput
-        $script:gateProbeSteps = @($script:gateOriginStep)
-        Mock Test-ProbedStep { $name -eq $script:gateOriginStep }
-        Invoke-GateLibraryStep
-        $script:ran | Should -Be $script:gateOriginStep
-    }
 }
 
 Describe 'Invoke-GateCatalogStep' {
+    BeforeAll {
+        Mock Write-Row { $script:rowNames.Add("$name $verdict") }
+        Mock Stop-GateRun { throw $name }
+        Mock Invoke-OriginCurrencyStep { }
+        Mock Invoke-DependencyOrderStep { }
+    }
     BeforeEach {
         $script:gateLibraryRoot = $script:library
         $script:gateRepoName = Get-Name
         $script:gateRepoPath = Join-Path $TestDrive $script:gateRepoName
-        $script:gateProbeSteps = $null
         $script:gateCarryDecisions = @{}
         $script:failures = $null
         $script:rowNames = [Collections.Generic.List[string]]::new()
-        Mock Write-Row { $script:rowNames.Add("$name $verdict") }
         Mock Publish-GateLine { }; Mock Publish-GateRow { Publish-GateLine -Text ([GateRow]::new($Name, $Verdict, $Detail, $Seconds).ToString()) }
-        Mock Stop-GateRun { throw $name }
-        Mock Invoke-OriginCurrencyStep { }
-        Mock Invoke-DependencyOrderStep { }
     }
 
     It 'passes both catalogs when they report no row, running neither origin nor dependency order' {
@@ -235,11 +236,17 @@ Describe 'Invoke-GateCatalogStep' {
         $moreScoped | Should -BeNullOrEmpty
         $scoped | Should -Contain $written
     }
-    It 'control: a catalog with no PASS to build on checks every file' {
+    It 'control: a catalog whose changes were measured against no PASS of its own checks every file' {
         Register-CatalogOutput
-        Mock Get-StepCarryDecision { Get-Owed -Changed @(Get-Changed -Path (Get-SourceFile)) -Reason ($script:gateOwnVerdictReasonFormat -f $script:gateFailVerdict) }
+        Mock Get-StepCarryDecision { Get-Owed -Changed @(Get-Changed -Path (Get-SourceFile)) -NoPassBaseline }
         Invoke-GateCatalogStep
         Should -Not -Invoke Invoke-GateScriptToLog -ParameterFilter { $Arguments -contains $script:catalogPathsParameter }
+    }
+    It 'must-pass: a catalog whose own last verdict was FAIL checks only the files changed since the PASS it kept' {
+        $changed = Get-SourceFile
+        $script:gateCarryDecisions = @{ $script:codeStyle = (Get-Owed -Changed @(Get-Changed -Path $changed) -Reason ($script:gateOwnVerdictReasonFormat -f $script:gateFailVerdict)) }
+        $scope = Get-CatalogScanScope $script:codeStyle
+        ($scope.Full, @($scope.Paths)) | Should -Be @($false, $changed)
     }
     It 'must-fail: a change to the catalog''s own script checks every file' {
         $ruleFile, $null = $script:gateCatalogRuleCode[$script:codeStyle]

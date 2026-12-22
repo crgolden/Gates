@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'LineText.ps1')
 . (Join-Path $PSScriptRoot 'SelectorRules.ps1')
+. (Join-Path $PSScriptRoot 'StructuralNumberRules.ps1')
 $script:selectionRule = 10
 $script:testDataRule = 11
 $script:sqlSelect = 'SELECT'
@@ -229,7 +230,7 @@ function Search-TsTestLiteralLine($repo, $relPath, $lineNum, $area, $raw) {
         ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $script:magicStringCategory -disposition $script:generateDisposition -snippet $raw
         return
     }
-    $finding = Get-TsNumberFinding -code $code
+    $finding = Get-TsNumberFinding -code $code -area $area
     if ($finding) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $finding.Category -disposition $finding.Disposition -snippet $raw }
 }
 
@@ -350,15 +351,19 @@ function Test-TsRuleTesterPosition([string]$before) {
     return [bool]($script:TsFileText -match ($script:tsScaffoldUseFormat -f $scaffoldName))
 }
 
-function Get-TsNumberFinding([string]$code) {
+function Get-TsNumberFinding([string]$code, [string]$area) {
     $blanked = $script:singleLineQuotedLiteral.Replace($code, $script:blankedLiteral)
     $blanked = $script:tsRegexLiteral.Replace($blanked, $script:tsRegexPlaceholder)
     foreach ($m in $script:tsNumericLiteral.Matches($blanked)) {
-        if (Test-TsNumberPositionIsAllowed -before $blanked.Remove($m.Index)) { continue }
+        $before = $blanked.Remove($m.Index)
+        if (Test-TsNumberPositionIsAllowed -before $before) { continue }
         $statusCode = $script:httpStatusLowest
         if ([int]::TryParse($m.Value, [ref]$statusCode) -and $statusCode -ge $script:httpStatusLowest -and $statusCode -le $script:httpStatusHighest -and $code -match $script:tsStatusWord) {
             return @{ Category = $script:httpStatusCategory; Disposition = $script:borrowDisposition }
         }
+        $judgement = Get-NumberJudgement -Value $m.Value -Before $before -After $blanked.Substring($m.Index + $m.Length) -Production ($area -eq $script:scanProductionArea)
+        if ($judgement -ceq $script:numberStructural) { continue }
+        if ($judgement -ceq $script:numberGeneratorArgument) { return @{ Category = $script:generatorArgumentCategory; Disposition = $script:roleNamedGeneratorDisposition } }
         return @{ Category = $script:magicNumberCategory; Disposition = $script:generateDisposition }
     }
 }
@@ -1164,7 +1169,7 @@ function Search-TestLiteralLine($repo, $relPath, $lineNum, $area, $raw, [string]
     $withoutNameof = ConvertTo-HelperArgumentBlankedLine -withoutNameof $withoutNameof
     $withoutNameof = ConvertTo-WrappedLabelBlankedLine -withoutNameof $withoutNameof -statementPrefix $statementPrefix
     $withoutNameof = ConvertTo-ContractArgumentBlankedLine -withoutNameof $withoutNameof -statementPrefix $statementPrefix
-    $findings = @(Get-TestStringLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath) + @(Get-TestNumberLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath)
+    $findings = @(Get-TestStringLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath) + @(Get-TestNumberLiteralFinding -withoutNameof $withoutNameof -isAttribute $isAttribute -relPath $relPath -area $area)
     foreach ($finding in $findings) { ConvertTo-CodeStyleRow -repo $repo -relPath $relPath -lineNum $lineNum -area $area -ruleNum $script:testDataRule -category $finding.Category -disposition $finding.Disposition -snippet $raw }
 }
 
@@ -1368,10 +1373,12 @@ function ConvertTo-LiteralFinding($disp, [bool]$isAttribute) {
 
 $script:csNumericLiteralPattern = '(?<![\w.])-?\d+(?:\.\d+)?[dmfLu]?(?![\w.])'
 
-function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute, [string]$relPath) {
+function Get-TestNumberLiteralFinding([string]$withoutNameof, [bool]$isAttribute, [string]$relPath, [string]$area) {
     $noStr = ConvertTo-LiteralBlankedLine -line $withoutNameof
     foreach ($m in [regex]::Matches($noStr, $script:csNumericLiteralPattern)) {
-        ConvertTo-LiteralFinding -disp (Get-LiteralDisposition -literal $m.Value -isNumeric $true -relPath $relPath) -isAttribute $isAttribute
+        $disp = Get-NumberJudgementRow -Value $m.Value -Before $noStr.Remove($m.Index) -After $noStr.Substring($m.Index + $m.Length) -Production ($area -eq $script:scanProductionArea) -RelPath $relPath
+        if ($null -eq $disp) { continue }
+        ConvertTo-LiteralFinding -disp $disp -isAttribute $isAttribute
     }
 }
 
@@ -2064,9 +2071,13 @@ function Search-PyTestNumber($Repo, [string]$Rel, [string]$Area, [string[]]$Line
         $number++
         if ($TripleLines.Contains($number)) { continue }
         $code = $script:pyQuotedLiteral.Replace(($line -replace $script:pyCommentPattern), $script:blankedLiteral)
-        $first = $script:testNumberPattern.Match($code)
-        if (-not $first.Success) { continue }
-        $category, $disposition = Get-LiteralDisposition -literal $first.Value -isNumeric $true -relPath $Rel
+        $row = $null
+        foreach ($found in $script:testNumberPattern.Matches($code)) {
+            $row = Get-NumberJudgementRow -Value $found.Value -Before $code.Remove($found.Index) -After $code.Substring($found.Index + $found.Length) -Production ($Area -eq $script:scanProductionArea) -RelPath $Rel
+            if ($null -ne $row) { break }
+        }
+        if ($null -eq $row) { continue }
+        $category, $disposition = $row
         ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $number -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $line
     }
 }

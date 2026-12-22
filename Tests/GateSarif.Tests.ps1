@@ -7,6 +7,7 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSarif.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { }
@@ -47,23 +48,25 @@ Describe 'Format-SarifResult' {
 }
 
 Describe 'Test-Sarif' {
+    BeforeAll {
+        Mock Use-GateModule { $script:modules.Add($module) }
+        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
+        Mock Publish-GateLine { $script:published.Add($Text) }
+        Mock Stop-GateRun { $script:stopped.Add($name); throw $detail }
+        Mock Test-GateFile { $true }
+        Mock Read-GateFileText { $script:reads.Add($Path); '{}' }
+        Mock Get-SarifResult { $script:results }
+        Mock Format-SarifResult { $Result.ruleId }
+    }
     BeforeEach {
         $script:modules = [Collections.Generic.List[string]]::new()
         $script:rows = [Collections.Generic.List[string]]::new()
         $script:published = [Collections.Generic.List[string]]::new()
         $script:stopped = [Collections.Generic.List[string]]::new()
         $script:reads = [Collections.Generic.List[string]]::new()
-        Mock Use-GateModule { $script:modules.Add($module) }
-        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
-        Mock Publish-GateLine { $script:published.Add($Text) }
-        Mock Stop-GateRun { $script:stopped.Add($name); throw $detail }
         $script:sarif = Get-LowercaseToken
         $script:step = Get-LowercaseToken
         $script:results = @()
-        Mock Test-GateFile { $true }
-        Mock Read-GateFileText { $script:reads.Add($Path); '{}' }
-        Mock Get-SarifResult { $script:results }
-        Mock Format-SarifResult { $Result.ruleId }
     }
 
     It 'passes a report with no result, under the step''s own name, so the pass carries' {

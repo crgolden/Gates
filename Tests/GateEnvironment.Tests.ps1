@@ -8,7 +8,11 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateEnvironment.ps1')
     $script:files = @{}
     $script:variables = @{}
@@ -21,9 +25,11 @@ BeforeAll {
 }
 
 Describe 'Set-GateMachineEnvironment' {
+    BeforeAll {
+        Mock Publish-GateLine { $script:published.Add($Text) }
+    }
     BeforeEach {
         $script:published = [Collections.Generic.List[string]]::new()
-        Mock Publish-GateLine { $script:published.Add($Text) }
         $script:repo = Get-LowercaseToken
         $script:plainName, $script:plainValue = (Get-UppercaseToken), (Get-LowercaseToken)
         $script:secretName, $script:secretValue = (Get-UppercaseToken), (Get-LowercaseToken)
@@ -208,8 +214,8 @@ Describe 'Get-GateMachineEnvironmentPath' {
         $script:files = @{}
         Get-GateMachineEnvironmentPath -Directory $script:directory -Machine $script:machine | Should -BeNullOrEmpty
     }
-    It 'must-default: the machine is the one COMPUTERNAME holds' {
-        $script:variables = @{ $script:machineNameVariable = $script:machine }
+    It 'must-default: the machine is the one the operating system names' {
+        Mock Get-GateMachineName { $script:machine }
         $script:files = @{ $script:expected = $null }
         Get-GateMachineEnvironmentPath -Directory $script:directory | Should -Be $script:expected
     }

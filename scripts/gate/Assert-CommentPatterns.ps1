@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Repo)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
 . (Join-Path $Repo 'GateFileIO.ps1')
+. (Join-Path $Repo 'GateFileWriteIO.ps1')
 . (Join-Path $Repo 'CommentAudit\CommentCatalog.ps1')
 $script:patternVariables = [ordered]@{
     suppression         = 'suppressionPattern'
@@ -16,7 +17,7 @@ $script:publishedExtensionsKey = 'extensions'
 $script:patternDiffers = 'the pattern ''{0}'' differs from ${1}'
 $script:extensionListDiffers = 'the extension list differs from Get-ScanExtensionMap'
 $script:extensionLanguageDiffers = 'the extension ''{0}'' maps to a different language'
-$script:commentPatternsFile = 'CommentAudit\comment-patterns.json'
+$script:commentPatternsFile = 'CommentAudit/comment-patterns.json'
 $script:plantMissed = 'the check no longer catches comment-patterns.json with its ''{0}'' pattern changed'
 $script:patternProblemLine = 'comment-patterns.json: {0}'
 $script:patternsFailedLine = 'COMMENT PATTERNS: FAILED'

@@ -3,11 +3,17 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     $library = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $library 'GatePaths.ps1')
+    . (Join-Path $library 'GateSettings.ps1')
     . (Join-Path $library 'GateOutput.ps1')
     . (Join-Path $library 'GateConsoleIO.ps1')
     . (Join-Path $library 'GateProcessIO.ps1')
+    . (Join-Path $library 'GateVariableIO.ps1')
+    . (Join-Path $library 'GateFolderIO.ps1')
+    . (Join-Path $library 'GateRunspaceIO.ps1')
     . (Join-Path $library 'GateCommand.ps1')
     . (Join-Path $library 'GateFileIO.ps1')
+    . (Join-Path $library 'GateFileWriteIO.ps1')
     . (Join-Path $library 'GateScratch.ps1')
     . (Join-Path $library 'GateRecord.ps1')
     . (Join-Path $library 'GateRun.ps1')
@@ -15,8 +21,14 @@ BeforeAll {
     . (Join-Path $library 'GatePesterSuites.ps1')
     . (Join-Path $library 'GateSteps.ps1')
     . (Join-Path $library 'GateManifest.ps1')
+    . (Join-Path $library 'GateOwner.ps1')
+    . (Join-Path $library 'GatePipeIO.ps1')
+    . (Join-Path $library 'GateProbeKey.ps1')
+    . (Join-Path $library 'GateProbeHost.ps1')
+    . (Join-Path $library 'GateProbeClient.ps1')
     . (Join-Path $library 'Testing\Generated.ps1')
     function Get-Word { Get-LowercaseToken }
+    $script:sharedFolder, $null = @($script:probePesterModules | Split-Path -Parent | Where-Object { $_ } | Select-Object -Unique)
     $script:libraryScript = Join-Path $library $script:gateLibraryScript
     $script:repoName = Get-UppercaseToken
     $script:stepName = Get-Word
@@ -83,20 +95,66 @@ AfterAll {
 }
 
 Describe 'A manifest repo''s gate.ps1 through the gate library' {
+    BeforeAll {
+        function Invoke-FixtureGate([string[]]$Arguments = @(), [string]$Library = $script:libraryScript, [hashtable]$Owner = @{}) {
+            $environment = @{
+                GATE_LIBRARY                = $Library
+                GATE_STATE_ROOT             = $script:state
+                GATE_FLEET_MANIFEST         = $script:fleet
+                GATE_ENVIRONMENT_DIRECTORY  = $script:machineEnvironment
+                GATE_SLOT_TOKEN             = $null
+                GATE_OWNER_VARIABLE         = $null
+                GATE_OWNER_PROCESS_VARIABLE = $null
+                GATE_RUN_KIND               = $null
+            }
+            foreach ($name in $Owner.Keys) { $environment[$name] = $Owner[$name] }
+            Use-GateVariable -Environment $environment -Body {
+                Invoke-GateCommandWithError -Command $script:childPowerShell -Arguments ($script:childPowerShellFileArguments + @(Join-Path $script:repo $script:gateScriptName) + $Arguments)
+            }
+        }
+    }
+    It 'must-fail: a probe through gate.ps1 that finds no test to run exits non-zero and says so' {
+        $only = "$(Get-Word)$script:pesterSuiteSuffix$script:probeTestSeparator$(Get-Word)"
+        $result = Invoke-FixtureGate -Arguments @($script:onlyOption, $only)
+        $text = $result.Output -join [Environment]::NewLine
+        $result.ExitCode | Should -Not -Be $script:commandSucceeded -Because $text
+        $text.Contains(($script:probeNoTargetLine -f $null)) | Should -BeTrue -Because $text
+        $text.Contains($script:probeStartPhase) | Should -BeTrue -Because $text
+    }
+    It 'must-relay: a session''s probe through gate.ps1 runs in the session''s probe host, which relays its lines and its exit code, then leaves once its owner''s process exits' {
+        $copy = Join-Path $TestDrive (Get-Word)
+        New-Item -ItemType Directory -Path $copy | Out-Null
+        Get-ChildItem -LiteralPath $library -File | Copy-Item -Destination $copy
+        Copy-Item -LiteralPath (Join-Path $library $script:sharedFolder) -Destination $copy -Recurse
+        $ownerScript = Join-Path $TestDrive "$(Get-Word)$script:powerShellScriptSuffix"
+        Set-Content -LiteralPath $ownerScript -Encoding utf8 -Value @'
+$null = [Console]::In.ReadLine()
+'@
+        $ownerStart = [Diagnostics.ProcessStartInfo]::new($script:childPowerShell)
+        foreach ($argument in @($script:childPowerShellFileArguments) + @($ownerScript)) { $ownerStart.ArgumentList.Add($argument) }
+        $ownerStart.RedirectStandardInput = $true
+        $ownerProcess = [Diagnostics.Process]::Start($ownerStart)
+        $ownerVariable, $processVariable, $owner = (Get-UppercaseToken), (Get-UppercaseToken), (Get-Word)
+        try {
+            $only = "$(Get-Word)$script:pesterSuiteSuffix$script:probeTestSeparator$(Get-Word)"
+            $result = Invoke-FixtureGate -Arguments @($script:onlyOption, $only) -Library (Join-Path $copy $script:gateLibraryScript) -Owner @{ GATE_OWNER_VARIABLE = $ownerVariable; $ownerVariable = $owner; GATE_OWNER_PROCESS_VARIABLE = $processVariable; $processVariable = "$($ownerProcess.Id)" }
+            $hostRecord = Get-Content -LiteralPath (Get-ProbeHostRecordPath -Owner $owner -LibraryRoot $copy) -Raw | ConvertFrom-Json -AsHashtable
+            $probeHost = Get-Process -Id $hostRecord[$script:probeHostRecordPid]
+        }
+        finally { $ownerProcess.StandardInput.Close() }
+        $text = $result.Output -join [Environment]::NewLine
+        $result.ExitCode | Should -Not -Be $script:commandSucceeded -Because $text
+        $text.Contains(($script:probeNoTargetLine -f $null)) | Should -BeTrue -Because $text
+        $text.Contains($script:probeClientStartPhase) | Should -BeTrue -Because $text
+        $text.Contains($script:probeClientLoadPhase) | Should -BeTrue -Because $text
+        $text.Contains($script:probeHostStartedPhase) | Should -BeTrue -Because $text
+        $text.Contains($script:probeHostTakeUpPhase) | Should -BeTrue -Because $text
+        $text.Contains($script:probeStartPhase) | Should -BeFalse -Because $text
+        $probeHost.WaitForExit()
+        $probeHost.HasExited | Should -BeTrue
+    }
     It 'must-wire: gate.ps1 runs the manifest''s steps through Invoke-RepoGate and records a PASSED verdict with each step''s row' {
-        $environment = @{
-            GATE_LIBRARY                = $script:libraryScript
-            GATE_STATE_ROOT             = $script:state
-            GATE_FLEET_MANIFEST         = $script:fleet
-            GATE_ENVIRONMENT_DIRECTORY  = $script:machineEnvironment
-            GATE_SLOT_TOKEN             = $null
-            GATE_OWNER_VARIABLE         = $null
-            GATE_OWNER_PROCESS_VARIABLE = $null
-            GATE_RUN_KIND               = $null
-        }
-        $result = Use-GateVariable -Environment $environment -Body {
-            Invoke-GateCommandWithError -Command $script:childPowerShell -Arguments ($script:childPowerShellFileArguments + @(Join-Path $script:repo $script:gateScriptName))
-        }
+        $result = Invoke-FixtureGate
         $text = $result.Output -join [Environment]::NewLine
         $records = Read-GateRecord -Folder $script:state -Repo $script:repoName
         $rows = @($records.steps | Where-Object { $_.name -eq $script:stepName })

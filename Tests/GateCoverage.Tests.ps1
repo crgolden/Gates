@@ -4,6 +4,7 @@ Set-StrictMode -Version Latest
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCoverage.ps1')
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
@@ -80,14 +81,16 @@ Describe 'Format-SonarGenericCoverage' {
 }
 
 Describe 'Write-SonarGenericCoverage' {
+    BeforeAll {
+        Mock Read-GateFileText { ConvertTo-Cobertura -Source $script:root -Classes @(ConvertTo-CoberturaClass -File $script:name -Hits @{ $script:line = Get-GeneratedNumber }) } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }
+        Mock Write-GateFileText { $script:written.Add($Path); $script:texts.Add($Text) }
+    }
     BeforeEach {
         $script:report = Join-Path $script:root (Get-LowercaseToken)
         $script:name = Get-LowercaseToken
         $script:line = Get-GeneratedNumber
-        Mock Read-GateFileText { ConvertTo-Cobertura -Source $script:root -Classes @(ConvertTo-CoberturaClass -File $script:name -Hits @{ $script:line = Get-GeneratedNumber }) } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }
         $script:written = [Collections.Generic.List[string]]::new()
         $script:texts = [Collections.Generic.List[string]]::new()
-        Mock Write-GateFileText { $script:written.Add($Path); $script:texts.Add($Text) }
     }
     It 'must-convert: the step''s own Cobertura file becomes its generic report' {
         Mock Test-GateFile { $true } -ParameterFilter { $Path -eq (Get-CoberturaPath -Report $script:report) }

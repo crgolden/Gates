@@ -8,7 +8,11 @@ BeforeAll {
     Mock Publish-GateLine { }
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateTrx.ps1')
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { }
     function Stop-GateRun {
@@ -30,22 +34,24 @@ BeforeAll {
 }
 
 Describe 'Test-Trx' {
+    BeforeAll {
+        Mock Use-GateModule { $script:modules.Add($module) }
+        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
+        Mock Publish-GateLine { $script:lines.Add($Text) }
+        Mock Stop-GateRun { throw $detail }
+        Mock Test-GateFile { $true }
+        Mock Read-GateFileText { $script:reads.Add($Path); $script:trxText }
+    }
     BeforeEach {
         $script:none = @()
         $script:rows = [Collections.Generic.List[string]]::new()
         $script:reads = [Collections.Generic.List[string]]::new()
         $script:modules = [Collections.Generic.List[string]]::new()
         $script:lines = [Collections.Generic.List[string]]::new()
-        Mock Use-GateModule { $script:modules.Add($module) }
-        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
-        Mock Publish-GateLine { $script:lines.Add($Text) }
-        Mock Stop-GateRun { throw $detail }
         $script:step = Get-LowercaseToken
         $script:trx = Get-LowercaseToken
         $script:floor = Get-GeneratedNumber
         $script:trxText = Get-TrxText -Executed $script:floor
-        Mock Test-GateFile { $true }
-        Mock Read-GateFileText { $script:reads.Add($Path); $script:trxText }
     }
 
     It 'passes a clean run at the floor' {

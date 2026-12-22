@@ -5,6 +5,9 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePaths.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\WhereItRunsRules.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyle\CodeStyleRules\FleetLiteralRules.ps1')
@@ -73,6 +76,10 @@ Describe 'Get-CodeStyleCatalog.ps1 over a workspace' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:script
         @($script:rows | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Repo, $_.Path, $_.Line, $_.Rule }) |
             Should -Contain ('{0}|{1}|{2}|{3}' -f $script:repo, $path, $script:scriptLines.Count, $script:machineBranchRule)
+    }
+    It 'must-count: the summary names every file the rules read, the entry rules'' files included' {
+        $fixtureFiles = @($script:script, $script:module)
+        $script:run.Lines | Should -Contain ($script:styleCatalogScannedLine -f $fixtureFiles.Count, $script:rows.Count, $script:csv)
     }
     It 'must-write: a constant naming another name reaches the CSV under rule 31' {
         $path = Join-Path (Join-Path $script:repo $script:folder) $script:module

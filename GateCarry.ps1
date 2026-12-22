@@ -25,7 +25,7 @@ $script:carryFirstArgumentIndex = 1
 $script:carryParameterValueOffset = 1
 $script:carrySoleStep = 1
 $script:carryLineBreak = "`n"
-$script:carryVerdictJsonDepth = 4
+$script:carryVerdictJsonDepth = 6
 $script:carryNoneRevoked = 0
 $script:carryRevokeAction = 'Revoke step verdict'
 $script:carryWriteAction = 'Write step verdicts'
@@ -64,7 +64,11 @@ $script:verdictVerdictKey = 'verdict'
 $script:verdictModulesKey = 'modules'
 $script:verdictAtKey = 'at'
 $script:verdictFingerprintKey = 'fingerprint'
+$script:verdictInputsKey = 'inputs'
+$script:verdictToolInputsKey = 'toolInputs'
+$script:verdictLastPassKey = 'lastPass'
 $script:decisionChangedInputsKey = 'changedInputs'
+$script:decisionPassBaselineKey = 'fromPass'
 $script:gateOwedDecision = 'owed'
 $script:gateInputAdded = 'added'
 $script:gateInputRemoved = 'removed'
@@ -80,8 +84,20 @@ $script:gateMoreInputsFormat = ' and {0} more'
 $script:gateChangedInputsJoin = ', '
 $script:gateReasonInputsFormat = '{0}: {1}{2}'
 
-function ConvertTo-StepVerdict($Verdict, $Fingerprint, [AllowNull()][string[]]$Modules, $At) {
-    @{ $script:verdictVerdictKey = $Verdict; $script:verdictFingerprintKey = $Fingerprint; $script:verdictModulesKey = $Modules; $script:verdictAtKey = $At }
+function ConvertTo-StepVerdict($Verdict, $Fingerprint, [AllowNull()][string[]]$Modules, $At, [AllowNull()][Collections.IDictionary]$Inputs, [AllowNull()][Collections.IDictionary]$ToolInputs, [AllowNull()][Collections.IDictionary]$LastPass) {
+    $entry = @{ $script:verdictVerdictKey = $Verdict; $script:verdictFingerprintKey = $Fingerprint; $script:verdictModulesKey = $Modules; $script:verdictAtKey = $At }
+    if ($null -ne $Inputs) { $entry[$script:verdictInputsKey] = $Inputs }
+    if ($null -ne $ToolInputs) { $entry[$script:verdictToolInputsKey] = $ToolInputs }
+    if ($null -ne $LastPass) { $entry[$script:verdictLastPassKey] = $LastPass }
+    $entry
+}
+
+function ConvertTo-StepVerdictEntry([Collections.IDictionary]$Entry) {
+    $lastPass = $Entry[$script:verdictLastPassKey]
+    $kept = if ($lastPass -is [Collections.IDictionary]) { ConvertTo-StepVerdictEntry -Entry $lastPass } else { $null }
+    $inputs = $Entry[$script:verdictInputsKey] -as [Collections.IDictionary]
+    $toolInputs = $Entry[$script:verdictToolInputsKey] -as [Collections.IDictionary]
+    ConvertTo-StepVerdict -Verdict $Entry[$script:verdictVerdictKey] -Fingerprint $Entry[$script:verdictFingerprintKey] -Modules $Entry[$script:verdictModulesKey] -At $Entry[$script:verdictAtKey] -Inputs $inputs -ToolInputs $toolInputs -LastPass $kept
 }
 
 function ConvertTo-StepVerdictTable($Parsed) {
@@ -90,7 +106,7 @@ function ConvertTo-StepVerdictTable($Parsed) {
     foreach ($name in @($Parsed.Keys)) {
         $entry = $Parsed[$name]
         if ($entry -isnot [Collections.IDictionary]) { continue }
-        $table[$name] = ConvertTo-StepVerdict -Verdict $entry[$script:verdictVerdictKey] -Fingerprint $entry[$script:verdictFingerprintKey] -Modules $entry[$script:verdictModulesKey] -At $entry[$script:verdictAtKey]
+        $table[$name] = ConvertTo-StepVerdictEntry -Entry $entry
     }
     $table
 }
@@ -135,8 +151,30 @@ function Get-OwnRunBaseline {
 
 function Get-OwnStepPass([string]$name) {
     $own = $script:gateVerdicts[$name]
+    if ($null -ne $own -and $own[$script:verdictVerdictKey] -ne $script:gatePassVerdict) { $own = $own[$script:verdictLastPassKey] }
     if ($null -ne $own -and $own[$script:verdictVerdictKey] -eq $script:gatePassVerdict -and $null -ne $own[$script:verdictModulesKey]) { return $own }
     return $null
+}
+
+function Get-PassBaseline([Collections.IDictionary]$pass) {
+    if ($null -eq $pass[$script:verdictInputsKey]) { return $null }
+    [ordered]@{ manifest = $pass[$script:verdictInputsKey]; tools = $pass[$script:verdictToolInputsKey] }
+}
+
+function Get-StepInputHash([string]$name) {
+    $patterns = @(Get-StepInputPattern -Name $name)
+    $inputs = [ordered]@{}
+    foreach ($file in @($script:gateManifest.Keys)) {
+        if (Test-StepInputMatch -file $file -patterns $patterns) { $inputs[$file] = $script:gateManifest[$file] }
+    }
+    $inputs
+}
+
+function Get-StepToolHash([string]$name, [AllowNull()][string[]]$modules) {
+    $hashes = [ordered]@{}
+    if ($null -eq $script:gateToolHashes) { return $hashes }
+    foreach ($file in Get-StepToolFile -Name $name -modules $modules) { $hashes[$file] = $script:gateToolHashes[$file] }
+    $hashes
 }
 
 function Get-StepCarryDecision([string]$name) {
@@ -147,7 +185,9 @@ function Get-StepCarryDecision([string]$name) {
     $pass = Get-OwnStepPass -Name $name
     $decision = [ordered]@{ decision = $script:gateOwedDecision; reason = (Get-OwedReason -own $own -pass $pass) }
     if ($null -eq $pass) { return $decision }
-    $changed = @(Get-ChangedStepInput -Name $name -modules (Get-RecordedModuleList -verdict $pass))
+    $baseline = Get-PassBaseline -pass $pass
+    if ($null -eq $baseline) { $baseline = Get-OwnRunBaseline } else { $decision[$script:decisionPassBaselineKey] = $true }
+    $changed = @(Get-ChangedStepInput -Name $name -modules (Get-RecordedModuleList -verdict $pass) -baseline $baseline)
     if ($changed.Count) { $decision[$script:decisionChangedInputsKey] = $changed }
     return $decision
 }
@@ -358,7 +398,8 @@ function Get-GateFingerprint([string]$repoPath, $manifest = $null, $tools = $nul
 function Save-StepVerdict([string]$name, [string]$verdict) {
     if (-not $script:gateVerdictsFile) { return }
     $modules = [string[]]@($script:gateUsedModules)
-    $script:gateVerdicts[$name] = ConvertTo-StepVerdict -Verdict $verdict -Fingerprint (Get-StepFingerprint -Name $name -modules $modules) -Modules $modules -At (Get-Date).ToString($script:gateMomentFormat)
+    $kept = if ($verdict -ne $script:gatePassVerdict) { Get-OwnStepPass -Name $name } else { $null }
+    $script:gateVerdicts[$name] = ConvertTo-StepVerdict -Verdict $verdict -Fingerprint (Get-StepFingerprint -Name $name -modules $modules) -Modules $modules -At (Get-Date).ToString($script:gateMomentFormat) -Inputs (Get-StepInputHash -Name $name) -ToolInputs (Get-StepToolHash -Name $name -modules $modules) -LastPass $kept
     Write-GateStateFile $script:gateVerdictsFile ($script:gateVerdicts | ConvertTo-Json -Depth $script:carryVerdictJsonDepth)
 }
 

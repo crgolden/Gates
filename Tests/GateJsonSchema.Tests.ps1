@@ -9,6 +9,7 @@ BeforeAll {
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSteps.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateJsonSchema.ps1')
     function Write-Row([string]$name, [string]$verdict, [string]$detail) { }
     function Stop-GateRun {
@@ -26,15 +27,19 @@ BeforeAll {
 }
 
 Describe 'Test-JsonSchemaStep' {
+    BeforeAll {
+        Mock Use-GateModule { $script:modules.Add($module) }
+        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
+        Mock Publish-GateLine { $script:published.Add($Text) }
+        Mock Stop-GateRun { $script:stopped.Add("$name $detail") }
+        Mock Test-GateFile { $script:repoFiles.ContainsKey($Path) }
+        Mock Read-GateFileText { $script:repoFiles[$Path] }
+    }
     BeforeEach {
         $script:modules = [Collections.Generic.List[string]]::new()
         $script:rows = [Collections.Generic.List[string]]::new()
         $script:published = [Collections.Generic.List[string]]::new()
         $script:stopped = [Collections.Generic.List[string]]::new()
-        Mock Use-GateModule { $script:modules.Add($module) }
-        Mock Write-Row { $script:rows.Add("$name $verdict $detail") }
-        Mock Publish-GateLine { $script:published.Add($Text) }
-        Mock Stop-GateRun { $script:stopped.Add("$name $detail") }
         $script:step, $script:key, $script:value = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $script:dataFolder, $script:schemaFolder = (Get-LowercaseToken), (Get-LowercaseToken)
         $script:schemaFile = "$($script:schemaFolder)/$(Get-LowercaseToken)"
@@ -44,8 +49,6 @@ Describe 'Test-JsonSchemaStep' {
         $script:schema = @{ properties = @{ $script:jsonSchemaKey = @{}; $script:key = @{} }; additionalProperties = $false } | ConvertTo-Json
         $script:valid = @{ $script:jsonSchemaKey = $script:schemaReference; $script:key = $script:value } | ConvertTo-Json
         $script:repoFiles = @{}
-        Mock Test-GateFile { $script:repoFiles.ContainsKey($Path) }
-        Mock Read-GateFileText { $script:repoFiles[$Path] }
     }
 
     It 'control: a file valid against the schema it names passes under the step''s own name' {

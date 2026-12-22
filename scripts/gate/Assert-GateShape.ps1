@@ -28,6 +28,7 @@ $problems = [Collections.Generic.List[string]]::new()
 $catalogFiles = & {
     . (Join-Path $Repo 'GatePaths.ps1')
     . (Join-Path $Repo 'GateFileIO.ps1')
+    . (Join-Path $Repo 'GateFileWriteIO.ps1')
     . (Join-Path $Repo 'GateCarry.ps1')
     Get-GateCatalogToolFileMap
 }

@@ -29,6 +29,39 @@ function Get-RowCacheKey {
     return @($CodeDigest, (@($Rule | Sort-Object) -join ','), $Area, $RelPath, $TextDigest, $RepoDigest) -join '|'
 }
 
+$script:rowCacheEntryIdentityFormat = '{0}|{1}'
+
+function Get-RowCacheEntryIdentity([string]$Repo, [string]$Path) {
+    $script:rowCacheEntryIdentityFormat -f $Repo, $Path
+}
+
+function Invoke-CachedEntryRule {
+    param([object[]]$Entries, [scriptblock]$Judge, [scriptblock]$KeyOf, [hashtable]$Cached, [hashtable]$Kept)
+    $missed = [Collections.Generic.List[object]]::new()
+    $keys = @{}
+    foreach ($entry in @($Entries | Where-Object { $_ })) {
+        $key = & $KeyOf $entry
+        if ($Cached.ContainsKey($key)) {
+            $Kept[$key] = $Cached[$key]
+            $Cached[$key]
+            continue
+        }
+        $keys[(Get-RowCacheEntryIdentity -Repo $entry.Repo -Path $entry.Rel)] = $key
+        $missed.Add($entry)
+    }
+    if (-not $missed.Count) { return }
+    $judged = @(& $Judge $missed.ToArray())
+    $judged
+    $byEntry = @{}
+    foreach ($identity in $keys.Keys) { $byEntry[$identity] = [Collections.Generic.List[object]]::new() }
+    foreach ($row in $judged) {
+        $identity = Get-RowCacheEntryIdentity -Repo $row.Repo -Path $row.Path
+        if (-not $byEntry.ContainsKey($identity)) { return }
+        $byEntry[$identity].Add($row)
+    }
+    foreach ($identity in $byEntry.Keys) { $Kept[$keys[$identity]] = $byEntry[$identity].ToArray() }
+}
+
 function Read-RowCache([string]$Path) {
     $cache = @{}
     try { $stored = Read-GateFileText -Path $Path -ErrorAction Stop | ConvertFrom-Json -AsHashtable }

@@ -4,8 +4,15 @@ $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
 . (Join-Path $PSScriptRoot 'LoadContract.ps1')
 . (Join-Path $Repo 'GateSlot.ps1')
 . (Join-Path $Repo 'GateFileIO.ps1')
+. (Join-Path $Repo 'GateFileWriteIO.ps1')
 . (Join-Path $Repo 'GateProcessIO.ps1')
+. (Join-Path $Repo 'GateVariableIO.ps1')
+. (Join-Path $Repo 'GateFolderIO.ps1')
+. (Join-Path $Repo 'GateRunspaceIO.ps1')
 . (Join-Path $Repo 'GateScratch.ps1')
+. (Join-Path $Repo 'GatePaths.ps1')
+. (Join-Path $Repo 'GateSettings.ps1')
+. (Join-Path $Repo 'GateProbeClient.ps1')
 $script:loadsIntegrationFolder = 'integration'
 $script:loadsScriptFilter = '*.ps1'
 $script:loadsModuleLike = 'Gate*.ps1'
@@ -21,10 +28,10 @@ $script:loadsPlantedJoin = ' '
 $script:loadsEnterSlotLike = '*Enter-GateSlot*'
 $script:loadsExitSlotLike = '*Exit-GateSlot*'
 $script:loadsSlotUncaught = 'the load check no longer catches integration/GateSlot.Tests.ps1 with its GateSlot.ps1 load removed (Enter-GateSlot and Exit-GateSlot)'
-$script:loadsRootOnlyText = @(". (Join-Path `$library 'GateFileIO.ps1')", ". (Join-Path `$library 'GateProcessIO.ps1')", ". (Join-Path `$library 'GateSlot.ps1')", 'Get-GateStateRoot') -join "`n"
+$script:loadsRootOnlyText = @(". (Join-Path `$library 'GateFileIO.ps1')", ". (Join-Path `$library 'GateFolderIO.ps1')", ". (Join-Path `$library 'GateVariableIO.ps1')", ". (Join-Path `$library 'GateSlot.ps1')", 'Get-GateStateRoot') -join "`n"
 $script:loadsRootOnlyHarness = 'root-only-harness.ps1'
 $script:loadsGapJoin = '; '
-$script:loadsRootOnlyLine = 'the load check reports a harness that loads GateFileIO.ps1, GateProcessIO.ps1 and GateSlot.ps1 and calls only Get-GateStateRoot: {0}'
+$script:loadsRootOnlyLine = 'the load check reports a harness that loads GateFileIO.ps1, GateFolderIO.ps1, GateVariableIO.ps1 and GateSlot.ps1 and calls only Get-GateStateRoot: {0}'
 $script:loadsHiddenPath = '^\.'
 $script:loadsSharedLine = '$script:{0} is assigned in more than one file one scope loads, so whichever loads last decides it for both: {1}'
 $script:loadsFileJoin = ', '
@@ -46,9 +53,23 @@ $script:loadsBrokenModule = 'GateRun.ps1'
 $script:loadsBrokenText = 'function Broken-Brace {'
 $script:loadsBrokenLike = '*GateRun.ps1*'
 $script:loadsBrokenUncaught = "a library module that does not parse no longer stops GateCommon's load naming the file"
+$script:loadsKeyMissingLine = '{0} loads {1}, which {2} leaves out of {3}, so an edit to it would leave a stale probe host running'
+$script:loadsKeyAbsentLine = '{0} lists {1} in {2}, and the library holds no such file'
+$script:loadsKeyPlantedFile = 'planted-key-file.ps1'
+$script:loadsKeyMissingUncaught = 'the probe host key check no longer reports a file the host loads that the key files leave out'
+$script:loadsKeyAbsentUncaught = 'the probe host key check no longer reports a key file the library does not hold'
 $script:loadsVerdictFormat = 'GATE LOADS: {0}'
 $script:loadsFailedWord = 'FAILED'
 $script:loadsPassedWord = 'PASSED'
+
+function Get-ProbeHostKeyGap([string[]]$Loads, [string[]]$KeyFiles, [string]$Library) {
+    foreach ($load in $Loads) {
+        if ($KeyFiles -cnotcontains $load) { $script:loadsKeyMissingLine -f $script:probeHostScript, $load, $script:gateSettingsFile, $script:settingProbeHostKeyFilesKey }
+    }
+    foreach ($file in $KeyFiles) {
+        if (-not (Test-GateFile -Path (Join-Path $Library $file))) { $script:loadsKeyAbsentLine -f $script:gateSettingsFile, $file, $script:settingProbeHostKeyFilesKey }
+    }
+}
 
 $integration = Join-Path $Repo $script:loadsIntegrationFolder
 $problems = [Collections.Generic.List[string]]::new()
@@ -85,6 +106,19 @@ if ($withoutSlot -ceq $slotSuite -or $planted -notlike $script:loadsEnterSlotLik
 $rootOnlyGap = @(Get-MissingCall ([Management.Automation.Language.Parser]::ParseInput($script:loadsRootOnlyText, [ref]$null, [ref]$null)) $script:loadsRootOnlyHarness $parsed $definitions)
 if ($rootOnlyGap.Count) {
     $problems.Add(($script:loadsRootOnlyLine -f ($rootOnlyGap -join $script:loadsGapJoin)))
+}
+
+$hostLoads = @(@($script:probeHostScript) + @(Get-DotSourced $parsed[$script:probeHostScript]))
+$keyFiles = @((Get-GateSetting -Path (Join-Path $Repo $script:gateSettingsFile))[$script:settingProbeHostKeyFilesKey])
+foreach ($gap in @(Get-ProbeHostKeyGap -Loads $hostLoads -KeyFiles $keyFiles -Library $Repo)) { $problems.Add($gap) }
+$plantedLoad = $hostLoads[-1]
+$withoutLoad = @($keyFiles | Where-Object { $_ -cne $plantedLoad })
+if (@(Get-ProbeHostKeyGap -Loads $hostLoads -KeyFiles $withoutLoad -Library $Repo) -cnotcontains ($script:loadsKeyMissingLine -f $script:probeHostScript, $plantedLoad, $script:gateSettingsFile, $script:settingProbeHostKeyFilesKey)) {
+    $problems.Add($script:loadsKeyMissingUncaught)
+}
+$withAbsent = @($keyFiles) + @($script:loadsKeyPlantedFile)
+if (@(Get-ProbeHostKeyGap -Loads $hostLoads -KeyFiles $withAbsent -Library $Repo) -cnotcontains ($script:loadsKeyAbsentLine -f $script:gateSettingsFile, $script:loadsKeyPlantedFile, $script:settingProbeHostKeyFilesKey)) {
+    $problems.Add($script:loadsKeyAbsentUncaught)
 }
 
 $scopeFiles = [ordered]@{}

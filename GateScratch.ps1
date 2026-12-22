@@ -8,6 +8,12 @@ function Get-GateScratchPath([string]$Name) {
     return Join-Path (Join-Path (Get-GateStateRoot) $script:gateScratchFolder) $Name
 }
 
+function Get-GateOutputDirectory([string]$repo) {
+    $output = Join-Path (Get-GateSlotDirectory) $repo
+    New-GateDirectory -Path $output
+    return $output
+}
+
 function Initialize-GateScratchRoot {
     [CmdletBinding(SupportsShouldProcess)]
     param()

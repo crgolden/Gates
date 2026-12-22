@@ -13,6 +13,7 @@ $script:scopedRules = $script:testOnlyRules + $script:testTierRule + $script:one
 $script:everyScanMode = 'Every'
 $script:directoriesScanMode = 'Directories'
 $script:defaultScanMode = 'Default'
+$script:styleCatalogScannedLine = 'Scanned {0} files. Wrote {1} rows to {2}'
 $script:hiddenFolderMark = '.'
 $script:catalogCrashCategory = 'rule-crashed'
 $script:catalogCrashDisposition = 'fix-the-rule'

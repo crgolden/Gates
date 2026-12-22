@@ -3,6 +3,10 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
@@ -11,6 +15,7 @@ BeforeAll {
     Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
     Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
     Mock Invoke-GateCommandWithError { throw [InvalidOperationException]::new() }
+    Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
     function Write-FakeVariable([string]$Name, [AllowNull()][object]$Value) {
         if ($null -eq $Value) { $script:variables.Remove($Name) } else { $script:variables[$Name] = [string]$Value }
     }
@@ -20,11 +25,13 @@ BeforeAll {
 }
 
 Describe 'Use-GateVariable' {
+    BeforeAll {
+        Mock Get-GateVariable { $script:variables[$Name] }
+        Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value; $script:events.Add($Name) }
+    }
     BeforeEach {
         $script:variables = @{}
         $script:events = [Collections.Generic.List[string]]::new()
-        Mock Get-GateVariable { $script:variables[$Name] }
-        Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value; $script:events.Add($Name) }
         $script:set, $script:unset = (Get-UppercaseToken), (Get-UppercaseToken)
         $script:earlier, $script:value, $script:other = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $script:variables[$script:set] = $script:earlier
@@ -60,12 +67,14 @@ Describe 'Use-GateVariable' {
 }
 
 Describe 'Use-GateFolder' {
+    BeforeAll {
+        Mock Enter-GateFolder { $script:events.Add($Path) }
+        Mock Exit-GateFolder { $script:events.Add($script:left) }
+    }
     BeforeEach {
         $script:events = [Collections.Generic.List[string]]::new()
         $script:folder = Join-Path $TestDrive (Get-LowercaseToken)
         $script:left, $script:ran = (Get-LowercaseToken), (Get-LowercaseToken)
-        Mock Enter-GateFolder { $script:events.Add($Path) }
-        Mock Exit-GateFolder { $script:events.Add($script:left) }
     }
     It 'must-order: enters the folder, runs the body, then leaves it' {
         $null = Use-GateFolder -Path $script:folder -Body { $script:events.Add($script:ran) }
@@ -83,14 +92,16 @@ Describe 'Use-GateFolder' {
 }
 
 Describe 'Invoke-GateCommandInFolder' {
-    BeforeEach {
-        $script:variables = @{}
-        $script:events = [Collections.Generic.List[string]]::new()
-        $script:left = Get-LowercaseToken
+    BeforeAll {
         Mock Get-GateVariable { $script:variables[$Name] }
         Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value }
         Mock Enter-GateFolder { $script:events.Add($Path) }
         Mock Exit-GateFolder { $script:events.Add($script:left) }
+    }
+    BeforeEach {
+        $script:variables = @{}
+        $script:events = [Collections.Generic.List[string]]::new()
+        $script:left = Get-LowercaseToken
         $script:command, $script:argument, $script:line = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $script:folder = Join-Path $TestDrive (Get-LowercaseToken)
         $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)
@@ -108,15 +119,37 @@ Describe 'Invoke-GateCommandInFolder' {
     }
 }
 
-Describe 'Invoke-GateStreamedCommand' {
+Describe 'Get-GateGitValue' {
     BeforeEach {
-        $script:variables = @{}
-        $script:events = [Collections.Generic.List[string]]::new()
-        $script:left = Get-LowercaseToken
+        $script:repo = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:arguments = @((Get-LowercaseToken), (Get-LowercaseToken))
+        $script:value = Get-LowercaseToken
+    }
+    It 'must-trim: a git command that succeeds gives its output as one trimmed value' {
+        Mock Invoke-GateGit { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@(" $script:value ") } } -ParameterFilter { $RepoPath -eq $script:repo -and "$Arguments" -eq "$script:arguments" }
+        Get-GateGitValue -RepoPath $script:repo -Arguments $script:arguments | Should -BeExactly $script:value
+    }
+    It 'must-fail: a git command that fails gives no value, whatever it printed' {
+        Mock Invoke-GateGit { [pscustomobject]@{ ExitCode = $script:commandFailed; Output = [string[]]@($script:value) } }
+        Get-GateGitValue -RepoPath $script:repo -Arguments $script:arguments | Should -BeNullOrEmpty
+    }
+    It 'control: a git command that succeeds with no output gives no value' {
+        Mock Invoke-GateGit { [pscustomobject]@{ ExitCode = $script:commandSucceeded; Output = [string[]]@() } }
+        Get-GateGitValue -RepoPath $script:repo -Arguments $script:arguments | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-GateStreamedCommand' {
+    BeforeAll {
         Mock Get-GateVariable { $script:variables[$Name] }
         Mock Set-GateVariable { Write-FakeVariable -Name $Name -Value $Value }
         Mock Enter-GateFolder { $script:events.Add($Path) }
         Mock Exit-GateFolder { $script:events.Add($script:left) }
+    }
+    BeforeEach {
+        $script:variables = @{}
+        $script:events = [Collections.Generic.List[string]]::new()
+        $script:left = Get-LowercaseToken
         $script:command, $script:argument, $script:line = (Get-LowercaseToken), (Get-LowercaseToken), (Get-LowercaseToken)
         $script:folder = Join-Path $TestDrive (Get-LowercaseToken)
         $script:name, $script:value = (Get-UppercaseToken), (Get-LowercaseToken)

@@ -52,7 +52,7 @@ Describe 'Get-StepInputPattern' {
     }
 }
 
-Describe 'Test-VolatileStep and Test-ProbedStep' {
+Describe 'Test-VolatileStep' {
     BeforeEach {
         $script:prefix = Get-UppercaseToken
     }
@@ -60,14 +60,5 @@ Describe 'Test-VolatileStep and Test-ProbedStep' {
         Register-VolatileStep -Name @($script:prefix)
         Test-VolatileStep "$script:prefix $(Get-LowercaseToken)" | Should -BeTrue
         Test-VolatileStep (Get-LowercaseToken) | Should -BeFalse
-    }
-    It 'reads a probed step by prefix' {
-        $script:gateProbeSteps = @($script:prefix)
-        Test-ProbedStep "$script:prefix $(Get-LowercaseToken)" | Should -BeTrue
-        Test-ProbedStep (Get-LowercaseToken) | Should -BeFalse
-    }
-    It 'reads no step as probed outside a probe' {
-        $script:gateProbeSteps = $null
-        Test-ProbedStep "$script:prefix $(Get-LowercaseToken)" | Should -BeFalse
     }
 }

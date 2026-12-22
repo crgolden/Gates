@@ -119,6 +119,13 @@ and it writes no gate record. `-Only 'CodeStyle/Get-CodeStyleCatalog.ps1::<rule>
 the repository the same way, and `-Only 'CommentAudit/Get-CommentCatalog.ps1::<category>'` one comment category:
 the catalog is named by its path in this library, from any repository.
 
+When `GATE_OWNER_VARIABLE` names a variable holding the caller's session and `GATE_OWNER_PROCESS_VARIABLE` one
+holding that session's process id, the session's probes run one at a time in a hidden `pwsh` it starts with its first
+probe, so every later probe loads the library warm and finds the modules `gate-dependencies.json` pins already
+imported, which the process imports while it waits. The process exits with the session's process, and the first
+probe after an edit to the library files it runs from stops it and starts another. Without either, each probe runs in
+its own process.
+
 ## Check a Sonar analysis in a workflow
 
 [`actions/sonar-analysis`](actions/sonar-analysis/action.yml) is a composite action for a workflow step after a
@@ -148,7 +155,7 @@ A local gate makes the same check with its `Sonar = 'issues'` step.
 | `GATE_STATE_ROOT` | environment (process, else User) | where the slot, queue and records live; defaults to `gate-state` under `%LOCALAPPDATA%\Temp`. Set it as a User variable so a gate started from a terminal or a scheduled task writes to the same place |
 | `GATE_OWNER_VARIABLE` | environment | the name of the variable holding the gate's owner, for the queue |
 | `GATE_OWNER_PROCESS_VARIABLE` | environment | the name of the variable holding the owner's process id |
-| `GATE_ENVIRONMENT_DIRECTORY` | environment | the folder holding `<COMPUTERNAME>.environment.json`, variables a gate sets per machine |
+| `GATE_ENVIRONMENT_DIRECTORY` | environment | the folder holding `<machine name>.environment.json` (the name `Environment.MachineName` gives), variables a gate sets per machine |
 | `GATE_FLEET_MANIFEST` | environment | the fleet manifest the code-style catalog's rule 29 reads: which repositories are public, the fleet's repository names, machines and private URLs ([SCHEMA.md](SCHEMA.md)); unset, rule 29 prints one line naming it and judges nothing |
 | `GATE_STEP_CONCURRENCY` | environment | overrides the Pester throttle, which defaults to physical cores less two, at most one per 2 GB of memory |
 | [`gate-settings.json`](gate-settings.json) | this repository | queue expiry, throttle defaults, the paths left out of the tree id; its shape is [`gate-settings.schema.json`](gate-settings.schema.json), which the gate checks |

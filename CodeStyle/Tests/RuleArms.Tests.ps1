@@ -49,10 +49,12 @@ Describe 'Get-RuleBinding' {
 }
 
 Describe 'Get-RuleArmProblem' {
+    BeforeAll {
+        Mock Get-RuleArmExtension { @($script:powerShellScriptExtension) }
+    }
     BeforeEach {
         $script:rule = Get-FreeRule
         $script:powerShell = Get-Language $script:powerShellScriptExtension
-        Mock Get-RuleArmExtension { @($script:powerShellScriptExtension) }
     }
     It 'must-fire: a bound extension the arm does not read' {
         $python = Get-Language $script:pythonModuleExtension

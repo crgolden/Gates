@@ -5,6 +5,7 @@ BeforeDiscovery {
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanScopeHelper.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\ScanListing.ps1')
@@ -15,12 +16,7 @@ BeforeAll {
 }
 
 Describe 'Get-ScanItem' {
-    BeforeEach {
-        $script:scanItemListings = @{}
-        $script:root = Join-Path $TestDrive (Get-LowercaseToken)
-        $script:listedLeaf = Get-Leaf
-        $script:ignoredLeaf = Get-Leaf
-        $script:listedPath = Join-Path $script:root $script:listedLeaf
+    BeforeAll {
         Mock Test-GatePath { $Path -eq (Join-Path $script:root $script:gitFolder) }
         Mock Get-GateChildDirectory { throw [InvalidOperationException]::new() }
         Mock Get-GateRepoFile { $script:listedLeaf }
@@ -28,6 +24,13 @@ Describe 'Get-ScanItem' {
         Mock Find-GateFileItem { @((ConvertTo-FileItem $script:listedPath), (ConvertTo-FileItem (Join-Path $script:root $script:ignoredLeaf))) }
         Mock Invoke-GateGit { throw [InvalidOperationException]::new() }
         Mock Invoke-GateGitWithError { throw [InvalidOperationException]::new() }
+    }
+    BeforeEach {
+        $script:scanItemListings = @{}
+        $script:root = Join-Path $TestDrive (Get-LowercaseToken)
+        $script:listedLeaf = Get-Leaf
+        $script:ignoredLeaf = Get-Leaf
+        $script:listedPath = Join-Path $script:root $script:listedLeaf
     }
 
     It 'must keep: a repo root yields exactly the files git lists' {

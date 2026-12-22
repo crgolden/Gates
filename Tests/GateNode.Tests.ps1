@@ -8,7 +8,11 @@ BeforeAll {
     Mock Publish-GateRow { }
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateExit.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateCommand.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateNode.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
@@ -124,12 +128,12 @@ Describe 'Install-PlaywrightBrowser' {
                 @($done, $partial) | ForEach-Object { "  $($script:playwrightLocationLabel)    $_" }
             }
         }
-    }
-    BeforeEach {
         Mock Use-GateModule { }
         Mock Write-Row { }
         Mock Stop-GateRun { throw $detail }
         Mock Test-GateFile { $script:markers -contains $Path }
+    }
+    BeforeEach {
         $script:installs = [Collections.Generic.List[string]]::new()
         $script:installMark = Get-Word
         $script:step = Get-Name
@@ -213,11 +217,13 @@ $(Get-Word):
         function Invoke-PublishCase([string]$Folder) {
             Test-PublishCommandLine -Name $script:step -workflowPath $script:workflow -app $script:app -workingDirectory $Folder -messagesPath $script:messages
         }
-    }
-    BeforeEach {
         Mock Use-GateModule { }
         Mock Write-Row { }
         Mock Stop-GateRun { throw $detail }
+        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:controlOutput }
+        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:reachedOutput } -ParameterFilter { $Arguments -contains $script:publishAppOption }
+    }
+    BeforeEach {
         $script:step = Get-Name
         $script:app = Get-Name
         $script:messages = Get-Word
@@ -226,8 +232,6 @@ $(Get-Word):
         $script:reachedOutput = [string[]]@("$($script:publishReachedMark) $(Get-Word)")
         $script:controlOutput = [string[]]@("$($script:publishUsageMark) $(Get-Word)")
         $script:commands = [Collections.Generic.List[object]]::new()
-        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:controlOutput }
-        Mock Invoke-GateCommandInFolder { $script:commands.Add([pscustomobject]@{ Command = $Command; Arguments = ($Arguments -join ' '); WorkingDirectory = $WorkingDirectory; Environment = $Environment }); $script:reachedOutput } -ParameterFilter { $Arguments -contains $script:publishAppOption }
     }
 
     It 'one option before publish-bdd-results reaches the command in order' {

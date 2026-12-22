@@ -19,8 +19,13 @@ $script:queueUnnamedProcessId = 0
 . (Join-Path $PSScriptRoot 'GateConsoleIO.ps1')
 . (Join-Path $PSScriptRoot 'GatePaths.ps1')
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
+. (Join-Path $PSScriptRoot 'GateFileWriteIO.ps1')
 . (Join-Path $PSScriptRoot 'GateProcessIO.ps1')
+. (Join-Path $PSScriptRoot 'GateVariableIO.ps1')
+. (Join-Path $PSScriptRoot 'GateFolderIO.ps1')
+. (Join-Path $PSScriptRoot 'GateRunspaceIO.ps1')
 . (Join-Path $PSScriptRoot 'GateSettings.ps1')
+. (Join-Path $PSScriptRoot 'GateOwner.ps1')
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 if ([string]::IsNullOrWhiteSpace($SessionId)) { $SessionId = Get-GateOwner }
 if ($OwnerProcessId -le $script:queueUnnamedProcessId) { $OwnerProcessId = [int](Get-GateOwnerProcessId) }

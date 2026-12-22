@@ -29,11 +29,16 @@ trap {
 }
 
 . "$PSScriptRoot\CommentCatalog.ps1"
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOwner.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFileWriteIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateGitIO.ps1')
 . "$PSScriptRoot\..\Shared\ScanListing.ps1"
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateScratch.ps1')
 if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) { $WorkspaceRoot = Get-GateFolder }
 

@@ -7,14 +7,22 @@ BeforeDiscovery {
 
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProcessIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateRunspaceIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Shared\PureCommands.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GatePester.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateIsolation.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     Mock Get-GateCommandLookupAction { throw [InvalidOperationException]::new() }
-    Mock Set-GateCommandLookupAction { throw [InvalidOperationException]::new() }
+    Mock Set-GateCommandLookupAction { throw [InvalidOperationException]::new() } -RemoveParameterType Action
+    Mock New-GateCommandLookupDispatch { throw [InvalidOperationException]::new() }
     Mock Import-GateModule { throw [InvalidOperationException]::new() }
     Mock Invoke-GatePester { throw [InvalidOperationException]::new() }
+    Mock Get-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Set-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Get-GateImportedModule { throw [InvalidOperationException]::new() }
+    Mock New-GatePesterContainer { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }
     function Get-Name { "$(Get-UppercaseToken)-$(Get-UppercaseToken)" }
     function Get-Folder { Join-Path $TestDrive (Get-Word) }
@@ -27,6 +35,9 @@ BeforeAll {
         [pscustomobject]@{ CommandType = $Type; Name = $Name; Module = $Module; ResolvedCommand = $Resolved }
     }
     function ConvertTo-FakeLookup($Command) { [pscustomobject]@{ Command = $Command; CommandScriptBlock = $null } }
+    function ConvertTo-FakeScript([string]$Path, [string]$Contents) {
+        [pscustomobject]@{ CommandType = $script:isolationScriptType; Path = $Path; ScriptContents = $Contents }
+    }
     $script:functionType = Get-First $script:isolationFunctionTypes
     $script:testFolder = Split-Path -Parent $PSCommandPath
 }
@@ -36,9 +47,10 @@ Describe 'Get-GateIsolationState' {
         $root = Get-Folder
         (Get-GateIsolationState -RepoRoot "$root$([IO.Path]::DirectorySeparatorChar)").Root | Should -BeExactly "$root$([IO.Path]::DirectorySeparatorChar)"
     }
-    It 'control: a fresh state for each run, with nothing judged or refused' {
+    It 'control: a fresh state for each run, with nothing judged, held or refused' {
         $state = Get-GateIsolationState -RepoRoot (Get-Folder)
         @($state.Judged.Keys) | Should -BeNullOrEmpty
+        @($state.Held.Keys) | Should -BeNullOrEmpty
         @($state.Refusals) | Should -BeNullOrEmpty
         $state.Busy | Should -BeFalse
     }
@@ -99,6 +111,39 @@ Describe 'Test-GateIsolationCommand' {
     }
 }
 
+Describe 'Use-GateIsolationHold' {
+    BeforeEach {
+        $script:state = Get-GateIsolationState -RepoRoot (Get-Folder)
+        $script:path = Get-Folder
+        $script:contents = Get-Word
+        $script:first = ConvertTo-FakeLookup (ConvertTo-FakeScript $script:path $script:contents)
+        Use-GateIsolationHold -Lookup $script:first -State $script:state
+    }
+    It 'must-hold: a script looked up again with the same text runs the script its first lookup found' {
+        $held = $script:first.Command
+        $again = ConvertTo-FakeLookup (ConvertTo-FakeScript $script:path $script:contents)
+        Use-GateIsolationHold -Lookup $again -State $script:state
+        [object]::ReferenceEquals($again.Command, $held) | Should -BeTrue
+    }
+    It 'must-scope: a held script still runs as a script, in a script scope of its own, never as a block' {
+        $again = ConvertTo-FakeLookup (ConvertTo-FakeScript $script:path $script:contents)
+        Use-GateIsolationHold -Lookup $again -State $script:state
+        $again.CommandScriptBlock | Should -BeNullOrEmpty
+    }
+    It 'must-refresh: a script whose text changed since it was held runs as its own new script' {
+        $file = ConvertTo-FakeScript $script:path (Get-Word)
+        $changed = ConvertTo-FakeLookup $file
+        Use-GateIsolationHold -Lookup $changed -State $script:state
+        [object]::ReferenceEquals($changed.Command, $file) | Should -BeTrue
+    }
+    It 'control: another script with the same text runs as itself' {
+        $file = ConvertTo-FakeScript (Get-Folder) $script:contents
+        $other = ConvertTo-FakeLookup $file
+        Use-GateIsolationHold -Lookup $other -State $script:state
+        [object]::ReferenceEquals($other.Command, $file) | Should -BeTrue
+    }
+}
+
 Describe 'Get-GateIsolationAction' {
     BeforeEach {
         $script:name = Get-Name
@@ -136,6 +181,21 @@ Describe 'Get-GateIsolationAction' {
         $script:state.Refusals | Should -BeLike "*'$($script:name)'*"
         $script:state.Busy | Should -BeFalse
     }
+    It 'must-hold: a script file a test loads runs as the script held for the run, and is never judged' {
+        $file = ConvertTo-FakeScript (Get-Folder) (Get-Word)
+        $lookup = ConvertTo-FakeLookup $file
+        & $script:action $script:name $lookup
+        [object]::ReferenceEquals($script:state.Held[$file.Path].Command, $file) | Should -BeTrue
+        $lookup.CommandScriptBlock | Should -BeNullOrEmpty
+        $script:state.Judged.ContainsKey($lookup.Command) | Should -BeFalse
+        $script:state.Refusals | Should -BeNullOrEmpty
+    }
+    It 'must-fail-closed: a hold that throws is a refusal naming the script' {
+        $script:state.Hold = { throw [InvalidOperationException]::new() }
+        & $script:action $script:name (ConvertTo-FakeLookup (ConvertTo-FakeScript (Get-Folder) (Get-Word)))
+        $script:state.Refusals | Should -BeLike "*'$($script:name)'*"
+        $script:state.Busy | Should -BeFalse
+    }
     It 'control: a lookup made while the action itself runs is left alone' {
         $script:state.Busy = $true
         & $script:action $script:name $script:lookup
@@ -144,21 +204,34 @@ Describe 'Get-GateIsolationAction' {
 }
 
 Describe 'Invoke-GateIsolated' {
-    BeforeEach {
-        $script:actions = [Collections.Generic.List[object]]::new()
-        $script:previous = { }
+    BeforeAll {
         Mock Get-GateCommandLookupAction { $script:previous }
         Mock Set-GateCommandLookupAction { $script:actions.Add($Action) }
+        Mock New-GateCommandLookupDispatch { $script:dispatched.Add([pscustomobject]@{ Judged = $Judged; Action = $Action }); $script:compiled }
+    }
+    BeforeEach {
+        $script:actions = [Collections.Generic.List[object]]::new()
+        $script:dispatched = [Collections.Generic.List[object]]::new()
+        $script:previous = Get-Word
+        $script:compiled = Get-Word
         $script:name = Get-Name
         $script:lookup = ConvertTo-FakeLookup (ConvertTo-FakeCommand $script:isolationCmdletType $script:name)
     }
-    It 'must-install: an action around the body, then the action it found, and returns what the body returned' {
+    It 'must-install: the compiled front around the body, then the action it found, and returns what the body returned' {
         $value = Get-Word
         $result = Invoke-GateIsolated -RepoRoot (Get-Folder) -Body { $value }
         $result.Value | Should -Be $value
         $installed, $restored = $script:actions
-        $installed | Should -BeOfType [scriptblock]
+        $installed | Should -Be $script:compiled
         $restored | Should -Be $script:previous
+    }
+    It 'must-dispatch: through the compiled front, handed the commands the run''s action judges' {
+        $null = Invoke-GateIsolated -RepoRoot $script:testFolder -Body {
+            $handed = Get-First $script:dispatched
+            & $handed.Action $script:name $script:lookup
+        }
+        @($script:dispatched).Count | Should -Be @($script:lookup).Count
+        (Get-First $script:dispatched).Judged.ContainsKey($script:lookup.Command) | Should -BeTrue
     }
     It 'must-restore: the action it found, when the body throws' {
         { Invoke-GateIsolated -RepoRoot (Get-Folder) -Body { throw [InvalidOperationException]::new() } } | Should -Throw
@@ -167,19 +240,19 @@ Describe 'Invoke-GateIsolated' {
     }
     It 'must-report: each refused call once, judged against the root it is given' {
         $result = Invoke-GateIsolated -RepoRoot $script:testFolder -Body {
-            $installed = Get-First $script:actions
-            & $installed $script:name $script:lookup
-            & $installed $script:name $script:lookup
+            $handed = Get-First $script:dispatched
+            & $handed.Action $script:name $script:lookup
+            & $handed.Action $script:name $script:lookup
         }
         @($result.Refusals).Count | Should -Be @($script:name).Count
         $result.Refusals | Should -BeLike "*'$($script:name)'*"
     }
     It 'control: a refusal of an earlier run is not reported again' {
         $null = Invoke-GateIsolated -RepoRoot $script:testFolder -Body {
-            $installed = Get-First $script:actions
-            & $installed $script:name $script:lookup
+            $handed = Get-First $script:dispatched
+            & $handed.Action $script:name $script:lookup
         }
-        $script:actions.Clear()
+        $script:dispatched.Clear()
         (Invoke-GateIsolated -RepoRoot $script:testFolder -Body { }).Refusals | Should -BeNullOrEmpty
     }
 }

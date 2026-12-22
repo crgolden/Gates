@@ -13,8 +13,13 @@ $script:analyzerKeyStart = 0
 $script:analyzerKeyLength = 16
 $script:analyzerCacheFormat = 'script-analyzer\{0}.json'
 . (Join-Path $PSScriptRoot 'GateFileIO.ps1')
+. (Join-Path $PSScriptRoot 'GateFileWriteIO.ps1')
 . (Join-Path $PSScriptRoot 'GateProcessIO.ps1')
+. (Join-Path $PSScriptRoot 'GateVariableIO.ps1')
+. (Join-Path $PSScriptRoot 'GateFolderIO.ps1')
+. (Join-Path $PSScriptRoot 'GateRunspaceIO.ps1')
 . (Join-Path $PSScriptRoot 'ScriptAnalyzerReport.ps1')
+. (Join-Path $PSScriptRoot 'GateOwner.ps1')
 . (Join-Path $PSScriptRoot 'GateSlot.ps1')
 if (-not (Test-GateDirectory -Path $Path)) { throw ($script:analyzerPathAbsent -f $Path) }
 if (-not (Test-GateFile -Path $Settings)) { throw ($script:analyzerSettingsAbsent -f $Settings) }
