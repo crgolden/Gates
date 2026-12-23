@@ -789,7 +789,11 @@ Describe 'a pytest probe' {
     It 'must-run: pytest runs the one test by its node id, without coverage, writing a JUnit report' {
         $file, $test = (Get-Word), (Get-Word)
         Get-NodeProbeCommand -Target ([pscustomobject]@{ Runner = $script:pytestRunner; RunnerFile = $file; Test = $test }) -Report $script:report |
-            Should -Be (@($script:pytestProbeCommand) + @(($script:pytestNodeId -f $file, $test)) + $script:pytestProbeOptions + @(($script:pytestReportOption -f $script:report)))
+            Should -Be (@($script:pytestProbeCommand) + @(($script:pytestNodeId -f $file, $test)) + $script:pytestProbeOptions + @($script:pytestReportOption, $script:report))
+    }
+    It 'must-run: the JUnit report path is an argument of its own, which a pwsh -File wrapper hands on whole' {
+        $command = Get-NodeProbeCommand -Target ([pscustomobject]@{ Runner = $script:pytestRunner; RunnerFile = (Get-Word); Test = (Get-Word) }) -Report $script:report
+        $command[-1] | Should -BeExactly $script:report
     }
     It 'must-pass: one test passed, none failed, errored or skipped, exit 0' {
         (Get-JunitVerdict -Passed @(Get-Word)).Code | Should -Be $script:commandSucceeded

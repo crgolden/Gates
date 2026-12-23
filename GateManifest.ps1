@@ -95,7 +95,7 @@ $script:vitestTestOption = '-t'
 $script:pytestProbeCommand = @('python', '-m', 'pytest')
 $script:pytestNodeId = '{0}::{1}'
 $script:pytestProbeOptions = @('-q', '--no-cov')
-$script:pytestReportOption = '--junitxml={0}'
+$script:pytestReportOption = '--junitxml'
 $script:nodeProbeCommand = @('node', '--test', '--test-reporter=tap')
 $script:nodeReportOption = '--test-reporter-destination={0}'
 $script:nodeNameOption = '--test-name-pattern={0}'
@@ -487,7 +487,7 @@ function Get-NodeProbeCommand($Target, [string]$Report) {
         return @($script:vitestProbeCommand) + @($Target.RunnerFile) + $script:vitestProbeOptions + @(($script:vitestReportOption -f $Report), $script:vitestTestOption, $Target.Test)
     }
     if ([string]::Equals($Target.Runner, $script:pytestRunner, [StringComparison]::Ordinal)) {
-        return @($script:pytestProbeCommand) + @(($script:pytestNodeId -f $Target.RunnerFile, $Target.Test)) + $script:pytestProbeOptions + @(($script:pytestReportOption -f $Report))
+        return @($script:pytestProbeCommand) + @(($script:pytestNodeId -f $Target.RunnerFile, $Target.Test)) + $script:pytestProbeOptions + @($script:pytestReportOption, $Report)
     }
     if ([string]::Equals($Target.Runner, $script:nodeRunner, [StringComparison]::Ordinal)) {
         return @($script:nodeProbeCommand) + @(($script:nodeReportOption -f $Report), ($script:nodeNameOption -f $Target.Test), $Target.RunnerFile)
