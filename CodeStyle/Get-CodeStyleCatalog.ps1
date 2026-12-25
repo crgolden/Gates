@@ -53,6 +53,7 @@ $script:styleCatalogEntryKeyFormat = 'entry {0}|{1}|{2}|{3}'
 $script:styleCatalogKeyLineJoin = "`n"
 $script:styleCatalogJudgeKey = 'Judge'
 $script:styleCatalogDirectoriesKey = 'Directories'
+$script:styleCatalogKeepKey = 'Keep'
 if (-not $PSBoundParameters.ContainsKey($script:styleCatalogRuleParameter)) { $Rule = $script:styleCatalogDefaultRules }
 
 function Show-CatalogFailure([System.Management.Automation.ErrorRecord]$ErrorRecord) {
@@ -130,6 +131,7 @@ $script:ruleReadsFormat = '  Reads: rule {0} reads {1}.'
 $script:ruleReadsJoin = ', '
 $script:ruleScopeNotes = @(
     @{ Rule = 11; Text = "rule 11's copied-production-text check also reads Python (.py) test and production code." }
+    @{ Rule = 13; Text = 'rule 13 skips the logger calls of a file its repo''s code-style.psd1 lists under RecordedLogging, while the doc that entry names still names the file.' }
     @{ Rule = 20; Text = 'rule 20 reads every test file outside the e2e area, and judges an integration test that starts no process in Python and PowerShell.' }
     @{ Rule = 22; Text = 'rule 22 reads only the repo-root gate files, the package and Angular manifests, the CI environment file and the test-runner configs, outside .github.' }
     @{ Rule = 23; Text = "rule 23 reads only non-test files of a repo whose code-style.psd1 declares a OnePlace value, and skips that value's owners." }
@@ -384,6 +386,7 @@ $readLines = {
 }
 $settingExists = { Test-GateFile -Path $args[$script:styleCatalogFirstArgument] }
 $readSetting = { Read-GateDataFile -Path $args[$script:styleCatalogFirstArgument] }
+$readDoc = { Read-GateFileText -Path $args[$script:styleCatalogFirstArgument] }
 
 
 if ($Rule -contains $script:styleRule) {
@@ -417,7 +420,9 @@ Invoke-TimedPhase -Phase $script:styleCatalogEntryPhase -Body {
 
 $entryRules = @(
     @{ Rule = $script:emptyStringRule; Judge = { param($Judged) Get-EmptyStringRow -Entries $Judged -ReadLines $readLines } }
-    @{ Rule = $script:adHocLoggingRule; Judge = { param($Judged) Get-LoggingRow -Entries $Judged -ReadLines $readLines } }
+    @{ Rule = $script:adHocLoggingRule; Judge = { param($Judged) Get-LoggingRow -Entries $Judged -ReadLines $readLines }
+        Keep = { param($Found) Select-UnrecordedLoggingRow -Rows $Found -Entries $defaultEntries -Exists $settingExists -Read $readSetting -ReadText $readDoc }
+    }
     @{ Rule = $script:timeoutRule; Judge = { param($Judged) Get-TimeoutFileRow -Entries $Judged -ReadLines $readLines } }
     @{ Rule = $script:hostOutputRule; Judge = { param($Judged) Get-HostOutputRow -Entries $Judged -ReadLines $readLines } }
     @{ Rule = $script:constantAliasRule; Judge = { param($Judged) Get-ConstantAliasRow -Entries $Judged -ReadLines $readLines } }
@@ -447,7 +452,11 @@ foreach ($entryRule in $entryRules) {
         $ruleNumber = $entryRule.Rule
         $ruleJudge = $entryRule.Judge
         $ruleEntries = if ($entryRule.Contains($script:styleCatalogDirectoriesKey)) { $directoryEntries } else { $defaultEntries }
-        $ruleBody = { Invoke-CachedEntryRule -Entries $ruleEntries -Judge $ruleJudge -KeyOf { param($Entry) Get-EntryRuleCacheKey -Entry $Entry -RuleNumber $ruleNumber } -Cached $cachedRows -Kept $keptRows }
+        $ruleKeep = $entryRule[$script:styleCatalogKeepKey]
+        $ruleBody = {
+            $found = @(Invoke-CachedEntryRule -Entries $ruleEntries -Judge $ruleJudge -KeyOf { param($Entry) Get-EntryRuleCacheKey -Entry $Entry -RuleNumber $ruleNumber } -Cached $cachedRows -Kept $keptRows)
+            if ($ruleKeep) { & $ruleKeep $found } else { $found }
+        }
     }
     Invoke-TimedPhase -Phase ($script:catalogRulePhase -f $entryRule.Rule) -Body { & $ruleBody | Add-Row }
 }

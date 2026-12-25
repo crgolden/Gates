@@ -16,7 +16,9 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateEnvironment.ps1')
     $script:files = @{}
     $script:variables = @{}
+    $script:folders = @()
     Mock Test-GateFile { $script:files.ContainsKey($Path) }
+    Mock Test-GateDirectory { $script:folders -contains $Path }
     Mock Read-GateFileText { $script:files[$Path] }
     Mock Get-GateVariable { $script:variables[$Name] }
     Mock Get-GateScopedVariable { $script:variables["$Scope/$Name"] }
@@ -204,11 +206,20 @@ Describe 'Get-GateMachineEnvironmentPath' {
     BeforeEach {
         $script:directory = Join-Path $TestDrive (Get-LowercaseToken)
         $script:machine = Get-LowercaseToken
+        $script:folders = @($script:directory)
         $script:expected = Get-MachineFile -Directory $script:directory -Machine $script:machine
     }
     It 'must-find: the file named for the machine in the environment directory' {
         $script:files = @{ $script:expected = $null }
         Get-GateMachineEnvironmentPath -Directory $script:directory -Machine $script:machine | Should -Be $script:expected
+    }
+    It 'must-fail: a named directory that is absent stops the gate, naming the variable and the directory' {
+        $script:folders = @()
+        { Get-GateMachineEnvironmentPath -Directory $script:directory -Machine $script:machine } |
+            Should -Throw -ExpectedMessage ($script:environmentDirectoryAbsent -f $script:gateEnvironmentVariable, $script:directory)
+    }
+    It 'control: a run naming no directory gets no path' {
+        Get-GateMachineEnvironmentPath -Directory $null -Machine $script:machine | Should -BeNullOrEmpty
     }
     It 'control: a machine with no file gets no path' {
         $script:files = @{}

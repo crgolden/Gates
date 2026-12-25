@@ -56,6 +56,6 @@ Describe 'Test-RetiredWordFile' {
         Test-RetiredWordFile -Path (ConvertTo-FixtureFile "$(Get-LowercaseToken)$($_)") | Should -BeTrue
     }
     It 'control: the repo''s own code-style.psd1, which spells every retired word to declare it' {
-        Test-RetiredWordFile -Path (ConvertTo-FixtureFile $script:retiredWordSettingsFile) | Should -BeFalse
+        Test-RetiredWordFile -Path (ConvertTo-FixtureFile $script:codeStyleSettingsFile) | Should -BeFalse
     }
 }

@@ -15,6 +15,7 @@ BeforeAll {
         $first
     }
     function Get-Script { Get-First $script:scriptExtensions }
+    function Get-RecordedFile { "$(Get-Local)/$(Get-Local)$script:pythonModuleExtension" }
     function Get-PowerShell { Get-First $script:powerShellExtensions }
     function Get-StreamWrite([string]$Object, [string]$Stream = (Get-First $script:standardStreams)) {
         @'
@@ -300,5 +301,37 @@ Describe 'Get-LoggingFinding: dispatch' {
         (Get-Found -Extension (Get-PowerShell) -Source ($source = (@'
 {0} "{1}"
 '@ -f (Get-First $script:powerShellLoggingCommands), (Get-Local)))).Raw | Should -Be $source.Trim()
+    }
+}
+
+Describe 'ConvertTo-RecordedLogging' {
+    It 'must-read: an entry naming its doc and its files' {
+        $doc = Get-Local
+        $file = Get-RecordedFile
+        $record = ConvertTo-RecordedLogging @{ RecordedLogging = @(@{ Doc = $doc; Files = @($file) }) }
+        @($record.Doc, $record.Files) | Should -Be @($doc, $file)
+    }
+    It 'control: settings with no such entry record nothing' {
+        ConvertTo-RecordedLogging @{} | Should -BeNullOrEmpty
+    }
+    It 'must-refuse: an entry with no doc' {
+        { ConvertTo-RecordedLogging @{ RecordedLogging = @(@{ Files = @(Get-RecordedFile) }) } } | Should -Throw ($script:recordedLoggingRefusal -f $script:codeStyleSettingsFile)
+    }
+    It 'must-refuse: an entry with no files' {
+        { ConvertTo-RecordedLogging @{ RecordedLogging = @(@{ Doc = (Get-Local) }) } } | Should -Throw ($script:recordedLoggingRefusal -f $script:codeStyleSettingsFile)
+    }
+    It 'must-refuse: an entry that is no table' {
+        { ConvertTo-RecordedLogging @{ RecordedLogging = @(Get-Local) } } | Should -Throw ($script:recordedLoggingRefusal -f $script:codeStyleSettingsFile)
+    }
+}
+
+Describe 'Test-RecordedInDoc' {
+    It 'must-find: a file the doc names in backticks' {
+        $file = Get-RecordedFile
+        Test-RecordedInDoc -Text "$(Get-Local) $($script:recordedLoggingMention -f $file) $(Get-Local)" -File $file | Should -BeTrue
+    }
+    It 'control: a doc naming only a longer path that ends in the file' {
+        $file = Get-RecordedFile
+        Test-RecordedInDoc -Text ($script:recordedLoggingMention -f "$(Get-Local)/$file") -File $file | Should -BeFalse
     }
 }

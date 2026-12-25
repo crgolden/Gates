@@ -156,7 +156,9 @@ the comment is triaged away. Run and read it per [CODE-STYLE.md](CODE-STYLE.md) 
   not itemized; bare body lines of a plain block are. A JSDoc block is one `jsdoc-block` row. A Python docstring,
   the string literal that is the first statement of a module or of a `def` or `class` body (a signature spanning
   lines included), is one `docstring` / `migrate-and-delete` row at its first line; a string inside a triple-quoted
-  string (fixture source a test quotes) is text, never a docstring. `needs-triage`
+  string (fixture source a test quotes) is text, never a docstring, and the docstring of a `def` under a route
+  decorator (`@<router>.get(`, `.post(`, `.put(`, `.patch(`, `.delete(`, `.head(`, `.options(`, `.trace(`,
+  `.api_route(`) is the route's published OpenAPI description, never a row. `needs-triage`
   means the migration target (test, type, doc or plain deletion) is not yet chosen; it is never a keep, and
   never a license to bulk-delete without moving the fact first.
 - **What it reads.** In a git checkout, exactly the files `git ls-files -co --exclude-standard` lists (the set a

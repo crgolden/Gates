@@ -41,6 +41,7 @@ function Get-CatalogEntryScope([string]$Step, [string]$Entry, [string[]]$Tools) 
         if (Test-CatalogRuleCode -Step $Step -File $toolFile) { return $script:catalogScanWhole }
         return $script:catalogScanSkip
     }
+    if ($path -ceq $script:codeStyleSettingsFile) { return $script:catalogScanWhole }
     if ($match.Groups[$script:catalogEntryKindGroup].Value -ceq $script:gateInputRemoved) { return $script:catalogScanSkip }
     return $path
 }

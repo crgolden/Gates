@@ -300,6 +300,42 @@ def {19}({20}):
         $script:quotedSource, (Get-Word), (Get-Word), $script:assigned, (Get-Word), (Get-Word), $script:oneQuoteDoc, (Get-Word), $script:spanningDoc,
         $script:quotedBody, (Get-Word), (Get-Word), $script:joined)
 
+    $script:routeDoc = Get-Word
+    $script:wrappedRouteDoc = Get-Word
+    $script:stackedRouteDoc = Get-Word
+    $script:decoratedDoc = Get-Word
+    $script:afterRouteDoc = Get-Word
+    $script:routed = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:pythonModuleExtension)) (@'
+@{0}.get("/{1}")
+async def {2}():
+    """{3}"""
+    return {4}
+
+
+@{0}.post(
+    "/{5}",
+    status_code={6},
+)
+def {7}():
+    """{8}"""
+
+
+@{9}
+@{0}.delete("/{10}")
+def {11}():
+    """{12}"""
+
+
+@{9}
+def {13}():
+    """{14}"""
+
+
+def {15}():
+    """{16}"""
+'@ -f (Get-Word), (Get-Word), (Get-Word), $script:routeDoc, (Get-Word), (Get-Word), (Get-GeneratedNumber), (Get-Word), $script:wrappedRouteDoc,
+        (Get-Word), (Get-Word), (Get-Word), $script:stackedRouteDoc, (Get-Word), $script:decoratedDoc, (Get-Word), $script:afterRouteDoc)
+
     $script:helpBody = Get-Word
     $script:psBlockWord = Get-Word
     $script:helped = Add-Fixture (Join-Path -Path (Get-Repo) -ChildPath (Get-Word) -AdditionalChildPath (Get-Leaf $script:powerShellScriptExtension)) (@'
@@ -589,6 +625,12 @@ Describe 'Get-CommentCatalog' {
     It 'must flag: a docstring spanning lines, at its first line' {
         Get-Row $script:documented $script:spanningDoc | Should -Be @($script:docstring)
     }
+    It 'must flag: a docstring under a decorator that publishes no route' {
+        Get-Row $script:routed $script:decoratedDoc | Should -Be @($script:docstring)
+    }
+    It 'must flag: a docstring of a plain function after a route handler' {
+        Get-Row $script:routed $script:afterRouteDoc | Should -Be @($script:docstring)
+    }
     It 'must flag: a PowerShell SuppressMessageAttribute is a suppression' {
         Get-Row $script:attributedPs $script:psAttributeArguments | Should -Be @($script:suppression)
     }
@@ -694,6 +736,15 @@ Describe 'Get-CommentCatalog' {
     }
     It 'must not flag: a first statement opening with a quote that is no bare string' {
         Get-Row $script:documented $script:joined | Should -BeNullOrEmpty
+    }
+    It 'must not flag: a route handler docstring, which is published API' {
+        Get-Row $script:routed $script:routeDoc | Should -BeNullOrEmpty
+    }
+    It 'must not flag: a route handler docstring under a decorator spanning lines' {
+        Get-Row $script:routed $script:wrappedRouteDoc | Should -BeNullOrEmpty
+    }
+    It 'must not flag: a route handler docstring under stacked decorators' {
+        Get-Row $script:routed $script:stackedRouteDoc | Should -BeNullOrEmpty
     }
     It 'must not flag: a PowerShell string naming noqa is code' {
         Get-Row $script:attributedPs $script:psNamed | Should -BeNullOrEmpty

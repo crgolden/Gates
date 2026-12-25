@@ -31,6 +31,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateFileWriteIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
+    . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'GateVariableIO.ps1')
     . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Testing\Generated.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\RuleScope.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'CodeStyleRules\TestDataRules.ps1')
@@ -57,8 +58,10 @@ BeforeAll {
     Mock Test-GateFile { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
     Mock Read-GateFileLine { throw [InvalidOperationException]::new() }
+    Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
 
-    $script:root = Join-Path $TestDrive (Get-LowercaseToken)
+    $script:root =Join-Path $TestDrive (Get-LowercaseToken)
     $script:repo = Get-UppercaseToken
 
     function Get-Entry([string]$Rel, [string]$Repo = $script:repo) {
@@ -341,7 +344,7 @@ Describe 'Get-RetiredWordRow' {
     It 'must-read: the settings file at the repo root' {
         $script:asked = $null
         $null = Get-RetiredWordRow -Entries @(Get-ProductionEntry) -Exists { param($path) $script:asked = $path; $true } -Read { } -ReadLines $script:readLines
-        $script:asked | Should -Be (Join-Path -Path $script:root -ChildPath $script:repo -AdditionalChildPath $script:retiredWordSettingsFile)
+        $script:asked | Should -Be (Join-Path -Path $script:root -ChildPath $script:repo -AdditionalChildPath $script:codeStyleSettingsFile)
     }
     It 'control: a repo with no settings file' {
         Get-RetiredWordRow -Entries @(Get-ProductionEntry) -Exists { $false } -Read { } -ReadLines $script:readLines | Should -BeNullOrEmpty
@@ -468,6 +471,55 @@ Describe 'Get-LoggingRow' {
         Mock Get-LoggingFinding { $script:adapters.Add([bool]$Adapter) }
         $null = Get-LoggingRow -Entries @(Get-ProductionEntry -Extension $script:pythonModuleExtension) -ReadLines $script:readLines
         $script:adapters | Should -Be $false
+    }
+}
+
+Describe 'Select-UnrecordedLoggingRow' {
+    BeforeAll {
+        function Get-RepoPath($Entry) { [IO.Path]::GetRelativePath($Entry.RepoRoot, $Entry.File.FullName).Replace('\', '/') }
+        function Get-LoggedRow($Entry, [string]$Category = $script:loggingCallCategory) {
+            [pscustomobject]@{ Repo = $Entry.Repo; Path = $Entry.Rel; Category = $Category }
+        }
+        function Select-Unrecorded($Row, [scriptblock]$Exists = { $true }) {
+            Select-UnrecordedLoggingRow -Rows @($Row) -Entries @($script:logged) -Exists $Exists -Read { $script:recordedSettings } -ReadText { $script:recordedText }
+        }
+    }
+    BeforeEach {
+        $script:logged = Get-ProductionEntry -Extension $script:pythonModuleExtension
+        $script:recordedDoc = Get-LowercaseToken
+        $script:recordedSettings = @{ RecordedLogging = @(@{ Doc = $script:recordedDoc; Files = @(Get-RepoPath $script:logged) }) }
+        $script:recordedText = $script:recordedLoggingMention -f (Get-RepoPath $script:logged)
+    }
+
+    It 'must-skip: a logger call in a file the settings list and the doc names' {
+        Select-Unrecorded -Row (Get-LoggedRow $script:logged) | Should -BeNullOrEmpty
+    }
+    It 'must-read: the settings and then the doc at the repo root' {
+        $script:asked = [Collections.Generic.List[string]]::new()
+        $null = Select-Unrecorded -Row (Get-LoggedRow $script:logged) -Exists { param($path) $script:asked.Add($path); $true }
+        $script:asked | Should -Be @((Join-Path $script:logged.RepoRoot $script:codeStyleSettingsFile), (Join-Path $script:logged.RepoRoot $script:recordedDoc))
+    }
+    It 'must-row: a listed file the doc does not name' {
+        $script:recordedText = Get-LowercaseToken
+        $row = Get-LoggedRow $script:logged
+        Select-Unrecorded -Row $row | Should -Be $row
+    }
+    It 'must-row: a listed file whose doc is gone' {
+        $row = Get-LoggedRow $script:logged
+        Select-Unrecorded -Row $row -Exists { param($path) [IO.Path]::GetFileName($path) -eq $script:codeStyleSettingsFile } | Should -Be $row
+    }
+    It 'must-row: a file the doc names and the settings do not list' {
+        $script:recordedSettings = @{}
+        $row = Get-LoggedRow $script:logged
+        Select-Unrecorded -Row $row | Should -Be $row
+    }
+    It 'must-row: a repo with no settings file' {
+        $row = Get-LoggedRow $script:logged
+        Select-Unrecorded -Row $row -Exists { $false } | Should -Be $row
+    }
+    It 'must-row: a console write in a recorded file' {
+        $row = Get-LoggedRow $script:logged -Category $script:consoleWriteCategory
+        Select-Unrecorded -Row $row | Should -Be $row
     }
 }
 

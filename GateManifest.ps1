@@ -417,6 +417,15 @@ function Get-ManifestDependencyFailure($Manifest) {
     return $script:dependencyUnmetFormat -f ($entries -join $script:manifestProblemSeparator)
 }
 
+function Resolve-GatePathVariable([string]$Folder) {
+    foreach ($name in $script:gatePathVariables) {
+        $value = Get-GateVariable -Name $name
+        if ([string]::IsNullOrWhiteSpace($value)) { $value = Get-GateScopedVariable -Name $name -Scope User }
+        if ([string]::IsNullOrWhiteSpace($value)) { continue }
+        Set-GateVariable -Name $name -Value ([IO.Path]::GetFullPath($value, $Folder))
+    }
+}
+
 function Initialize-ManifestRun($Manifest, [string]$RepoPath, [switch]$Probe) {
     $problems = @(if (-not $Probe) { Get-ManifestEntryProblem -Manifest $Manifest -RepoPath $RepoPath })
     if ($problems.Count) { return [pscustomobject]@{ Failure = ($script:manifestProblemFormat -f ($problems -join $script:manifestProblemSeparator)); Pins = [TimeSpan]::Zero; Environment = [TimeSpan]::Zero } }
@@ -428,6 +437,7 @@ function Initialize-ManifestRun($Manifest, [string]$RepoPath, [switch]$Probe) {
         foreach ($name in @($Manifest.Environment.Keys | Where-Object { $_ })) {
             if ([string]::IsNullOrWhiteSpace((Get-GateVariable -Name $name))) { Set-GateVariable -Name $name -Value $Manifest.Environment[$name] }
         }
+        Resolve-GatePathVariable -Folder (Get-GateFolder)
         Set-GateFolder -Path $RepoPath
     }
     return [pscustomobject]@{ Failure = $failure; Pins = $pins; Environment = $clock.Elapsed - $pins }

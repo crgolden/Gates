@@ -89,6 +89,12 @@ Describe 'The catalogs'' inputs' {
         $project = "$(Get-Name)/$(Get-Name)$((Get-ProjectFileFilter).TrimStart($script:gateEveryInput))"
         Test-StepInputMatch -file $project -patterns (Get-StepInputPattern -Name $script:gateCodeStyleCatalogStep) | Should -BeTrue
     }
+    It 'must-owe: the repo''s code-style settings owe the code-style catalog, which reads them' {
+        Test-StepInputMatch -file $script:codeStyleSettingsFile -patterns (Get-StepInputPattern -Name $script:gateCodeStyleCatalogStep) | Should -BeTrue
+    }
+    It 'control: the code-style settings owe the comment catalog nothing' {
+        Test-StepInputMatch -file $script:codeStyleSettingsFile -patterns (Get-StepInputPattern -Name $script:gateCommentCatalogStep) | Should -BeFalse
+    }
     It 'must-owe: every file a catalog dot-sources or reads is one of its tool files, rule files included' {
         $tools = Join-Path $TestDrive (Get-Word)
         $catalogFolder = Get-Name

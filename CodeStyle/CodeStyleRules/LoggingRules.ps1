@@ -33,6 +33,28 @@ $script:pythonConsoleWritePattern = '(?<![\w.])' + $script:pythonPrintCall + '\s
 $script:scriptConsoleWritePattern = '(?<![\w$.])' + $script:nodeProcessObject + '\.' + $script:streamNamePattern
 $script:powerShellConsoleWritePattern = '(?<![\w-])' + (Join-ScanAlternative $script:powerShellConsoleCommands) + '\b'
 
+$script:recordedLoggingKey = 'RecordedLogging'
+$script:recordedLoggingDocKey = 'Doc'
+$script:recordedLoggingFilesKey = 'Files'
+$script:recordedLoggingRefusal = 'Every RecordedLogging entry of {0} names its Doc and its Files.'
+$script:recordedLoggingMention = '`{0}`'
+
+function ConvertTo-RecordedLogging([Collections.IDictionary]$Settings) {
+    foreach ($record in @($Settings[$script:recordedLoggingKey] | Where-Object { $null -ne $_ })) {
+        if ($record -isnot [Collections.IDictionary] -or -not $record[$script:recordedLoggingDocKey] -or -not $record[$script:recordedLoggingFilesKey]) {
+            throw ($script:recordedLoggingRefusal -f $script:codeStyleSettingsFile)
+        }
+        [pscustomobject]@{
+            Doc   = [string]$record[$script:recordedLoggingDocKey]
+            Files = [string[]]@($record[$script:recordedLoggingFilesKey])
+        }
+    }
+}
+
+function Test-RecordedInDoc([string]$Text, [string]$File) {
+    $Text.Contains(($script:recordedLoggingMention -f $File), [StringComparison]::Ordinal)
+}
+
 function ConvertTo-LoggingFinding([int]$Line, [string]$Raw, [string]$Category, [string]$Disposition = $script:removeAdHocLoggingDisposition) {
     [pscustomobject]@{ Line = $Line; Raw = $Raw.Trim(); Category = $Category; Disposition = $Disposition }
 }

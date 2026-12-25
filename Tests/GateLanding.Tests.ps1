@@ -49,6 +49,7 @@ BeforeAll {
     Mock Find-GateCommandPath { throw [InvalidOperationException]::new() }
     Mock Get-GateProcessAge { throw [InvalidOperationException]::new() }
     Mock Set-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Get-GateFolder { throw [InvalidOperationException]::new() }
     Mock Start-GateScriptJob { throw [InvalidOperationException]::new() }
     Mock Receive-GateJob { throw [InvalidOperationException]::new() }
     function Get-Word { Get-LowercaseToken }

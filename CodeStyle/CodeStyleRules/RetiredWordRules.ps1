@@ -3,8 +3,7 @@ Set-StrictMode -Version Latest
 
 $script:retiredWordExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.txt', '.mmd', '.json')
 $script:retiredWordRule = 26
-$script:retiredWordSettingsFile = 'code-style.psd1'
-$script:retiredWordRefusal = "Every Retired entry of $script:retiredWordSettingsFile names its Name, its Spellings and the word to Use."
+$script:retiredWordRefusal = "Every Retired entry of $script:codeStyleSettingsFile names its Name, its Spellings and the word to Use."
 $script:retiredWordCategory = '{0}-retired'
 $script:retiredWordDisposition = 'use-{0}'
 $script:retiredWordKey = 'Retired'
@@ -26,7 +25,7 @@ function ConvertTo-RetiredWord([Collections.IDictionary]$Settings) {
 }
 
 function Test-RetiredWordFile([string]$Path) {
-    ($script:retiredWordExtensions -contains [IO.Path]::GetExtension($Path)) -and ([IO.Path]::GetFileName($Path) -ne $script:retiredWordSettingsFile)
+    ($script:retiredWordExtensions -contains [IO.Path]::GetExtension($Path)) -and ([IO.Path]::GetFileName($Path) -ne $script:codeStyleSettingsFile)
 }
 
 function Get-RetiredWordPattern($Word) {

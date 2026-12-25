@@ -104,7 +104,7 @@ function Get-RetiredWordRow([object[]]$Entries, [scriptblock]$Exists, [scriptblo
     $cache = @{}
     foreach ($entry in $Entries) {
         if (-not (Test-RetiredWordFile -Path $entry.File.FullName)) { continue }
-        $words = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:retiredWordSettingsFile -Convert { param($Settings) ConvertTo-RetiredWord $Settings } -Exists $Exists -Read $Read)
+        $words = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:codeStyleSettingsFile -Convert { param($Settings) ConvertTo-RetiredWord $Settings } -Exists $Exists -Read $Read)
         if (-not $words.Count) { continue }
         $lines = @(& $ReadLines $entry)
         foreach ($word in $words) {
@@ -152,6 +152,32 @@ function Get-LoggingRow([object[]]$Entries, [scriptblock]$ReadLines) {
         $judged = Get-JudgedCode -Extension $entry.File.Extension -Lines @(& $ReadLines $entry)
         $adapter = Test-ConsoleAdapterFile -Extension $entry.File.Extension -Name $entry.File.Name -RelPath $entry.Rel
         foreach ($finding in @(Get-LoggingFinding -Lines $judged.Lines -Extension $judged.Extension -Adapter $adapter)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:adHocLoggingRule -Finding $finding }
+    }
+}
+
+function Get-RecordedLoggingPath([object[]]$Records, [string]$RepoRoot, [scriptblock]$Exists, [scriptblock]$ReadText) {
+    foreach ($record in $Records) {
+        $doc = Join-Path $RepoRoot $record.Doc
+        if (-not (& $Exists $doc)) { continue }
+        $text = & $ReadText $doc
+        $record.Files | Where-Object { Test-RecordedInDoc -Text $text -File $_ }
+    }
+}
+
+function Select-UnrecordedLoggingRow([object[]]$Rows, [object[]]$Entries, [scriptblock]$Exists, [scriptblock]$Read, [scriptblock]$ReadText) {
+    $settings = @{}
+    $recorded = @{}
+    $entryOf = @{}
+    foreach ($entry in $Entries) { $entryOf[$entry.Rel] = $entry }
+    foreach ($row in $Rows) {
+        if ($row.Category -ne $script:loggingCallCategory) { $row; continue }
+        $entry = $entryOf[$row.Path]
+        if (-not $recorded.ContainsKey($entry.Repo)) {
+            $records = @(Get-RepoSettingsData -Cache $settings -Entry $entry -FileName $script:codeStyleSettingsFile -Convert { param($Settings) ConvertTo-RecordedLogging $Settings } -Exists $Exists -Read $Read)
+            $recorded[$entry.Repo] = @(Get-RecordedLoggingPath -Records $records -RepoRoot $entry.RepoRoot -Exists $Exists -ReadText $ReadText)
+        }
+        $path = [IO.Path]::GetRelativePath($entry.RepoRoot, $entry.File.FullName).Replace('\', '/')
+        if ($recorded[$entry.Repo] -cnotcontains $path) { $row }
     }
 }
 
@@ -216,7 +242,7 @@ function Get-OnePlaceRow([object[]]$Entries, [scriptblock]$Exists, [scriptblock]
     $cache = @{}
     foreach ($entry in $Entries) {
         $path = $entry.File.FullName
-        $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:onePlaceSettingsFile -Convert { param($Settings) ConvertTo-OnePlaceValue $Settings } -Exists $Exists -Read $Read |
+        $values = @(Get-RepoSettingsData -Cache $cache -Entry $entry -FileName $script:codeStyleSettingsFile -Convert { param($Settings) ConvertTo-OnePlaceValue $Settings } -Exists $Exists -Read $Read |
                 Where-Object { Test-OnePlaceFile -Path $path -Value $_ })
         if (-not $values.Count -or -not (Test-RuleJudgesFile -Rule $script:onePlaceRule -Area $entry.Area -IsTest $entry.IsTest)) { continue }
         $lines = @(& $ReadLines $entry)

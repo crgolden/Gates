@@ -1,6 +1,10 @@
 Set-StrictMode -Version Latest
 $script:processVariableTarget = 'env:{0}'
 $script:variableSetAction = 'Set'
+$script:gateStateVariable = 'GATE_STATE_ROOT'
+$script:gateEnvironmentVariable = 'GATE_ENVIRONMENT_DIRECTORY'
+$script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
+$script:gatePathVariables = @($script:gateStateVariable, $script:gateEnvironmentVariable, $script:fleetManifestVariable)
 
 function Get-GateVariable([string]$Name) {
     [Environment]::GetEnvironmentVariable($Name)

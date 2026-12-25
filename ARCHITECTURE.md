@@ -20,7 +20,7 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GateFileWriteIO.ps1` | the filesystem adapter's changes: a file written, copied, moved or removed, a folder created or emptied, a lock file opened, locked or waited on, and the tree removal (`Remove-GateTree`, which unlinks read-only and open files) |
   | `GateGitIO.ps1` | the git adapter: the repo's file list (`Get-GateRepoFile`) and one git command's output and exit code, with its error stream dropped (`Invoke-GateGit`) or kept (`Invoke-GateGitWithError`) |
   | `GateProcessIO.ps1` | the process adapter: a program started hidden to outlive its caller, its process handed back (`Start-GateHiddenProcess`), a process read, its exit as a task (`Wait-GateProcessExit`) or the process stopped (`Stop-GateProcess`), the machine's processors and this process's age read, an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), the action the engine runs after each command lookup read (`Get-GateCommandLookupAction`) or set (`Set-GateCommandLookupAction`), and a script run in its own `pwsh` with every stream sent to a log and each line published on the information stream as it arrives, so a catalog's per-rule timing shows while it runs (`Invoke-GateScriptToLog`) |
-  | `GateVariableIO.ps1` | the environment adapter: one variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), and the whole environment read (`Get-GateVariableTable`) |
+  | `GateVariableIO.ps1` | the environment adapter: one variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the whole environment read (`Get-GateVariableTable`), and the names of the variables that hold a path |
   | `GateFolderIO.ps1` | the folder adapter: the current folder read (`Get-GateFolder`), set (`Set-GateFolder`), entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), and the temp folder named (`Get-GateTempFolder`) |
   | `GateRunspaceIO.ps1` | the runspace adapter: a script run in a fresh runspace of this process with each record it writes sent to a writer as one JSON text a line and its exit code returned (`Invoke-GateRunspaceRelay`), a module listed, imported or installed, Pester and the analyzer invoked, a runspace readied with modules imported ahead of a probe (`Add-GateWarmRunspace`), a command the loader scripts it is handed define run on a thread of its own (`Start-GateScriptJob`) and its output waited for, a failure thrown (`Receive-GateJob`) |
   | `GateCommand.ps1` | a body run under the variables a caller hands it, each restored once the body ends, a throw included (`Use-GateVariable`), or in a folder it leaves again (`Use-GateFolder`); a command run in a folder under handed variables with its lines returned (`Invoke-GateCommandInFolder`) or its output streamed (`Invoke-GateStreamedCommand`); one git command's output as a single trimmed value, none when it fails or prints nothing (`Get-GateGitValue`) |
@@ -29,7 +29,7 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GateIsolation.ps1` | the unit run's command-lookup hook: which lookups it refuses, the hook installed around a body and restored after it, and the refusals turned into a failed verdict |
   | `GateSteps.ps1` | step registration and input patterns |
   | `GateCarry.ps1` | fingerprints, carry, drift |
-  | `GateEnvironment.ps1` | a machine's environment file |
+  | `GateEnvironment.ps1` | a machine's environment file; a named folder that is absent fails the gate |
   | `GateRecord.ps1` | run state and the gate record |
   | `GateLanding.ps1` | a landing that supersedes a run |
   | `GateSettings.ps1`, `GateDependencies.ps1` | `gate-settings.json` and the pinned modules |
@@ -74,7 +74,7 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
 - **A probe loads only the modules its path calls.** With no owner `Invoke-RepoGate.ps1` hands an `-Only` run to
   `Invoke-RepoProbe.ps1`, as the probe host does in its runspace; that entry dot-sources its own short list instead of
   `GateCommon.ps1`, and the `Entry loaders` step fails it when a function its path calls is defined in a script it
-  does not load, whether that script is a root module or sits in a subfolder such as `Shared`. Both entries share the run's opening checks (`Initialize-ManifestRun`). The probe's run is
+  does not load, whether that script is a root module or sits in a subfolder such as `Shared`. Both entries share the run's opening checks (`Initialize-ManifestRun`), which also make each path variable (`$script:gatePathVariables`) a full path against the caller's folder before the run enters the repo (`Resolve-GatePathVariable`). The probe's run is
   `Invoke-ManifestProbeEntry`, which fails the probe when it throws or returns anything but one exit code, and
   `Invoke-RepoGate.ps1` fails a probe entry that ends with no exit code at all. A Pester probe's runner thread loads
   `$script:probePesterModules`, a list no entry script holds, so the `Entry loaders` step cannot guard it; a call into

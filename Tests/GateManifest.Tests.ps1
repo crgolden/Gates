@@ -399,13 +399,17 @@ Describe 'Initialize-ManifestRun' {
     BeforeAll {
         Mock Set-GateVariable { $script:set[$Name] = $Value }
         Mock Get-GateVariable { $script:set[$Name] }
+        Mock Get-GateScopedVariable { $script:userSet[$Name] } -ParameterFilter { $Scope -eq [EnvironmentVariableTarget]::User }
+        Mock Get-GateFolder { $script:folder }
         Mock Set-GateFolder { $script:folder = $Path }
         Mock Get-ManifestEntryProblem { }
         Mock Get-ManifestDependencyFailure { }
     }
     BeforeEach {
         $script:set = @{}
-        $script:folder = $null
+        $script:userSet = @{}
+        $script:caller = Get-Folder
+        $script:folder = $script:caller
         $script:repo = Get-Folder
         $script:variable, $script:value = (Get-Name), (Get-Word)
         $script:manifest = Get-Manifest -With @{ Environment = @{ $script:variable = $script:value } }
@@ -432,6 +436,35 @@ Describe 'Initialize-ManifestRun' {
         $script:set[$script:variable] = $existing
         $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
         $script:set[$script:variable] | Should -Be $existing
+    }
+    It 'must-resolve: the state root, the environment folder and the fleet manifest named by relative paths are made full against the caller''s folder, before the repo is entered' {
+        $state, $environment, $fleet = (Get-Word), (Get-Word), (Get-Word)
+        $script:set = @{ $script:gateStateVariable = $state; $script:gateEnvironmentVariable = $environment; $script:fleetManifestVariable = $fleet }
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
+        @($script:set[$script:gateStateVariable], $script:set[$script:gateEnvironmentVariable], $script:set[$script:fleetManifestVariable]) |
+            Should -Be @((Join-Path $script:caller $state), (Join-Path $script:caller $environment), (Join-Path $script:caller $fleet))
+    }
+    It 'must-resolve: a probe''s run makes a relative path full against the caller''s folder too' {
+        $fleet = Get-Word
+        $script:set[$script:fleetManifestVariable] = $fleet
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo -Probe
+        $script:set[$script:fleetManifestVariable] | Should -Be (Join-Path $script:caller $fleet)
+    }
+    It 'must-resolve: a relative path only the User scope names reaches the process in full' {
+        $environment = Get-Word
+        $script:userSet[$script:gateEnvironmentVariable] = $environment
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
+        $script:set[$script:gateEnvironmentVariable] | Should -Be (Join-Path $script:caller $environment)
+    }
+    It 'control: a full path keeps its value' {
+        $fleet = Get-Folder
+        $script:set[$script:fleetManifestVariable] = $fleet
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
+        $script:set[$script:fleetManifestVariable] | Should -Be $fleet
+    }
+    It 'control: a path variable nothing sets stays unset' {
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
+        $script:set.ContainsKey($script:gateStateVariable) | Should -BeFalse
     }
     It 'must-skip: a probe''s run makes no entry check, since it decides nothing about the manifest' {
         Mock Get-ManifestEntryProblem { Get-Word }

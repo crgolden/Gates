@@ -1,7 +1,6 @@
 Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 $script:fleetLiteralRule = 29
-$script:fleetManifestVariable = 'GATE_FLEET_MANIFEST'
 $script:fleetManifestAbsent = 'rule 29 reads the fleet manifest {0}, which is absent'
 $script:fleetManifestUnnamed = 'rule 29 judges nothing: neither -FleetManifest nor {0} names a fleet manifest'
 $script:fleetPublicVisibility = 'PUBLIC'

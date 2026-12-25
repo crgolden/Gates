@@ -63,6 +63,7 @@ $script:csprojExtension = '.csproj'
 $script:editorConfigExtension = '.editorconfig'
 $script:scanCodeStyleCatalog = 'Code-style catalog'
 $script:scanProjectFilter = '*' + $script:csprojExtension
+$script:codeStyleSettingsFile = 'code-style.psd1'
 $script:localRunInputPatterns = [string[]]@('gate.ps1', 'gate.steps.psd1', 'package.json', '*/package.json', 'angular.json', '*/angular.json')
 $script:scanAnyNamePrefix = '*'
 $script:scanAlternativeOpen = '(?:'
@@ -129,7 +130,7 @@ function Get-LocalRunInputPattern {
 function Get-CatalogInputPattern {
     param([Parameter(Mandatory)][ValidateSet('Code-style catalog', 'Comment catalog')][string]$Catalog)
 
-    $files = if ($Catalog -eq $script:scanCodeStyleCatalog) { @(Get-ProjectFileFilter) + @(Get-LocalRunInputPattern) } else { @() }
+    $files = if ($Catalog -eq $script:scanCodeStyleCatalog) { @(Get-ProjectFileFilter) + @(Get-LocalRunInputPattern) + @($script:codeStyleSettingsFile) } else { @() }
     return [string[]]@(@(Get-CatalogScanExtension -Catalog $Catalog | ForEach-Object { $script:scanAnyNamePrefix + $_ }) + $files)
 }
 

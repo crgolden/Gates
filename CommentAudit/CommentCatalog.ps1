@@ -295,10 +295,12 @@ $script:pythonDocstringStart = '^[rRuU]?["'']'
 $script:pythonWholeString = '^[rRuU]?(?:"""[\s\S]*?"""|''''''[\s\S]*?''''''|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*'')\s*(?:#.*)?$'
 $script:pythonDefinitionStart = '^(?:async\s+)?(?:def|class)\s'
 $script:pythonHeaderEnd = ':\s*(?:#.*)?$'
+$script:pythonRouteDecorator = '^@[\w.]+\.(?:get|post|put|patch|delete|head|options|trace|api_route)\('
 
 $script:pythonLineCode = 'code'
 $script:pythonLineSkipped = 'skipped'
 $script:pythonLineDocstring = 'docstring'
+$script:pythonLinePublished = 'published'
 $script:pythonTripleWidth = 3
 $script:pythonQuoteWidth = 1
 $script:pythonEscape = [char]'\'
@@ -350,12 +352,18 @@ function Get-PythonLineKind($State, [string]$Trimmed) {
     if (-not $State.Expecting) { return $script:pythonLineCode }
     if (-not $Trimmed.Length -or $Trimmed.StartsWith($script:hashCommentToken)) { return $script:pythonLineSkipped }
     $State.Expecting = $false
-    if ($Trimmed -match $script:pythonDocstringStart -and ($State.Open -or $Trimmed -match $script:pythonWholeString)) { return $script:pythonLineDocstring }
-    return $script:pythonLineCode
+    if (-not ($Trimmed -match $script:pythonDocstringStart -and ($State.Open -or $Trimmed -match $script:pythonWholeString))) { return $script:pythonLineCode }
+    if ($State.RouteHeader) { return $script:pythonLinePublished }
+    return $script:pythonLineDocstring
 }
 
 function Step-PythonHeader($State, [string]$Trimmed) {
-    if ($Trimmed -match $script:pythonDefinitionStart) { $State.InHeader = $true }
+    if ($Trimmed -match $script:pythonRouteDecorator) { $State.Routed = $true }
+    if ($Trimmed -match $script:pythonDefinitionStart) {
+        $State.InHeader = $true
+        $State.RouteHeader = $State.Routed
+        $State.Routed = $false
+    }
     if ($State.InHeader -and $Trimmed -match $script:pythonHeaderEnd) {
         $State.InHeader = $false
         $State.Expecting = $true
@@ -363,7 +371,7 @@ function Step-PythonHeader($State, [string]$Trimmed) {
 }
 
 function Get-PythonDocstringLine([string[]]$Lines) {
-    $state = @{ Open = $null; Expecting = $true; InHeader = $false }
+    $state = @{ Open = $null; Expecting = $true; InHeader = $false; Routed = $false; RouteHeader = $false }
     for ($i = $script:firstLineIndex; $i -lt $Lines.Count; $i++) {
         $wasOpen = $state.Open
         $state.Open = Get-PythonOpenTriple -Code $Lines[$i] -Open $wasOpen

@@ -1,5 +1,4 @@
 Set-StrictMode -Version Latest
-$script:gateStateVariable = 'GATE_STATE_ROOT'
 $script:gateStateFolder = 'gate-state'
 $script:gateSlotOwnerFormat = 'gate {0} ({1}, owner {2})'
 $script:gateSlotHolderFormat = '{0}, pid {1}, since {2}'

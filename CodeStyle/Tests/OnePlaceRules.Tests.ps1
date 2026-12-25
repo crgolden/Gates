@@ -29,13 +29,13 @@ Describe 'ConvertTo-OnePlaceValue' {
         @(ConvertTo-OnePlaceValue @{}) | Should -BeNullOrEmpty
     }
     It 'must-refuse: an entry with no owners' {
-        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = (Get-LowercaseToken); Spellings = @($script:firstSpelling) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
+        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = (Get-LowercaseToken); Spellings = @($script:firstSpelling) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:codeStyleSettingsFile)
     }
     It 'must-refuse: an entry with no spellings' {
-        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = (Get-LowercaseToken); Owners = @($script:pythonOwner) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
+        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Name = (Get-LowercaseToken); Owners = @($script:pythonOwner) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:codeStyleSettingsFile)
     }
     It 'must-refuse: an entry with no name' {
-        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Owners = @($script:pythonOwner); Spellings = @($script:firstSpelling) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
+        { ConvertTo-OnePlaceValue @{ OnePlace = @(@{ Owners = @($script:pythonOwner); Spellings = @($script:firstSpelling) }) } } | Should -Throw ($script:onePlaceRefusal -f $script:codeStyleSettingsFile)
     }
 }
 
@@ -67,7 +67,7 @@ Describe 'Test-OnePlaceFile' {
         Test-ValueFile $script:powerShellOwner | Should -BeFalse
     }
     It 'control: the settings file declaring the spellings' {
-        Test-ValueFile $script:onePlaceSettingsFile | Should -BeFalse
+        Test-ValueFile $script:codeStyleSettingsFile | Should -BeFalse
     }
     It 'control: a file of no scanned kind' {
         Test-ValueFile "$(Get-LowercaseToken).$(Get-LowercaseToken)" | Should -BeFalse

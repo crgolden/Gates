@@ -40,6 +40,7 @@ BeforeAll {
     Mock Get-GateChildDirectory { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
     Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
     Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
     Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
@@ -47,6 +48,7 @@ BeforeAll {
     Mock Read-GateDataFile { throw [InvalidOperationException]::new() }
     Mock Get-GateProcessAge { throw [InvalidOperationException]::new() }
     Mock Set-GateFolder { throw [InvalidOperationException]::new() }
+    Mock Get-GateFolder { throw [InvalidOperationException]::new() }
     Mock Start-GateScriptJob { throw [InvalidOperationException]::new() }
     Mock Receive-GateJob { throw [InvalidOperationException]::new() }
     Mock Publish-GateLine { }

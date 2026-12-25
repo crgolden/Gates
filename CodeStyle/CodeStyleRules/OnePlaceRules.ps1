@@ -2,7 +2,6 @@ Set-StrictMode -Version Latest
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Shared\ScanScopeHelper.ps1')
 
 $script:onePlaceExtensions = @((Get-ScanExtensionMap).Keys) + @('.psd1', '.txt', '.mmd')
-$script:onePlaceSettingsFile = 'code-style.psd1'
 $script:onePlaceRefusal = 'Every OnePlace entry of {0} names its Name, its Owners and its Spellings.'
 $script:onePlaceCategory = '{0}-spelled-out'
 $script:onePlaceDisposition = 'call-the-owner'
@@ -14,7 +13,7 @@ $script:onePlaceSpellingsKey = 'Spellings'
 function ConvertTo-OnePlaceValue([Collections.IDictionary]$Settings) {
     foreach ($value in @($Settings[$script:onePlaceKey] | Where-Object { $null -ne $_ })) {
         if ($value -isnot [Collections.IDictionary] -or -not $value[$script:onePlaceNameKey] -or -not $value[$script:onePlaceOwnersKey] -or -not $value[$script:onePlaceSpellingsKey]) {
-            throw ($script:onePlaceRefusal -f $script:onePlaceSettingsFile)
+            throw ($script:onePlaceRefusal -f $script:codeStyleSettingsFile)
         }
         [pscustomobject]@{
             Name      = [string]$value[$script:onePlaceNameKey]
@@ -27,7 +26,7 @@ function ConvertTo-OnePlaceValue([Collections.IDictionary]$Settings) {
 function Test-OnePlaceFile([string]$Path, $Value) {
     $name = [IO.Path]::GetFileName($Path)
     ($script:onePlaceExtensions -contains [IO.Path]::GetExtension($Path)) -and
-    ($name -ne $script:onePlaceSettingsFile) -and
+    ($name -ne $script:codeStyleSettingsFile) -and
     (@($Value.Owners) -notcontains $name)
 }
 

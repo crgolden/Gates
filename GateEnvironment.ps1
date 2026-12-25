@@ -1,5 +1,4 @@
 Set-StrictMode -Version Latest
-$script:gateEnvironmentVariable = 'GATE_ENVIRONMENT_DIRECTORY'
 $script:machineEnvironmentSuffix = '.environment.json'
 $script:everyRepoScope = '*'
 $script:environmentReposKey = 'repos'
@@ -14,6 +13,7 @@ $script:secretNameOption = '--name'
 $script:secretValueArguments = @('--query', 'value', '--output', 'tsv')
 $script:placeholderUnset = 'the machine environment names {{{{{0}}}}}, which is set in neither this process nor the Machine scope'
 $script:keyVaultUnreadable = 'Key Vault {0} holds no readable secret {1} (az exit {2})'
+$script:environmentDirectoryAbsent = '{0} names the folder {1}, which is absent'
 $script:environmentFileAbsent = 'the machine environment names a value in {0}, which is absent'
 $script:environmentKeyAbsent = 'the machine environment names {0} in {1}, which does not hold it'
 $script:environmentEntryShape = 'a machine environment entry is neither a string, a {"File": "<path>", "Key": "<key>"} nor a {"KeyVault": "<secret name>"} reference'
@@ -33,6 +33,7 @@ function Get-GateEnvironmentDirectory {
 
 function Get-GateMachineEnvironmentPath([string]$Directory = (Get-GateEnvironmentDirectory), [string]$Machine = (Get-GateMachineName)) {
     if ([string]::IsNullOrWhiteSpace($Directory) -or [string]::IsNullOrWhiteSpace($Machine)) { return $null }
+    if (-not (Test-GateDirectory -Path $Directory)) { throw ($script:environmentDirectoryAbsent -f $script:gateEnvironmentVariable, $Directory) }
     $path = Join-Path $Directory ($Machine + $script:machineEnvironmentSuffix)
     if (Test-GateFile -Path $path) { return $path }
     return $null

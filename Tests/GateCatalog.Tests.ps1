@@ -266,6 +266,14 @@ Describe 'Invoke-GateCatalogStep' {
         $script:gateCarryDecisions = @{ $script:gateCommentCatalogStep = (Get-Owed -Changed @((Get-Changed -Path (Get-SourceFile)), (Get-Changed -Path $helper))) }
         (Get-CatalogScanScope $script:gateCommentCatalogStep).Full | Should -BeTrue
     }
+    It 'must-scan: a change to the repo''s code-style settings checks every file' {
+        $script:gateCarryDecisions = @{ $script:codeStyle = (Get-Owed -Changed @(Get-Changed -Path $script:codeStyleSettingsFile)) }
+        (Get-CatalogScanScope $script:codeStyle).Full | Should -BeTrue
+    }
+    It 'must-scan: removing the repo''s code-style settings checks every file' {
+        $script:gateCarryDecisions = @{ $script:codeStyle = (Get-Owed -Changed @(Get-Changed -Path $script:codeStyleSettingsFile -Kind $script:gateInputRemoved)) }
+        (Get-CatalogScanScope $script:codeStyle).Full | Should -BeTrue
+    }
     It 'control: a catalog owed only by removed files passes without a scan' {
         Register-CatalogOutput
         Mock Get-StepCarryDecision { Get-Owed -Changed @(Get-Changed -Path (Get-SourceFile) -Kind $script:gateInputRemoved) }
