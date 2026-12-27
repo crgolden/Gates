@@ -14,6 +14,7 @@ BeforeAll {
     . (Join-Path $library 'GateCommand.ps1')
     . (Join-Path $library 'GateFileIO.ps1')
     . (Join-Path $library 'GateFileWriteIO.ps1')
+    . (Join-Path $library 'GateSlot.ps1')
     . (Join-Path $library 'GateScratch.ps1')
     . (Join-Path $library 'GateRecord.ps1')
     . (Join-Path $library 'GateRun.ps1')
@@ -138,7 +139,8 @@ $null = [Console]::In.ReadLine()
         try {
             $only = "$(Get-Word)$script:pesterSuiteSuffix$script:probeTestSeparator$(Get-Word)"
             $result = Invoke-FixtureGate -Arguments @($script:onlyOption, $only) -Library (Join-Path $copy $script:gateLibraryScript) -Owner @{ GATE_OWNER_VARIABLE = $ownerVariable; $ownerVariable = $owner; GATE_OWNER_PROCESS_VARIABLE = $processVariable; $processVariable = "$($ownerProcess.Id)" }
-            $hostRecord = Get-Content -LiteralPath (Get-ProbeHostRecordPath -Owner $owner -LibraryRoot $copy) -Raw | ConvertFrom-Json -AsHashtable
+            $recordPath = Use-GateVariable -Environment @{ GATE_STATE_ROOT = $script:state } -Body { Get-ProbeHostRecordPath -Owner $owner -LibraryRoot $copy }
+            $hostRecord = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json -AsHashtable
             $probeHost = Get-Process -Id $hostRecord[$script:probeHostRecordPid]
         }
         finally { $ownerProcess.StandardInput.Close() }

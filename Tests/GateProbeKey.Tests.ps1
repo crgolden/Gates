@@ -11,6 +11,7 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateVariableIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateFolderIO.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateOwner.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateSlot.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'GateProbeKey.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Testing\Generated.ps1')
     function Get-Word { Get-LowercaseToken }
@@ -19,25 +20,36 @@ BeforeAll {
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
     Mock Get-GateProcess { throw [InvalidOperationException]::new() }
-    Mock Get-GateTempFolder { throw [InvalidOperationException]::new() }
+    Mock Get-GateStateRoot { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
+    Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Expand-GateVariableText { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildName { throw [InvalidOperationException]::new() }
+    Mock Test-GatePath { throw [InvalidOperationException]::new() }
+    Mock Write-GateFileInPlace { throw [InvalidOperationException]::new() }
+    Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Lock-GateFile { throw [InvalidOperationException]::new() }
+    Mock Wait-GateFileLock { throw [InvalidOperationException]::new() }
+    Mock Get-GateAccountName { throw [InvalidOperationException]::new() }
 }
 
 Describe 'Get-ProbeHostRecordPath' {
     BeforeAll {
-        Mock Get-GateTempFolder { $script:temp }
+        Mock Get-GateStateRoot { $script:state }
         Mock Get-GateFileHash { Get-HexToken }
         Mock Get-GateSetting { $script:settings }
     }
     BeforeEach {
-        $script:temp = Join-Path $TestDrive (Get-Word)
+        $script:state = Join-Path $TestDrive (Get-Word)
         $script:settings = @{ $script:settingProbeHostKeyFilesKey = @(Get-Word); $script:settingProbeHostPipePrefixKey = Get-Word; $script:settingProbeHostKeyLengthKey = Get-GeneratedCount }
         $script:owner, $script:root = (Get-Word), (Join-Path $TestDrive (Get-Word))
     }
-    It 'must-name: one record per session and library in the temp folder, whatever the host''s code' {
+    It 'must-name: one record per session and library under the state root, whatever the host''s code' {
         $path = Get-ProbeHostRecordPath -Owner $script:owner -LibraryRoot $script:root
         Get-ProbeHostRecordPath -Owner $script:owner -LibraryRoot $script:root | Should -BeExactly $path
-        Split-Path -Parent $path | Should -BeExactly $script:temp
+        Split-Path -Parent $path | Should -BeExactly $script:state
         $path | Should -BeLikeExactly "*$script:probeHostRecordSuffix"
         Should -Not -Invoke Get-GateFileHash
     }
@@ -53,6 +65,7 @@ Describe 'Get-ProbeHostRecordPath' {
 
 Describe 'Write-ProbeHostRecord and Get-ProbeHostRunning' {
     BeforeAll {
+        Mock New-GateDirectory { $script:folders.Add($Path) }
         Mock Write-GateFileText { $script:files[$Path] = $Text }
         Mock Move-GateFile { $script:moves.Add("$Path $Destination"); $script:files[$Destination] = $script:files[$Path]; $script:files.Remove($Path) }
         Mock Test-GateFile { $script:files.ContainsKey($Path) }
@@ -62,12 +75,14 @@ Describe 'Write-ProbeHostRecord and Get-ProbeHostRunning' {
     BeforeEach {
         $script:files = @{}
         $script:moves = [Collections.Generic.List[string]]::new()
+        $script:folders = [Collections.Generic.List[string]]::new()
         $script:own = [pscustomobject]@{ Id = $PID; StartTime = [DateTime]::UtcNow.AddSeconds(-(Get-GeneratedNumber)) }
         $script:path, $script:pipe = (Join-Path $TestDrive (Get-Word)), (Get-Word)
     }
     It 'must-write: the host''s process, its start and its pipe, whole, by moving a written part over the record' {
         Write-ProbeHostRecord -Path $script:path -PipeName $script:pipe
         $script:moves | Should -Be @("$($script:path + $script:probeHostRecordPartSuffix) $script:path")
+        $script:folders | Should -Be @(Split-Path -Parent $script:path)
         $running = Get-ProbeHostRunning -Path $script:path
         $running.Process | Should -Be $script:own
         $running.Pipe | Should -BeExactly $script:pipe

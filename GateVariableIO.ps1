@@ -14,6 +14,10 @@ function Get-GateScopedVariable([string]$Name, [EnvironmentVariableTarget]$Scope
     [Environment]::GetEnvironmentVariable($Name, $Scope)
 }
 
+function Expand-GateVariableText([string]$Text) {
+    [Environment]::ExpandEnvironmentVariables($Text)
+}
+
 function Set-GateVariable {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Name, [AllowNull()][object]$Value)

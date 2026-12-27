@@ -147,6 +147,7 @@ $script:probeEnvironmentPhase = 'the run''s time zone, variables and folder'
 $script:manifestWorkflowGapFormat = '{0} is no step of the manifest (a delivery step is listed with Delivery)'
 $script:manifestProblemFormat = 'GATE: FAILED (gate.steps.psd1: {0})'
 $script:manifestProblemSeparator = '; '
+$script:manifestNoStateRootFormat = 'GATE: FAILED ({0})'
 $script:dependencyUnmetFormat = 'GATE: FAILED (the pinned PowerShell modules did not install: {0})'
 $script:dependencyUnmetEntryFormat = '{0} {1}: {2}'
 $script:gateTimeZoneVariable = 'TZ'
@@ -422,7 +423,7 @@ function Resolve-GatePathVariable([string]$Folder) {
         $value = Get-GateVariable -Name $name
         if ([string]::IsNullOrWhiteSpace($value)) { $value = Get-GateScopedVariable -Name $name -Scope User }
         if ([string]::IsNullOrWhiteSpace($value)) { continue }
-        Set-GateVariable -Name $name -Value ([IO.Path]::GetFullPath($value, $Folder))
+        Set-GateVariable -Name $name -Value ([IO.Path]::GetFullPath((Expand-GateVariableText -Text $value), $Folder))
     }
 }
 
@@ -438,6 +439,8 @@ function Initialize-ManifestRun($Manifest, [string]$RepoPath, [switch]$Probe) {
             if ([string]::IsNullOrWhiteSpace((Get-GateVariable -Name $name))) { Set-GateVariable -Name $name -Value $Manifest.Environment[$name] }
         }
         Resolve-GatePathVariable -Folder (Get-GateFolder)
+        try { $null = Get-GateStateRoot }
+        catch { $failure = $script:manifestNoStateRootFormat -f $_.Exception.Message }
         Set-GateFolder -Path $RepoPath
     }
     return [pscustomobject]@{ Failure = $failure; Pins = $pins; Environment = $clock.Elapsed - $pins }

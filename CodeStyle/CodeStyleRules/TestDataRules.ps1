@@ -116,6 +116,7 @@ $script:vectorLiteralPattern = '^([0-9a-fA-F]{16,}|[A-Za-z0-9+/]{24,}={0,2})$'
 $script:frameworkAttributePattern = '^\s*\[\s*(Trait|Fact|Theory|Collection|CollectionDefinition|MemberData|ClassData|TestCaseOrderer|Obsolete|SuppressMessage|assembly:|(?:Given|When|Then|StepDefinition|StepArgumentTransformation)\s*\()'
 
 $script:tsStructuralLiteralPrefix = '(?:\b(?:import|export)\b[^;]*\bfrom\s*|^\s*\}\s*from\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|' +
+    '^\s*declare\s+module\s+|\bhost\s*:\s*\{\s*class\s*:\s*|' +
     '\bconsole\.(?:log|info|warn|error)\s*\(\s*|\bprocess\.(?:stdout|stderr)\.write\s*\(\s*|\bassert\.ok\s*\([^,]*,\s*|' +
     '\b(?:prefixLocator|pickFromPrefix|hasPrefix)\s*\([^,()]*,\s*|' +
     '\b(?:vi|jest)\.(?:mock|doMock|importActual|requireActual|stubGlobal)\s*\(\s*|' +

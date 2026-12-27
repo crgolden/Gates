@@ -19,6 +19,8 @@ $script:gateWriteFailed = 'GATE: FAILED (could not write {0}: {1}; a process tha
 $script:gateTreeScratchPrefix = 'gate-tree-'
 $script:gitIndexName = 'index'
 $script:gitIndexPathArguments = @('rev-parse', '--git-path', $script:gitIndexName)
+$script:gitObjectsName = 'objects'
+$script:gitObjectsPathArguments = @('rev-parse', '--git-path', $script:gitObjectsName)
 $script:gitAddAllArguments = @('add', '-A', '--', '.')
 $script:gitForceOption = '-f'
 $script:gitUncacheArguments = @('rm', '--cached', '-r', '-q', $script:gitForceOption, '--ignore-unmatch', '--')
@@ -89,25 +91,39 @@ function Save-GateRun([string]$verdict) {
     Write-GateStateFile $script:gateRecordFile ($record | ConvertTo-Json -Depth $script:recordJsonDepth)
 }
 
+function Get-GateGitPath([string]$RepoPath, [string[]]$Arguments) {
+    $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $Arguments
+    $path = $found.Output -join [string]::Empty
+    if ($found.ExitCode -ne $script:commandSucceeded -or -not $path) { throw ($script:gateGitFailed -f ($Arguments -join $script:gitArgumentJoin), $RepoPath, $found.ExitCode) }
+    if ([IO.Path]::IsPathRooted($path)) { return $path }
+    Join-Path $RepoPath $path
+}
+
+function Get-GateTreeEnvironment([string]$RepoPath, [string]$Scratch) {
+    $environment = @{ ($script:gitIndexVariable) = Join-Path $Scratch $script:gitIndexName }
+    if ([string]::IsNullOrWhiteSpace((Get-GateVariable $script:gateRunKindVariable))) { return $environment }
+    $store = Join-Path $Scratch $script:gitObjectsName
+    $environment[$script:gitAlternatesVariable] = Get-GateGitPath -RepoPath $RepoPath -Arguments $script:gitObjectsPathArguments
+    New-GateDirectory -Path $store
+    $environment[$script:gitObjectsVariable] = $store
+    $environment
+}
+
 function Get-GateTreeId([string]$RepoPath, [Collections.IDictionary]$Settings = (Get-GateSetting)) {
     $specs = @($Settings[$script:settingExcludedPathspecsKey] | Where-Object { $_ })
     if (-not $specs.Count) { throw ($script:gateNoPathspecs -f (Get-GateSettingsPath)) }
-    $found = Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitIndexPathArguments
-    $index = $found.Output -join [string]::Empty
-    if ($found.ExitCode -ne $script:commandSucceeded -or -not $index) { throw ($script:gateGitFailed -f ($script:gitIndexPathArguments -join $script:gitArgumentJoin), $RepoPath, $found.ExitCode) }
-    if (-not [IO.Path]::IsPathRooted($index)) { $index = Join-Path $RepoPath $index }
+    $index = Get-GateGitPath -RepoPath $RepoPath -Arguments $script:gitIndexPathArguments
     $scratch = Get-GateScratchPath -Name ($script:gateTreeScratchPrefix + [guid]::NewGuid().ToString($script:scratchGuidFormat))
     New-GateDirectory -Path $scratch
-    $copy = Join-Path $scratch $script:gitIndexName
-    $copyIndex = @{ ($script:gitIndexVariable) = $copy }
     try {
-        if (Test-GateFile -Path $index) { Copy-GateFile -Path $index -Destination $copy }
+        $environment = Get-GateTreeEnvironment -RepoPath $RepoPath -Scratch $scratch
+        if (Test-GateFile -Path $index) { Copy-GateFile -Path $index -Destination $environment[$script:gitIndexVariable] }
         $excluded = @($specs | ForEach-Object { $script:excludePathspecPrefix + $_.Substring($script:magicPathspecWidth) })
-        $added = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitAddAllArguments + $excluded) }
+        $added = Use-GateVariable -Environment $environment -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitAddAllArguments + $excluded) }
         if ($added.ExitCode -ne $script:commandSucceeded) { throw ($script:gateGitFailed -f ($script:gitAddAllArguments -join $script:gitArgumentJoin), $RepoPath, $added.ExitCode) }
-        $removed = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitUncacheArguments + $specs) }
+        $removed = Use-GateVariable -Environment $environment -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments ($script:gitUncacheArguments + $specs) }
         if ($removed.ExitCode -ne $script:commandSucceeded) { throw ($script:gateGitFailed -f ($script:gitUncacheArguments -join $script:gitArgumentJoin), $RepoPath, $removed.ExitCode) }
-        $written = Use-GateVariable -Environment $copyIndex -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitWriteTreeArguments }
+        $written = Use-GateVariable -Environment $environment -Body { Invoke-GateGit -RepoPath $RepoPath -Arguments $script:gitWriteTreeArguments }
         $tree = $written.Output -join [string]::Empty
         if ($written.ExitCode -ne $script:commandSucceeded -or -not $tree) { throw ($script:gateGitFailed -f ($script:gitWriteTreeArguments -join $script:gitArgumentJoin), $RepoPath, $written.ExitCode) }
         return $tree

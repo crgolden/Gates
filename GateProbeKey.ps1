@@ -19,12 +19,13 @@ function Get-ProbeHostPipeName([string]$Owner, [string]$LibraryRoot) {
 }
 
 function Get-ProbeHostRecordPath([string]$Owner, [string]$LibraryRoot) {
-    return Join-Path (Get-GateTempFolder) ((Get-ProbeHostKeyName -Settings (Get-GateSetting) -Parts @($Owner, $LibraryRoot)) + $script:probeHostRecordSuffix)
+    return Join-Path (Get-GateStateRoot) ((Get-ProbeHostKeyName -Settings (Get-GateSetting) -Parts @($Owner, $LibraryRoot)) + $script:probeHostRecordSuffix)
 }
 
 function Write-ProbeHostRecord([string]$Path, [string]$PipeName) {
     $part = $Path + $script:probeHostRecordPartSuffix
     $record = [ordered]@{ $script:probeHostRecordPid = $PID; $script:probeHostRecordStarted = Get-GateProcessStart -ProcessId $PID; $script:probeHostRecordPipe = $PipeName }
+    New-GateDirectory -Path (Split-Path -Parent $Path)
     Write-GateFileText -Path $part -Text (ConvertTo-Json -Compress -InputObject $record)
     Move-GateFile -Path $part -Destination $Path
 }

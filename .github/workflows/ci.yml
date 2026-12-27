@@ -34,12 +34,16 @@ jobs:
 
       - name: PSScriptAnalyzer
         run: pwsh -NoProfile -File Invoke-GateScriptAnalyzer.ps1 -Path $env:GITHUB_WORKSPACE -Settings PSScriptAnalyzerSettings.psd1
+        env:
+          GATE_STATE_ROOT: ${{ runner.temp }}/gate-state
 
       - name: Gate shape
         run: pwsh -NoProfile -File scripts/gate/Assert-GateShape.ps1 -Repo $env:GITHUB_WORKSPACE
 
       - name: Gate loads
         run: pwsh -NoProfile -File scripts/gate/Assert-GateLoads.ps1 -Repo $env:GITHUB_WORKSPACE
+        env:
+          GATE_STATE_ROOT: ${{ runner.temp }}/gate-state
 
       - name: Entry loaders
         run: pwsh -NoProfile -File scripts/gate/Assert-EntryLoaders.ps1 -Repo $env:GITHUB_WORKSPACE

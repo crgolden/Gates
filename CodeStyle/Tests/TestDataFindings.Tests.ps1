@@ -690,6 +690,37 @@ export const {0} = () => {{
 '@ -f (Get-Word), $marker, (Get-Word))
         (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
     }
+    It 'control: the module name of a TypeScript module augmentation' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+declare module '{0}-{1}' {{
+'@ -f (Get-Word), (Get-Word))) -Suffix $script:typeScriptExtension | Should -BeNullOrEmpty
+    }
+    It 'control: the class list of an Angular host block' {
+        Get-ProductionRow -Lines (Get-FixtureLine (@'
+  host: {{ class: '{0} {1}' }},
+'@ -f (Get-Word), (Get-Word))) -Suffix $script:typeScriptExtension | Should -BeNullOrEmpty
+    }
+    It 'must-fire: any other property of an Angular host block' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+  host: {{ {0}: '{1} {2}' }},
+'@ -f (Get-Word), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a second host property after the class list' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+  host: {{ class: '{0}', {1}: '{2} {3}' }},
+'@ -f (Get-Word), (Get-Word), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
+    It 'must-fire: a class property outside a host block' {
+        $marker = Get-Word
+        $lines = Get-FixtureLine (@'
+  {0}: {{ class: '{1} {2}' }},
+'@ -f (Get-Word), $marker, (Get-Word))
+        (Get-ProductionRow -Lines $lines -Suffix $script:typeScriptExtension).Line | Should -Be @(Get-MarkedLine $lines $marker)
+    }
     It 'must-fire: an upper-case TypeScript const holding an arrow is a function, not a constant' {
         $marker = Get-Word
         $lines = Get-FixtureLine (@'

@@ -14,6 +14,7 @@ $ErrorActionPreference = [Management.Automation.ActionPreference]::Stop
 . (Join-Path $PSScriptRoot 'GateRunspaceIO.ps1')
 . (Join-Path $PSScriptRoot 'GateOwner.ps1')
 . (Join-Path $PSScriptRoot 'GatePipeIO.ps1')
+. (Join-Path $PSScriptRoot 'GateSlot.ps1')
 . (Join-Path $PSScriptRoot 'GateProbeKey.ps1')
 . (Join-Path $PSScriptRoot 'GateProbeHost.ps1')
 $ErrorActionPreference = [Management.Automation.ActionPreference]::Continue

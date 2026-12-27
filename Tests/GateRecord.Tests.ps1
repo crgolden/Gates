@@ -59,6 +59,7 @@ BeforeAll {
     Mock Get-GateVariable { $script:variables[$Name] }
     Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Expand-GateVariableText { throw [InvalidOperationException]::new() }
     Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
     Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
     Mock Invoke-GateNative { throw [InvalidOperationException]::new() }
@@ -95,9 +96,10 @@ Describe 'Get-GateTreeId' {
         Mock Copy-GateFile { $script:copied.Add("$Path $Destination") }
         Mock Remove-GateTree { $script:removed.Add($Path); @() }
         Mock Invoke-GateGit { Get-GitResult -Output @($script:index) } -ParameterFilter { "$Arguments" -eq "$script:gitIndexPathArguments" }
-        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -ExitCode $script:addExit } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitAddAllArguments) }
+        Mock Invoke-GateGit { Get-GitResult -ExitCode $script:objectsExit -Output @($script:objects) } -ParameterFilter { "$Arguments" -eq "$script:gitObjectsPathArguments" }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); $script:addStore = $script:variables[$script:gitObjectsVariable]; $script:alternate = $script:variables[$script:gitAlternatesVariable]; Get-GitResult -ExitCode $script:addExit } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitAddAllArguments) }
         Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); $script:uncached = $Arguments; Get-GitResult } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitUncacheArguments) }
-        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); Get-GitResult -Output @($script:tree) } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitWriteTreeArguments) }
+        Mock Invoke-GateGit { $script:indexes.Add($script:variables[$script:gitIndexVariable]); $script:treeStore = $script:variables[$script:gitObjectsVariable]; Get-GitResult -Output @($script:tree) } -ParameterFilter { (Get-First $Arguments) -eq (Get-First $script:gitWriteTreeArguments) }
     }
     BeforeEach {
         $script:variables = @{}
@@ -111,6 +113,8 @@ Describe 'Get-GateTreeId' {
 "@
         $script:settings = Complete-GateSetting -Parsed @{ $script:settingExcludedPathspecsKey = @($script:spec) }
         $script:addExit = $script:commandSucceeded
+        $script:objects = Get-Folder
+        $script:objectsExit = $script:commandSucceeded
         $script:indexes = [Collections.Generic.List[string]]::new()
         $script:made = [Collections.Generic.List[string]]::new()
         $script:removed = [Collections.Generic.List[string]]::new()
@@ -147,6 +151,27 @@ Describe 'Get-GateTreeId' {
     It 'must-throw: a failed git add, naming the call, the checkout and its exit, with the scratch folder removed' {
         $script:addExit = Get-GeneratedNumber
         { Get-GateTreeId -RepoPath $script:repo -Settings $script:settings } | Should -Throw -ExpectedMessage (Get-Escaped ($script:gateGitFailed -f "$script:gitAddAllArguments", $script:repo, $script:addExit))
+        $script:removed | Should -Be $script:scratch
+    }
+    It 'must-spare: a triage run writes its objects under its scratch folder and only reads the repository''s own' {
+        $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
+        Get-GateTreeId -RepoPath $script:repo -Settings $script:settings | Should -Be $script:tree
+        $store = Join-Path $script:scratch $script:gitObjectsName
+        $script:made | Should -Be @($script:scratch, $store)
+        $script:addStore | Should -Be $store
+        $script:treeStore | Should -Be $store
+        $script:alternate | Should -Be $script:objects
+    }
+    It 'control: a run of no kind writes its objects to the repository, where a reader compares two trees' {
+        $null = Get-GateTreeId -RepoPath $script:repo -Settings $script:settings
+        $script:addStore | Should -BeNullOrEmpty
+        $script:treeStore | Should -BeNullOrEmpty
+        $script:alternate | Should -BeNullOrEmpty
+    }
+    It 'must-throw: a triage run whose object store git cannot name, with the scratch folder removed' {
+        $script:variables[$script:gateRunKindVariable] = $script:gateTriageRunKind
+        $script:objectsExit = Get-GeneratedNumber
+        { Get-GateTreeId -RepoPath $script:repo -Settings $script:settings } | Should -Throw -ExpectedMessage (Get-Escaped ($script:gateGitFailed -f "$script:gitObjectsPathArguments", $script:repo, $script:objectsExit))
         $script:removed | Should -Be $script:scratch
     }
 }

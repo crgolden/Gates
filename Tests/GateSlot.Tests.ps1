@@ -387,12 +387,16 @@ Describe 'Test-GateQueueEntryLive' {
 
 Describe 'Get-GateSlotDirectory' {
     BeforeEach {
-        $script:localAppData = Get-Folder
-        $script:variables = @{ $script:localAppDataVariable = $script:localAppData }
+        $script:variables = @{}
         $script:userVariables = @{}
     }
-    It 'must-derive: the account''s own LOCALAPPDATA temp folder when no state root is named' {
-        Get-GateSlotDirectory | Should -Be (Join-Path (Join-Path $script:localAppData $script:accountTempFolder) $script:gateStateFolder)
+    It 'must-refuse: no folder of the library''s own choosing when no state root is named' {
+        { Get-GateSlotDirectory } | Should -Throw -ExpectedMessage ($script:stateRootUnnamed -f $script:gateStateVariable)
+    }
+    It 'must-expand: a variable named inside the state root''s value' {
+        $script:variables[$script:gateStateVariable], $script:expanded = (Get-Word), (Get-Folder)
+        Mock Expand-GateVariableText { $script:expanded } -ParameterFilter { $Text -ceq $script:variables[$script:gateStateVariable] }
+        Get-GateSlotDirectory | Should -Be $script:expanded
     }
     It 'must-read: GATE_STATE_ROOT from the User environment when the process does not set it' {
         $script:userVariables[$script:gateStateVariable] = Get-Folder
@@ -402,12 +406,6 @@ Describe 'Get-GateSlotDirectory' {
         $script:variables[$script:gateStateVariable] = Get-Folder
         $script:userVariables[$script:gateStateVariable] = Get-Folder
         Get-GateSlotDirectory | Should -Be $script:variables[$script:gateStateVariable]
-    }
-    It 'must-fall-back: the temp folder when neither a state root nor LOCALAPPDATA is named' {
-        $script:variables = @{}
-        $temp = Get-Folder
-        Mock Get-GateTempFolder { $temp }
-        Get-GateSlotDirectory | Should -Be (Join-Path $temp $script:gateStateFolder)
     }
 }
 

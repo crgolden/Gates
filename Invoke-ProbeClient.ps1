@@ -13,6 +13,7 @@ $clientLoad = [Diagnostics.Stopwatch]::StartNew()
 . (Join-Path $PSScriptRoot 'GateFolderIO.ps1')
 . (Join-Path $PSScriptRoot 'GateOwner.ps1')
 . (Join-Path $PSScriptRoot 'GatePipeIO.ps1')
+. (Join-Path $PSScriptRoot 'GateSlot.ps1')
 . (Join-Path $PSScriptRoot 'GateProbeKey.ps1')
 . (Join-Path $PSScriptRoot 'GateProbeClient.ps1')
 $clientLoaded = $clientLoad.Elapsed

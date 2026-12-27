@@ -1,6 +1,8 @@
 Set-StrictMode -Version Latest
 $script:gitRepoFileArguments = @('ls-files', '-co', '--exclude-standard')
 $script:gitIndexVariable = 'GIT_INDEX_FILE'
+$script:gitObjectsVariable = 'GIT_OBJECT_DIRECTORY'
+$script:gitAlternatesVariable = 'GIT_ALTERNATE_OBJECT_DIRECTORIES'
 $script:gitFolder = '.git'
 
 function Get-GateRepoFile([string]$RepoPath) {

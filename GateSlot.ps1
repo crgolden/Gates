@@ -1,10 +1,8 @@
 Set-StrictMode -Version Latest
-$script:gateStateFolder = 'gate-state'
+$script:stateRootUnnamed = '{0} names no folder in the process or User environment, so there is nowhere to keep the gate slot, queue and records: set it to a folder in this account''s temp tree'
 $script:gateSlotOwnerFormat = 'gate {0} ({1}, owner {2})'
 $script:gateSlotHolderFormat = '{0}, pid {1}, since {2}'
 $script:gateSlotHeldRefusal = "this account's gate slot is held by {0}; one gate at a time per account"
-$script:localAppDataVariable = 'LOCALAPPDATA'
-$script:accountTempFolder = 'Temp'
 $script:gateRecordsFolder = 'records'
 $script:gateSlotTokenVariable = 'GATE_SLOT_TOKEN'
 $script:probeLockHeldVariable = 'GATE_PROBE_LOCK_HELD'
@@ -75,10 +73,8 @@ function ConvertTo-GateLongPath([string]$Path) {
 function Get-GateStateRoot {
     $named = Get-GateVariable -Name $script:gateStateVariable
     if ([string]::IsNullOrWhiteSpace($named)) { $named = Get-GateScopedVariable -Name $script:gateStateVariable -Scope User }
-    if (-not [string]::IsNullOrWhiteSpace($named)) { return ConvertTo-GateLongPath -Path $named }
-    $base = $(Get-GateVariable $script:localAppDataVariable)
-    if ([string]::IsNullOrWhiteSpace($base)) { return Join-Path (ConvertTo-GateLongPath -Path (Get-GateTempFolder)) $script:gateStateFolder }
-    return Join-Path (ConvertTo-GateLongPath -Path (Join-Path $base $script:accountTempFolder)) $script:gateStateFolder
+    if ([string]::IsNullOrWhiteSpace($named)) { throw ($script:stateRootUnnamed -f $script:gateStateVariable) }
+    return ConvertTo-GateLongPath -Path (Expand-GateVariableText -Text $named)
 }
 
 function Get-GateCheckoutKey([string]$Checkout) {

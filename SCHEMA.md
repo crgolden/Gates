@@ -7,11 +7,10 @@ files as data, through this document, never through the library's code.
 
 One folder per account, `Get-GateStateRoot` (`GateSlot.ps1`):
 
-1. `GATE_STATE_ROOT`, when it is set and not blank, in the process environment and else the User environment;
-2. else `gate-state` under `%LOCALAPPDATA%\Temp`;
-3. else `gate-state` under the process's temp folder.
+the folder `GATE_STATE_ROOT` names in the process environment, else the User environment, with any `%VAR%` in it
+expanded. With neither set the library refuses to run: it never chooses a folder of its own.
 
-It is never `%TEMP%`: a Remote Desktop logon's `%TEMP%` can be a numbered subfolder (`Temp\2`) while a scheduled
+Never name `%TEMP%` in it: a Remote Desktop logon's `%TEMP%` can be a numbered subfolder (`Temp\2`) while a scheduled
 task's is `Temp`, and the slot must be one per account. The root sits in the temp tree on purpose: every file in it is
 working state, a swept file costs at most a full gate run, and no reader may treat a missing file as anything but a
 fresh start. A path is long-path normalized once, where the root is read.
@@ -24,6 +23,7 @@ fresh start. A path is long-path normalized once, where the root is read.
 | `gate-slot.json` | the slot's holder | `owner`, `token`, `pid`, `processStartedAt` and `acquiredAt` (ISO 8601 UTC); a claim beside the lock, never the lock itself, naming its holder only while that pid runs with that start time |
 | `mutation-slot.lock`, `mutation-slot.json` | a mutation step | the same pair, for the one mutation run an account runs at a time |
 | `probe-<session>.lock`, `probe-<session>.json` | a probe | the same pair, so one owner's probes run in turn |
+| `<probe host key>.host.json` | a session's probe host | its `pid`, `processStartedAt` and `pipe`, one file per owner and library root |
 | `gate-queue.json` | `Join-GateQueue.ps1` | the ordered queue of owners waiting for the slot: per entry `sessionId` (the owner), `repo`, `joinedAt`, `pid` and `processStartedAt` (the owner's process, live only while both match; an entry another writer left without a `pid` is judged by its `sessionId` alone, and the head's expiry still passes it over), and `headSince` once it is first |
 | `gate-handover.json` | `Write-GateQueueNext`, on every slot release and when the queue's head leaves a free slot | the last handover: `from` (the releasing owner), `to` (the owner handed the free slot), `since`, and `delivered`, false until the head's gate takes the slot or a reader records that it woke the head |
 | `records\<checkout key>\<Repo>.<MACHINE>.last.json` | the gate; on the main checkout also `Write-GateLanding.ps1` | the gate record: verdict, every step's row, `tree`; or the landing record below |

@@ -152,7 +152,7 @@ A local gate makes the same check with its `Sonar = 'issues'` step.
 | Setting | Where | What it does |
 |---|---|---|
 | `GATE_LIBRARY` | user environment | the library a repository's `gate.ps1` runs |
-| `GATE_STATE_ROOT` | environment (process, else User) | where the slot, queue and records live; defaults to `gate-state` under `%LOCALAPPDATA%\Temp`. Set it as a User variable so a gate started from a terminal or a scheduled task writes to the same place |
+| `GATE_STATE_ROOT` | environment (process, else User) | required: where the slot, queue and records live, a folder in the account's temp tree. A `%VAR%` in it is expanded. A gate with none set fails, naming it. Set it as a User variable so a gate started from a terminal or a scheduled task writes to the same place |
 | `GATE_OWNER_VARIABLE` | environment | the name of the variable holding the gate's owner, for the queue |
 | `GATE_OWNER_PROCESS_VARIABLE` | environment | the name of the variable holding the owner's process id |
 | `GATE_ENVIRONMENT_DIRECTORY` | environment | the folder holding `<machine name>.environment.json` (the name `Environment.MachineName` gives), variables a gate sets per machine. A relative path is read against the folder the gate was started in; a folder that is absent fails the gate |

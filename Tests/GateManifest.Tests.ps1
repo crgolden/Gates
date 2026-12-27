@@ -21,6 +21,7 @@ BeforeAll {
     . (Join-Path $script:library 'GateSteps.ps1')
     . (Join-Path $script:library 'GateDependencies.ps1')
     . (Join-Path $script:library 'GateSettings.ps1')
+    . (Join-Path $script:library 'GateSlot.ps1')
     . (Join-Path $script:library 'GateManifest.ps1')
     . (Join-Path $script:library 'Testing\Generated.ps1')
     $script:files = @{}
@@ -48,6 +49,16 @@ BeforeAll {
     Mock Start-GateScriptJob { [pscustomobject]@{ Command = $Command } }
     Mock Receive-GateJob { }
     Mock Install-GateModule { throw [InvalidOperationException]::new() }
+    Mock Get-GateChildName { throw [InvalidOperationException]::new() }
+    Mock Write-GateFileText { throw [InvalidOperationException]::new() }
+    Mock Write-GateFileInPlace { throw [InvalidOperationException]::new() }
+    Mock Open-GateLockFile { throw [InvalidOperationException]::new() }
+    Mock Lock-GateFile { throw [InvalidOperationException]::new() }
+    Mock Wait-GateFileLock { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
+    Mock Get-GateProcess { throw [InvalidOperationException]::new() }
+    Mock Get-GateAccountName { throw [InvalidOperationException]::new() }
+    Mock Expand-GateVariableText { $Text }
     Mock Publish-GateLine { }
     function Get-GateOutputDirectory([string]$repo) { }
     function Get-GateCheckoutKey([string]$Checkout) { }
@@ -404,6 +415,7 @@ Describe 'Initialize-ManifestRun' {
         Mock Set-GateFolder { $script:folder = $Path }
         Mock Get-ManifestEntryProblem { }
         Mock Get-ManifestDependencyFailure { }
+        Mock Get-GateStateRoot { }
     }
     BeforeEach {
         $script:set = @{}
@@ -426,6 +438,18 @@ Describe 'Initialize-ManifestRun' {
         Mock Get-ManifestDependencyFailure { $script:unmet }
         (Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo).Failure | Should -Be $script:unmet
         Should -Not -Invoke Set-GateFolder
+    }
+    It 'must-fail: a run with nowhere to keep its state stops, naming why' {
+        $script:unnamed = Get-Word
+        Mock Get-GateStateRoot { throw $script:unnamed }
+        (Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo).Failure | Should -Be ($script:manifestNoStateRootFormat -f $script:unnamed)
+    }
+    It 'must-expand: a variable named inside a path variable''s value, before the path is made full' {
+        $written, $script:expanded = (Get-Word), (Get-Word)
+        $script:set[$script:gateStateVariable] = $written
+        Mock Expand-GateVariableText { $script:expanded } -ParameterFilter { $Text -ceq $written }
+        $null = Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo
+        $script:set[$script:gateStateVariable] | Should -Be (Join-Path $script:caller $script:expanded)
     }
     It 'must-set: a run pins the time zone, fills each unset manifest variable and enters the repo' {
         (Initialize-ManifestRun -Manifest $script:manifest -RepoPath $script:repo).Failure | Should -BeNullOrEmpty

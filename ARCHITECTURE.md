@@ -20,7 +20,7 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   | `GateFileWriteIO.ps1` | the filesystem adapter's changes: a file written, copied, moved or removed, a folder created or emptied, a lock file opened, locked or waited on, and the tree removal (`Remove-GateTree`, which unlinks read-only and open files) |
   | `GateGitIO.ps1` | the git adapter: the repo's file list (`Get-GateRepoFile`) and one git command's output and exit code, with its error stream dropped (`Invoke-GateGit`) or kept (`Invoke-GateGitWithError`) |
   | `GateProcessIO.ps1` | the process adapter: a program started hidden to outlive its caller, its process handed back (`Start-GateHiddenProcess`), a process read, its exit as a task (`Wait-GateProcessExit`) or the process stopped (`Stop-GateProcess`), the machine's processors and this process's age read, an application's path on `PATH` (`Find-GateCommandPath`), one command's output and exit code with its error stream dropped (`Invoke-GateCommand`) or kept (`Invoke-GateCommandWithError`), one command's output streamed to the caller (`Invoke-GateNative`), the action the engine runs after each command lookup read (`Get-GateCommandLookupAction`) or set (`Set-GateCommandLookupAction`), and a script run in its own `pwsh` with every stream sent to a log and each line published on the information stream as it arrives, so a catalog's per-rule timing shows while it runs (`Invoke-GateScriptToLog`) |
-  | `GateVariableIO.ps1` | the environment adapter: one variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the whole environment read (`Get-GateVariableTable`), and the names of the variables that hold a path |
+  | `GateVariableIO.ps1` | the environment adapter: one variable read (`Get-GateVariable`, `Get-GateScopedVariable`) or written (`Set-GateVariable`), the variables named inside a value expanded (`Expand-GateVariableText`), the whole environment read (`Get-GateVariableTable`), and the names of the variables that hold a path |
   | `GateFolderIO.ps1` | the folder adapter: the current folder read (`Get-GateFolder`), set (`Set-GateFolder`), entered (`Enter-GateFolder`) or left (`Exit-GateFolder`), and the temp folder named (`Get-GateTempFolder`) |
   | `GateRunspaceIO.ps1` | the runspace adapter: a script run in a fresh runspace of this process with each record it writes sent to a writer as one JSON text a line and its exit code returned (`Invoke-GateRunspaceRelay`), a module listed, imported or installed, Pester and the analyzer invoked, a runspace readied with modules imported ahead of a probe (`Add-GateWarmRunspace`), a command the loader scripts it is handed define run on a thread of its own (`Start-GateScriptJob`) and its output waited for, a failure thrown (`Receive-GateJob`) |
   | `GateCommand.ps1` | a body run under the variables a caller hands it, each restored once the body ends, a throw included (`Use-GateVariable`), or in a folder it leaves again (`Use-GateFolder`); a command run in a folder under handed variables with its lines returned (`Invoke-GateCommandInFolder`) or its output streamed (`Invoke-GateStreamedCommand`); one git command's output as a single trimmed value, none when it fails or prints nothing (`Get-GateGitValue`) |
@@ -45,7 +45,7 @@ use it; [SCHEMA.md](SCHEMA.md) covers the files it writes outside a checkout.
   `-Only` run to `Invoke-ProbeClient.ps1`, which loads only the client (`GateProbeClient.ps1`) and its adapters and
   sends the run over a named pipe only this account can open (`GatePipeIO.ps1`) to the session's host,
   `Invoke-ProbeHost.ps1` (`Connect-ProbeHost`). The host records itself, its process id, start time and pipe, in one
-  file per owner and library root in the account's temp folder (`Write-ProbeHostRecord`), once its first pipe is
+  file per owner and library root under the state root (`Write-ProbeHostRecord`), once its first pipe is
   open. The client attaches when that record names a running process on its own pipe, and otherwise starts a host
   hidden in the temp folder, first stopping a recorded host on another pipe, the one an edit to the host's code left
   behind (`Get-ProbeHostRunning`). Neither wait has a deadline: the client's connect waits until the host answers or
@@ -229,7 +229,9 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 - **Readiness is the tree id, never the fingerprints.** The record holds `tree`, the id of the tree git would commit
   from the checkout, untracked files included and `treeExcludedPathspecs` (`gate-settings.json`) left out:
   `Get-GateTreeId` runs `git add -A` and `git write-tree` against a copy of the checkout's index, so the checkout's
-  own index is never touched. A reader compares that id with the tree as it is now; a record with no `tree` is
+  own index is never touched. A run whose `GATE_RUN_KIND` is set also writes its objects under its scratch folder and
+  only reads the repository's (`Get-GateTreeEnvironment`), since the triage account may not write there; any other run
+  writes them to the repository, where a reader can diff two recorded trees. A reader compares that id with the tree as it is now; a record with no `tree` is
   stale.
 - **A rerun catalog scans only the changed files unless its rule code changed.** `Get-CatalogScanScope` scans the
   whole repo when the code-style catalog's entry script, a `CodeStyleRules` file, `Shared/ScanScopeHelper.ps1` or
