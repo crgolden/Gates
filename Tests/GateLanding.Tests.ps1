@@ -25,6 +25,7 @@ BeforeAll {
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
     Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Expand-GateVariableText { throw [InvalidOperationException]::new() }
     Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
     Mock Exit-GateFolder { throw [InvalidOperationException]::new() }
     Mock Invoke-GateNative { throw [InvalidOperationException]::new() }

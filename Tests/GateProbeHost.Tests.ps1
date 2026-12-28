@@ -41,6 +41,7 @@ BeforeAll {
     Mock Get-GateProcess { throw [InvalidOperationException]::new() }
     Mock Wait-GateProcessExit { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
 }
 

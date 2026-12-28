@@ -533,61 +533,6 @@ Describe 'Taking the slot' {
     }
 }
 
-Describe 'Invoke-SlotFreeStep' {
-    BeforeAll {
-        Mock Get-GateSlotDirectory { $script:slotDirectory }
-        function Save-GateRun([string]$verdict) { throw [InvalidOperationException]::new() }
-        Mock Save-GateRun { }
-        Mock Write-GateQueueNext { $script:handed.Add($script:handMark) }
-    }
-    BeforeEach {
-        $script:slotDirectory = Get-Folder
-        $script:handed = [Collections.Generic.List[string]]::new()
-        $script:handMark = Get-Word
-        $script:gateSlotReleased = $false
-        $script:owner = Get-Word
-        $script:gateSlot = Enter-GateSlot -Owner $script:owner
-    }
-    AfterEach {
-        Exit-GateSlot -Slot $script:gateSlot
-        $script:gateSlot = $null
-    }
-    It 'must-free: the gate slot for the step, holding the mutation slot, and takes the gate slot back' {
-        $script:seen = $null
-        Invoke-SlotFreeStep -Step {
-            $script:seen = [pscustomobject]@{
-                Gate     = Get-GateSlotHolder
-                Mutation = Get-GateSlotHolder -Name $script:mutationSlotName
-                Released = $script:gateSlotReleased
-            }
-        }
-        $script:seen.Gate | Should -BeNullOrEmpty
-        $script:seen.Mutation.owner | Should -Be ($script:mutationOwnerFormat -f $script:owner)
-        $script:seen.Released | Should -BeTrue
-        (Get-GateSlotHolder).owner | Should -Be $script:owner
-        Get-GateSlotHolder -Name $script:mutationSlotName | Should -BeNullOrEmpty
-        $script:gateSlotReleased | Should -BeFalse
-        $script:handed | Should -Be $script:handMark
-    }
-    It 'must-take: the gate slot back when the step throws' {
-        { Invoke-SlotFreeStep -Step { throw [OperationCanceledException]::new() } } | Should -Throw -ExceptionType ([OperationCanceledException])
-        (Get-GateSlotHolder).owner | Should -Be $script:owner
-        Get-GateSlotHolder -Name $script:mutationSlotName | Should -BeNullOrEmpty
-    }
-    It 'must-wait: for a held mutation slot and for the gate slot''s held return with a blocking take each' {
-        Mock Lock-GateFile { $false }
-        Invoke-SlotFreeStep -Step { }
-        Should -Invoke Wait-GateFileLock -Times @($script:mutationSlotName, $script:gateSlotName).Count -Exactly
-    }
-    It 'must-refuse: to run the step while a holder that cannot be waited on holds the mutation slot, naming it' {
-        Mock Open-GateLockFile { $null } -ParameterFilter { $Path -eq (Join-Path $script:slotDirectory ($script:mutationSlotName + $script:slotLockSuffix)) }
-        $script:ran = $false
-        { Invoke-SlotFreeStep -Step { $script:ran = $true } } | Should -Throw -ExpectedMessage ([WildcardPattern]::Escape(($script:slotUnwaitable -f $script:mutationSlotName, $script:noHolderRecord)))
-        $script:ran | Should -BeFalse
-        (Get-GateSlotHolder).owner | Should -Be $script:owner
-    }
-}
-
 Describe 'Enter-SessionProbeLock' {
     BeforeAll {
         Mock Publish-GateLine { }

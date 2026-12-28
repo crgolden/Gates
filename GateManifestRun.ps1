@@ -137,11 +137,7 @@ function Invoke-ManifestKindStep($Step, [hashtable]$Tokens) {
         Test-PublishCommandLine $name (Join-Path $Tokens.repo $Tokens.workflow) ([string]$Step.PublishCommand.App) $folder (Expand-ManifestToken -Text ([string]$Step.PublishCommand.Messages) -Tokens $Tokens)
         return
     }
-    if ($Step.Mutation) {
-        $mutationStep, $mutationTokens = $Step, $Tokens
-        Invoke-SlotFreeStep -Step { Invoke-ManifestMutation -Step $mutationStep -Tokens $mutationTokens }
-        return
-    }
+    if ($Step.Mutation) { Invoke-ManifestMutation -Step $Step -Tokens $Tokens; return }
     if ($Step.JsonSchema) {
         Test-JsonSchemaStep -Name $name -RepoPath $Tokens.repo -Patterns @($Step.JsonSchema) -Files @($script:gateManifest.Keys)
         return

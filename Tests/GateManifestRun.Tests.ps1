@@ -39,6 +39,7 @@ BeforeAll {
     Mock Invoke-GateStreamedCommand { throw [InvalidOperationException]::new() }
     Mock Get-GateChildDirectory { throw [InvalidOperationException]::new() }
     Mock Set-GateVariable { throw [InvalidOperationException]::new() }
+    Mock Expand-GateVariableText { throw [InvalidOperationException]::new() }
     Mock Get-GateVariable { throw [InvalidOperationException]::new() }
     Mock Get-GateScopedVariable { throw [InvalidOperationException]::new() }
     Mock Enter-GateFolder { throw [InvalidOperationException]::new() }
@@ -77,7 +78,6 @@ BeforeAll {
     function Install-PlaywrightBrowser([string]$name, [scriptblock]$dryRun, [scriptblock]$install) { }
     function Test-PublishCommandLine([string]$name, [string]$workflowPath, [string]$app, [string]$workingDirectory, [string]$messagesPath) { }
     function Test-JsonSchemaStep([string]$Name, [string]$RepoPath, [string[]]$Patterns, [string[]]$Files) { }
-    function Invoke-SlotFreeStep([scriptblock]$Step) { & $Step }
     function Invoke-StoppedGateBody([scriptblock]$Body) {
         try { & $Body }
         catch [OperationCanceledException] { $null = $_ }
@@ -463,14 +463,6 @@ Describe 'a mutation step' {
         Invoke-ManifestStepBody -Step $script:checked -Tokens $script:tokens -State @{}
         $script:stops | Should -Be "$($script:checked.Name) $($script:strykerNoUploader)"
         $script:commands | Should -BeNullOrEmpty
-    }
-    It 'must-free: Stryker runs with the gate slot given back, so a peer''s gate runs beside the mutation run' {
-        $script:freed = Get-Word
-        Mock Invoke-SlotFreeStep { $script:commands.Add($script:freed); & $Step }
-        Invoke-ManifestStepBody -Step (Get-MutationStep -Dashboard $false) -Tokens $script:tokens -State @{}
-        $freed, $stryker = $script:commands
-        $freed | Should -Be $script:freed
-        $stryker.Folder | Should -Be (Join-Path $TestDrive $script:folder)
     }
     It 'control: a run with no dashboard uploads nothing' {
         Invoke-ManifestStepBody -Step (Get-MutationStep -Dashboard $false) -Tokens $script:tokens -State @{}

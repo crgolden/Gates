@@ -141,7 +141,7 @@ function Get-ConstantAliasRow([object[]]$Entries, [scriptblock]$ReadLines) {
 
 function Get-EmptyStringRow([object[]]$Entries, [scriptblock]$ReadLines) {
     foreach ($entry in $Entries) {
-        if ($script:emptyStringFileExtensions -notcontains $entry.File.Extension) { continue }
+        if ($script:emptyStringFileExtensions -notcontains $entry.File.Extension -or (Test-VendoredStylePath -Path $entry.File.FullName)) { continue }
         foreach ($finding in @(Get-EmptyStringFileFinding -Lines @(& $ReadLines $entry) -Extension $entry.File.Extension)) { ConvertTo-RuleFindingRow -Entry $entry -RuleNumber $script:emptyStringRule -Finding $finding }
     }
 }

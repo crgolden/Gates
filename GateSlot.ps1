@@ -8,7 +8,6 @@ $script:gateSlotTokenVariable = 'GATE_SLOT_TOKEN'
 $script:probeLockHeldVariable = 'GATE_PROBE_LOCK_HELD'
 $script:probeLockHeldValue = '1'
 $script:gateSlotName = 'gate-slot'
-$script:mutationSlotName = 'mutation-slot'
 $script:slotRecordSuffix = '.json'
 $script:slotLockSuffix = '.lock'
 $script:gateQueueFile = 'gate-queue.json'
@@ -18,8 +17,6 @@ $script:gateHandoverFile = 'gate-handover.json'
 $script:gateHandoverKeys = @('from', 'to', 'since', 'delivered')
 $script:gateSlot = $null
 $script:probeLockPrefix = 'probe-'
-$script:gateUnnamedOwnerFormat = 'gate ({0}, owner {1})'
-$script:mutationOwnerFormat = 'mutation step of {0}'
 $script:slotUnwaitable = "this account's {0} is held by {1}, which opened its lock with no sharing, so it cannot be waited on"
 $script:probeOwnerFormat = 'probe of session {0}'
 $script:probeWaitLine = "PROBE: waiting for this session's earlier probe to end"
@@ -159,31 +156,6 @@ function Enter-GateSlot([string]$Owner, [string]$Name = $script:gateSlotName, [s
     $slot | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
     $slot | Add-Member -NotePropertyName Name -NotePropertyValue $Name
     return $slot
-}
-
-function Invoke-SlotFreeStep([scriptblock]$Step) {
-    $held = $script:gateSlot
-    $owner = if ($held) { [string]$held.owner } else { $script:gateUnnamedOwnerFormat -f (Get-GateAccountName), (Get-GateOwner) }
-    if ($held) {
-        Exit-GateSlot -Slot $held
-        $script:gateSlot = $null
-        $script:gateSlotReleased = $true
-        Save-GateRun $script:gateRunningVerdict
-    }
-    try {
-        $mutation = Enter-GateSlot -Owner ($script:mutationOwnerFormat -f $owner) -Name $script:mutationSlotName -Wait
-        if ($null -eq $mutation) { throw ($script:slotUnwaitable -f $script:mutationSlotName, (Get-GateSlotHolderText -Name $script:mutationSlotName)) }
-        try { & $Step }
-        finally { Exit-GateSlot -Slot $mutation }
-    }
-    finally {
-        if ($held) {
-            $script:gateSlot = Enter-GateSlot -Owner $owner -Wait
-            if ($null -eq $script:gateSlot) { throw ($script:slotUnwaitable -f $script:gateSlotName, (Get-GateSlotHolderText)) }
-            $script:gateSlotReleased = $false
-            Save-GateRun $script:gateRunningVerdict
-        }
-    }
 }
 
 function Get-SessionProbeLockName([string]$SessionId) {

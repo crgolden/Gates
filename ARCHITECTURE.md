@@ -127,8 +127,7 @@ A step is a hashtable with a `Name` (the workflow step's own name) and exactly o
   browser this Playwright version lacks.
 - `PublishCommand = @{ App = '<name>'; Messages = '<path>' }`: the workflow's result-publishing line reaches its CLI.
 - `Mutation = @{ Folder; Config; Output; Dashboard }`: `dotnet stryker` in `Folder` on `Config`, writing to `Output`
-  (emptied first), outside the gate slot (`Invoke-SlotFreeStep`), one mutation run per account at a time. A
-  `Dashboard` run needs `STRYKER_DASHBOARD_API_KEY`, versions the report by the Sonar branch, and uploads it
+  (emptied first), under the gate slot like every step. A `Dashboard` run needs `STRYKER_DASHBOARD_API_KEY`, versions the report by the Sonar branch, and uploads it
   (`upload-stryker-report.mjs`).
 - `Pester = @{ Paths; Coverage; Report; Parallel; Isolated }`: every `*.Tests.ps1` under `Paths` in one `Invoke-Pester` run at
   the pinned version (`Invoke-PesterStep.ps1`), its files in parallel with a throttle of `Get-StepConcurrency`, or one
@@ -332,7 +331,7 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 ## The slot and the queue
 
 - **One gate runs per account at a time.** The holder locks byte 0 of `gate-slot.lock` for its life (`Lock-GateFile`),
-  so a crash frees it, and opens the file sharing read, write and delete, so a reader that opens it to test the lock
+  every step included however long it runs, so no gate starts beside one still going and a crash frees the slot, and opens the file sharing read, write and delete, so a reader that opens it to test the lock
   never blocks a take. A gate takes the slot without waiting; a take that waits tries the plain lock first, and only
   while another process holds it blocks (`Wait-GateFileLock`) until the operating system signals the holder's
   release, never polls. A holder that opened the file with no sharing reads as
@@ -354,8 +353,6 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
 - **A handover wakes nobody.** `Write-GateQueueNext` records it in `gate-handover.json`, undelivered. A reader of
   that record wakes the head, and the head's gate marks it delivered when it takes the slot
   (`Complete-GateHandover`).
-- **A slot-free step's take-back** (`Invoke-SlotFreeStep`) calls `Enter-GateSlot` directly, so the queue never
-  refuses it: it waits for whichever gate took the slot meanwhile.
 - **A gate record is replaced whole** (`Write-GateStagedFile`): written to a staging file, which then replaces the
   record (`Move-GateFileOver`) or takes its name. A record is read sharing delete (`Read-GateSharedText`), so the
   replace never waits on a reader, and a write that fails stops the gate at once.

@@ -431,6 +431,14 @@ Describe 'Get-EmptyStringRow' {
     It 'must-row: a file of an extension rule 1 reads (<_>)' -ForEach @($script:emptyStringFileExtensions) {
         (Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension ($_)) -ReadLines $script:readLines).Rule | Should -Be $script:emptyStringRule
     }
+    It 'must-row: a stylesheet of the app''s own under wwwroot' {
+        (Get-EmptyStringRow -Entries @(Get-Entry -Rel (Join-Path -Path $script:webRootFolder -ChildPath "$(Get-LowercaseToken)$script:cssExtension")) -ReadLines $script:readLines).Rule |
+            Should -Be $script:emptyStringRule
+    }
+    It 'control: a stylesheet under wwwroot\lib is vendored' {
+        Get-EmptyStringRow -Entries @(Get-Entry -Rel (Join-Path -Path $script:webRootFolder -ChildPath $script:libraryFolder -AdditionalChildPath "$(Get-LowercaseToken)$script:cssExtension")) -ReadLines $script:readLines |
+            Should -BeNullOrEmpty
+    }
     It 'control: a file of an extension rule 1 does not read' {
         Get-EmptyStringRow -Entries @(Get-ProductionEntry -Extension $script:unreadExtension) -ReadLines $script:readLines | Should -BeNullOrEmpty
     }

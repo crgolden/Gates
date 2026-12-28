@@ -21,7 +21,6 @@ fresh start. A path is long-path normalized once, where the root is read.
 |---|---|---|
 | `gate-slot.lock` | the gate holding the slot | empty; its holder opens it sharing read, write and delete and takes an exclusive lock on the byte range [0, 1) for the gate's life, so it is held exactly while the holder lives and a crash frees it. On Windows that lock is `LockFileEx`, and a reader tests it by reading byte 0, which is refused while it is held (a lock violation). On Linux it is an `fcntl` write record lock (`F_WRLCK`, `SEEK_SET`, start 0, length 1), which is advisory: a reader tests it with `F_GETLK` on the same range, never by reading. On Linux `flock` is not the lock: .NET takes a shared `flock` on every file it opens. On macOS the lock is an exclusive `flock` on the whole file, and a reader tests it with `flock(LOCK_SH \| LOCK_NB)` on a descriptor of its own |
 | `gate-slot.json` | the slot's holder | `owner`, `token`, `pid`, `processStartedAt` and `acquiredAt` (ISO 8601 UTC); a claim beside the lock, never the lock itself, naming its holder only while that pid runs with that start time |
-| `mutation-slot.lock`, `mutation-slot.json` | a mutation step | the same pair, for the one mutation run an account runs at a time |
 | `probe-<session>.lock`, `probe-<session>.json` | a probe | the same pair, so one owner's probes run in turn |
 | `<probe host key>.host.json` | a session's probe host | its `pid`, `processStartedAt` and `pipe`, one file per owner and library root |
 | `gate-queue.json` | `Join-GateQueue.ps1` | the ordered queue of owners waiting for the slot: per entry `sessionId` (the owner), `repo`, `joinedAt`, `pid` and `processStartedAt` (the owner's process, live only while both match; an entry another writer left without a `pid` is judged by its `sessionId` alone, and the head's expiry still passes it over), and `headSince` once it is first |
@@ -36,9 +35,8 @@ On Linux an `fcntl` lock belongs to the process, not the handle: two takes in on
 any descriptor of the lock file in the holder's process frees it, so a holder never opens its own lock file twice.
 
 A lock is the only liveness signal. A `.json` beside it says who took it, and is read only while its lock is held. A
-gate takes the slot without waiting and is refused while it is held; a slot-free step's mutation slot, the gate slot's
-return after it, and a probe lock wait for the holder's release, which the operating system signals when the holder
-closes the file or ends.
+gate takes the slot without waiting and is refused while it is held; a probe lock waits for the holder's release,
+which the operating system signals when the holder closes the file or ends.
 
 The two `records\` files are written whole to a staging file beside them, which then replaces the record. A reader
 opens a record sharing read, write and delete (on Windows, `FILE_SHARE_DELETE` with the others), so the replace

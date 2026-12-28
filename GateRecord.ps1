@@ -9,7 +9,6 @@ $script:gateProcessStartedAt = $null
 $script:gateRunRows = [Collections.Generic.List[object]]::new()
 $script:gateCurrentStep = $null
 $script:gateCurrentStepStartedAt = $null
-$script:gateSlotReleased = $false
 $script:gateLandingFile = $null
 $script:gateTree = $null
 $script:gateVerdictsLeaf = '{0}.{1}.json'
@@ -75,7 +74,6 @@ function Save-GateRun([string]$verdict) {
         processStartedAt = $script:gateProcessStartedAt
         currentStep = if ($running) { $script:gateCurrentStep } else { $null }
         currentStepStartedAt = if ($running) { $script:gateCurrentStepStartedAt } else { $null }
-        slotReleased = $running -and $script:gateSlotReleased
         machine     = Get-GateMachineName
         session     = (Get-GateOwner)
         fingerprint = $script:gateFingerprint

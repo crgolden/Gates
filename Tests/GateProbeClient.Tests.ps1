@@ -21,6 +21,7 @@ BeforeAll {
     $script:shown = [Collections.Generic.List[string]]::new()
     Mock Show-GateConsoleLine { $script:shown.Add($Text) }
     Mock Publish-GateLine { throw [InvalidOperationException]::new() }
+    Mock New-GateDirectory { throw [InvalidOperationException]::new() }
     Mock Write-GateFileText { throw [InvalidOperationException]::new() }
     Mock Move-GateFile { throw [InvalidOperationException]::new() }
     Mock Read-GateFileText { throw [InvalidOperationException]::new() }
