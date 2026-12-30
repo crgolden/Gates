@@ -124,6 +124,18 @@ if (`$env:COMPUTERNAME -eq '$(Get-UppercaseToken)') { }
     }
 }
 
+Describe 'Get-CodeStyleCatalog.ps1 -PathsFile' {
+    It 'must-run: every rule finishes with no finding when the only changed file no longer exists' {
+        $pathsFile = Join-Path $TestDrive (Get-LowercaseToken)
+        Write-Fixture $pathsFile @(Get-ScriptName)
+        $csv = Get-OutputPath
+
+        $run = Invoke-Catalog @{ RepoPath = $script:checkout; PathsFile = $pathsFile; FleetManifest = $script:manifest; Repo = $script:repo; OutputPath = $csv }
+
+        @(Import-Csv -LiteralPath $csv) | Should -BeNullOrEmpty -Because ($run.Lines -join [Environment]::NewLine)
+    }
+}
+
 Describe 'Get-CodeStyleCatalog.ps1 refusals and exit codes' {
     It 'must-fail: -Only naming a rule with a finding exits 1' {
         (Invoke-Catalog @{ RepoPath = $script:checkout; Only = $script:machineBranchRule; OutputPath = (Get-OutputPath) }).Code | Should -Be $script:commandFailed

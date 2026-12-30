@@ -412,10 +412,10 @@ $script:styleCatalogFileEntryRules = @($script:emptyStringRule, $script:testData
     $script:hostOutputRule, $script:constantAliasRule)
 $script:styleCatalogDirectoryEntryRules = @($script:testLanguageRule, $script:testTierRule, $script:testSkipRule, $script:onePlaceRule, $script:retiredWordRule)
 Invoke-TimedPhase -Phase $script:styleCatalogEntryPhase -Body {
-    $script:defaultEntries = if ($script:styleCatalogFileEntryRules | Where-Object { $Rule -contains $_ }) { Get-RuleEntry }
-    $script:directoryEntries = if ($script:styleCatalogDirectoryEntryRules | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly }
-    $script:defaultLookup = if ($PathsFile -and $Rule -contains $script:unitIsolationRule) { Get-RuleEntry -WholeRepo } else { $script:defaultEntries }
-    $script:directoryLookup = if ($PathsFile -and $Rule -contains $script:testTierRule) { Get-RuleEntry -DirectoriesOnly -WholeRepo } else { $script:directoryEntries }
+    $script:defaultEntries = @(if ($script:styleCatalogFileEntryRules | Where-Object { $Rule -contains $_ }) { Get-RuleEntry })
+    $script:directoryEntries = @(if ($script:styleCatalogDirectoryEntryRules | Where-Object { $Rule -contains $_ }) { Get-RuleEntry -DirectoriesOnly })
+    $script:defaultLookup = @(if ($PathsFile -and $Rule -contains $script:unitIsolationRule) { Get-RuleEntry -WholeRepo } else { $script:defaultEntries })
+    $script:directoryLookup = @(if ($PathsFile -and $Rule -contains $script:testTierRule) { Get-RuleEntry -DirectoriesOnly -WholeRepo } else { $script:directoryEntries })
 }
 
 $entryRules = @(
