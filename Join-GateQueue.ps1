@@ -30,6 +30,7 @@ $script:queueUnnamedProcessId = 0
 if ([string]::IsNullOrWhiteSpace($SessionId)) { $SessionId = Get-GateOwner }
 if ($OwnerProcessId -le $script:queueUnnamedProcessId) { $OwnerProcessId = [int](Get-GateOwnerProcessId) }
 
+Update-GateQueue
 if ($Leave) {
     $head, $null = @(Get-GateQueue)
     $wasHead = $null -ne $head -and [string]::Equals([string]$head.sessionId, $SessionId, [StringComparison]::OrdinalIgnoreCase)

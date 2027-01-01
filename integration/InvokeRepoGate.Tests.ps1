@@ -105,6 +105,7 @@ Describe 'A manifest repo''s gate.ps1 through the gate library' {
                 GATE_ENVIRONMENT_DIRECTORY  = $script:machineEnvironment
                 GATE_SLOT_TOKEN             = $null
                 GATE_OWNER_VARIABLE         = $null
+                GATE_QUEUE_COMMAND          = $null
                 GATE_OWNER_PROCESS_VARIABLE = $null
                 GATE_RUN_KIND               = $null
             }

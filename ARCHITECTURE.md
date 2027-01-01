@@ -350,6 +350,19 @@ gate follows CI by its step names, and a dropped step fails the run instead of l
   `Resolve-GateSlotForGate`, so every launch obeys it). A gate with no owner is never queued. `Resolve-GateQueueHead`
   drops a head first for longer than `queueHeadExpirySeconds`, whatever keeps it from its turn; it may join again at
   the back.
+- **A queue service may keep the order.** `GATE_QUEUE_COMMAND` names a program the library runs with one action:
+  `list`, `join --session <id> --repository <repo>`, `leave --session <id>`,
+  `expire --session <id> --head-since <moment>`, `start --repository <repo> [--session <id>]` or `hand-over`. No action
+  carries an order, so a join never undoes a move made in the service. The program exits 0 and prints
+  `{"queue": {"active": <run or null>, "waiting": [{"sessionId", "repository", "joinedAt", "headSince"}]}}`, and
+  `Save-GateQueueAnswer` rewrites `gate-queue.json` in that order, each entry keeping the process this machine recorded
+  for it. Every other reader of the queue keeps reading that file.
+- **The file decides when the service does not answer.** Each action is made in the file first, so a program that is
+  missing, exits nonzero or prints no queue leaves the library working from the last order it was given, and one line
+  says so (`Send-GateQueueAction`).
+- **This machine corrects the service on what only it can see** (`Update-GateQueue`, before each decision): it sends a
+  leave for an owner whose process ended, and a hand-over for a run the service lists while the slot is free, as after
+  a gate that crashed.
 - **A handover wakes nobody.** `Write-GateQueueNext` records it in `gate-handover.json`, undelivered. A reader of
   that record wakes the head, and the head's gate marks it delivered when it takes the slot
   (`Complete-GateHandover`).

@@ -250,10 +250,33 @@ def {0}{1}():
         $script:pySourceClose = (@'
 """
 '@)
-        function Get-PyRow([string[]]$Lines, [string]$Area = $script:scanUnitArea) {
+        $script:pyKatModule = "$(Get-First $script:knownAnswerFileWords)$(Get-LowercaseToken)"
+        function Get-PyRow([string[]]$Lines, [string]$Area = $script:scanUnitArea, [string]$Module = $script:pyModule) {
             $repo = Get-LowercaseToken
-            Invoke-TestDataFileScan -Repo $repo -Rel (Join-Path -Path $repo -ChildPath (Get-Last $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$script:pyModule$script:pythonModuleExtension") -Area $Area -Extension $script:pythonModuleExtension -Lines $Lines -RawMap $null -Contexts $null
+            Invoke-TestDataFileScan -Repo $repo -Rel (Join-Path -Path $repo -ChildPath (Get-Last $script:pythonTestFolders) -AdditionalChildPath "$script:pythonTestPrefix$Module$script:pythonModuleExtension") -Area $Area -Extension $script:pythonModuleExtension -Lines $Lines -RawMap $null -Contexts $null
         }
+        function Get-PyKatRow([string]$Value) {
+            Get-PyRow -Module $script:pyKatModule -Lines @($script:pyTest, (@'
+    assert {0}.{1}() == '{2}'
+'@ -f $script:pyModule, $script:pyCall, $Value))
+        }
+        function Get-PyKatSourceRow([string]$Value) {
+            Get-PyRow -Module $script:pyKatModule -Lines @($script:pyTest, $script:pySourceOpen, (@'
+{0} = '{1}'
+'@ -f $script:pyCall, $Value), $script:pySourceClose)
+        }
+    }
+    It 'control: a vector in a Python crypto test is a known-answer constant' {
+        Get-PyKatRow -Value (Get-HexToken) | Should -BeNullOrEmpty
+    }
+    It 'must-fire: an ordinary literal in a Python crypto test goes to triage' {
+        (Get-PyKatRow -Value (Get-LowercaseToken)).Disposition | Should -Be $script:needsTriageDisposition
+    }
+    It 'control: a vector inside a fixture source block of a Python crypto test is a known-answer constant' {
+        Get-PyKatSourceRow -Value (Get-HexToken) | Should -BeNullOrEmpty
+    }
+    It 'must-fire: an ordinary literal inside a fixture source block of a Python crypto test goes to triage' {
+        (Get-PyKatSourceRow -Value (Get-LowercaseToken)).Disposition | Should -Be $script:needsTriageDisposition
     }
     It 'must-fire: a magic string in a Python unit test' {
         (Get-PyRow -Lines @($script:pyTest, $script:pyAssert)).Category | Should -Be $script:magicStringCategory

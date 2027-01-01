@@ -278,6 +278,122 @@ Describe 'Join-GateQueue and Remove-FromGateQueue' {
     }
 }
 
+Describe 'The queue command' {
+    BeforeAll {
+        Mock Get-GateSlotHolder { $script:holder }
+        Mock Expand-GateVariableText { $Text }
+        Mock Publish-GateLine { $script:lines.Add($Text) }
+        Mock Invoke-GateCommand {
+            $script:sent.Add("$Command $($Arguments -join ' ')")
+            [pscustomobject]@{ ExitCode = $script:exitCode; Output = [string[]]@($script:printed) }
+        }
+        function ConvertTo-Run([string]$Id, [string]$HeadSince) {
+            [ordered]@{ sessionId = $Id; repository = Get-Name; joinedAt = Get-Word; headSince = $HeadSince }
+        }
+        function Use-Answer([object[]]$Waiting, $Active) {
+            $script:printed = ConvertTo-FixtureJson ([ordered]@{ queue = [ordered]@{ active = $Active; waiting = @($Waiting) }; failure = $null })
+        }
+        function Get-Saved { @(Get-GateQueue -IsLive { $true }) }
+    }
+    BeforeEach {
+        $script:program, $script:argument = (Get-Word), (Get-Word)
+        $script:variables = @{ $script:gateStateVariable = Get-Folder; $script:gateQueueCommandVariable = ConvertTo-FixtureJson -InputObject @($script:program, $script:argument) }
+        $script:call = "$script:program $script:argument"
+        $script:sent = [Collections.Generic.List[string]]::new()
+        $script:lines = [Collections.Generic.List[string]]::new()
+        $script:exitCode = $script:queueCommandSucceeded
+        $script:holder = $null
+        $script:me, $script:other = (Get-Word), (Get-Word)
+        Use-Answer
+    }
+    It 'must-send: one action after the program''s own arguments' {
+        $null = Send-GateQueueAction -Action $script:queueActionLeave -Arguments @($script:queueOptionSession, $script:me)
+        $script:sent | Should -Be "$script:call $script:queueActionLeave $script:queueOptionSession $script:me"
+    }
+    It 'control: nothing is sent and nothing is said while no command is named' {
+        $script:variables.Remove($script:gateQueueCommandVariable)
+        Send-GateQueueAction -Action $script:queueActionList | Should -BeNullOrEmpty
+        Should -Not -Invoke Invoke-GateCommand
+        Should -Not -Invoke Publish-GateLine
+    }
+    It 'must-refuse: a setting that names no program' {
+        $script:variables[$script:gateQueueCommandVariable] = ConvertTo-FixtureJson -InputObject @($null)
+        { Get-GateQueueCommand } | Should -Throw -ExpectedMessage ($script:queueCommandUnnamed -f $script:gateQueueCommandVariable)
+    }
+    It 'must-save: the service''s order, each entry keeping the process recorded here' {
+        Set-GateQueue -Entries @((ConvertTo-Entry $script:other $null), (ConvertTo-Entry $script:me $null))
+        Use-Answer -Waiting @((ConvertTo-Run $script:me (Get-Moment)), (ConvertTo-Run $script:other $null))
+        $null = Send-GateQueueAction -Action $script:queueActionList
+        Get-Saved | ForEach-Object { "$($_.sessionId) $($_.pid) $($_.headSince)" } | Should -Be @("$script:me $PID $(Get-Moment)", "$script:other $PID ")
+    }
+    It 'must-keep: this account''s own order when the command fails, saying so' {
+        Set-GateQueue -Entries @(ConvertTo-Entry $script:other $null)
+        $script:exitCode, $script:printed = (Get-GeneratedNumber), (Get-Word)
+        Send-GateQueueAction -Action $script:queueActionList | Should -BeNullOrEmpty
+        (Get-Saved).sessionId | Should -Be $script:other
+        $script:lines | Should -Be ($script:queueCommandUnanswered -f $script:queueActionList, $script:printed)
+    }
+    It 'must-keep: this account''s own order when the program cannot start' {
+        Set-GateQueue -Entries @(ConvertTo-Entry $script:other $null)
+        $script:failure = [InvalidOperationException]::new((Get-Word))
+        Mock Invoke-GateCommand { throw $script:failure }
+        Send-GateQueueAction -Action $script:queueActionList | Should -BeNullOrEmpty
+        (Get-Saved).sessionId | Should -Be $script:other
+        $script:lines | Should -Be ($script:queueCommandUnanswered -f $script:queueActionList, $script:failure.Message)
+    }
+    It 'must-keep: this account''s own order when the answer holds no queue' {
+        Set-GateQueue -Entries @(ConvertTo-Entry $script:other $null)
+        $script:printed = ConvertTo-FixtureJson @{ failure = Get-Word }
+        Send-GateQueueAction -Action $script:queueActionList | Should -BeNullOrEmpty
+        (Get-Saved).sessionId | Should -Be $script:other
+    }
+    It 'must-place: a joining session where the service puts it' {
+        Use-Answer -Waiting @((ConvertTo-Run $script:me $null), (ConvertTo-Run $script:other $null))
+        Set-GateQueue -Entries @(ConvertTo-Entry $script:other $null)
+        $repo = Get-Name
+        Join-GateQueue -SessionId $script:me -Repo $repo -ProcessId $PID | Should -Be $script:queueFirstPlace
+        $script:sent | Should -Be "$script:call $script:queueActionJoin $script:queueOptionSession $script:me $script:queueOptionRepository $repo"
+    }
+    It 'must-send: a leave for an owner whose process ended, then ask for the order' {
+        $ended = ConvertTo-Entry $script:other $null
+        $ended.processStartedAt = [DateTimeOffset]::MinValue.ToString($script:gateMomentFormat)
+        Set-GateQueue -Entries @($ended)
+        Update-GateQueue
+        $script:sent | Should -Be @("$script:call $script:queueActionLeave $script:queueOptionSession $script:other", "$script:call $script:queueActionList")
+    }
+    It 'must-send: a hand-over for a run the service lists while the slot is free' {
+        Use-Answer -Active ([ordered]@{ sessionId = $script:other; repository = Get-Name; startedAt = Get-Word })
+        Update-GateQueue
+        $script:sent | Should -Be @("$script:call $script:queueActionList", "$script:call $script:queueActionHandOver")
+    }
+    It 'control: a run the service lists while a gate holds the slot is left running' {
+        $script:holder = [pscustomobject]@{ owner = $script:other }
+        Use-Answer -Active ([ordered]@{ sessionId = $script:other; repository = Get-Name; startedAt = Get-Word })
+        Update-GateQueue
+        $script:sent | Should -Be "$script:call $script:queueActionList"
+    }
+    It 'must-refuse: a session the operator moved another in front of' {
+        Set-GateQueue -Entries @((ConvertTo-Entry $script:me (Get-Moment)), (ConvertTo-Entry $script:other $null))
+        $moved = ConvertTo-Run $script:other (Get-Moment)
+        Use-Answer -Waiting @($moved, (ConvertTo-Run $script:me $null))
+        Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry | Should -Be ($script:queueBehindRefusal -f $script:other, $moved.joinedAt, $moved.headSince)
+    }
+    It 'must-send: an expiry for a head that never took the slot, naming when it became first' {
+        $since = Get-Ago ($script:expirySeconds + $script:expirySeconds)
+        Use-Answer -Waiting @((ConvertTo-Run $script:other $since), (ConvertTo-Run $script:me $null))
+        $null = Get-GateQueueRefusal -SessionId $script:me -Now $script:now -Expiry $script:expiry
+        $script:sent | Should -Be @("$script:call $script:queueActionList", "$script:call $script:queueActionExpire $script:queueOptionSession $script:other $script:queueOptionHeadSince $since")
+    }
+    It 'must-keep: the time the service gives the next head when the slot is handed over' {
+        $since = Get-Ago $script:expirySeconds
+        Use-Answer -Waiting @(ConvertTo-Run $script:other $since)
+        Write-GateQueueNext -Now $script:now -From $script:me
+        $script:sent | Should -Be "$script:call $script:queueActionHandOver"
+        (Get-Saved).headSince | Should -Be $since
+        (Get-GateHandover).to | Should -Be $script:other
+    }
+}
+
 Describe 'Write-GateQueueNext' {
     BeforeAll {
         Mock Set-GateQueue { $script:saved.Add(@($Entries)) }
@@ -286,6 +402,7 @@ Describe 'Write-GateQueueNext' {
         Mock Get-GateHandoverPath { $script:handoverPath }
     }
     BeforeEach {
+        $script:variables = @{}
         $script:saved = [Collections.Generic.List[object]]::new()
         $script:handovers = [Collections.Generic.List[object]]::new()
         $script:lines = [Collections.Generic.List[string]]::new()
@@ -415,10 +532,13 @@ Describe 'Taking the slot' {
         Mock Get-GateQueueRefusal { $null }
         Mock Remove-FromGateQueue { $script:left.Add($script:leaveMark) }
         Mock Write-GateQueueNext { }
+        Mock Send-GateQueueAction { $script:started.Add("$Action $Arguments"); $script:order }
     }
     BeforeEach {
         $script:slotDirectory = Get-Folder
         $script:left = [Collections.Generic.List[string]]::new()
+        $script:started = [Collections.Generic.List[string]]::new()
+        $script:order = $null
         $script:leaveMark = Get-Word
         $script:variables = @{}
         $script:owner, $script:repo = (Get-Word), (Get-Name)
@@ -504,6 +624,14 @@ Describe 'Taking the slot' {
         $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
         $script:resolved.Slot | Should -Not -BeNullOrEmpty
         $script:left | Should -Be $script:leaveMark
+    }
+    It 'must-send: the start of a run to the queue service, which takes its owner off the queue itself' {
+        $owner, $ownerVariable = (Get-Word), (Get-Name)
+        $script:variables = @{ $script:gateOwnerVariable = $ownerVariable; $ownerVariable = $owner }
+        $script:order = @{ (Get-Word) = Get-Word }
+        $script:resolved = Resolve-GateSlotForGate -Repo $script:repo
+        $script:started | Should -Be "$script:queueActionStart $script:queueOptionRepository $script:repo $script:queueOptionSession $owner"
+        Should -Not -Invoke Remove-FromGateQueue
     }
     Context 'while one holds the slot' {
         BeforeEach { $script:held = Enter-GateSlot -Owner $script:owner }

@@ -2047,6 +2047,7 @@ function Search-PyLiteralRow($Repo, [string]$Rel, [string]$Area, [string[]]$Line
     }
     if (-not (Test-PyDataLiteral -Literal $Literal -Lines $Lines -LineText $lineText)) { return }
     $category, $disposition = Get-LiteralDisposition -literal ($script:quotedTextFormat -f $Literal.Text) -isNumeric $false -relPath $Rel
+    if ($disposition -like $script:keepDispositionPattern) { return }
     ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $Literal.Line -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $lineText
 }
 
@@ -2057,6 +2058,7 @@ function Search-PyFixtureSourceLiteral($Repo, [string]$Rel, [string]$Area, [stri
         if (-not (Test-TsLiteralBodyIsData -body $inner.Text.Replace($script:copyHole, [string]::Empty))) { continue }
         $lineNum = $Block.Line + $inner.Line - $script:firstLineNumber
         $category, $disposition = Get-LiteralDisposition -literal ($script:quotedTextFormat -f $inner.Text) -isNumeric $false -relPath $Rel
+        if ($disposition -like $script:keepDispositionPattern) { continue }
         ConvertTo-CodeStyleRow -repo $Repo -relPath $Rel -lineNum $lineNum -area $Area -ruleNum $script:testDataRule -category $category -disposition $disposition -snippet $Lines[$lineNum - $script:firstLineNumber]
     }
     foreach ($number in @(Get-FixtureNumberLine -Body $Block.Text -QuotedPattern $script:pyQuotedLiteral)) {
